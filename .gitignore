@@ -112,3 +112,12 @@ debug_editor_*.png
 *.pt
 *.pth
 *.bin
+
+# P0.19.6 security hardening
+*secret*.json
+*token*.json
+bot_profile/
+.env*
+!.env.example
+!.env.homolog.example
+*.wav

@@ -188,6 +188,8 @@ class SemanticAssetMatcher:
         asset_path: Path,
         scene: SceneContract,
         metadata_tags: Optional[Sequence[str]] = None,
+        frame_labels: Optional[Sequence[str]] = None,
+        require_action_evidence: bool = False,
     ) -> AssetMatchResult:
         if not asset_path.exists():
             return AssetMatchResult(str(asset_path), 0.0, False, "Arquivo não encontrado", "local_scan")
@@ -205,6 +207,22 @@ class SemanticAssetMatcher:
                     False,
                     f"Rejeitado por elemento proibido: '{forbidden}'",
                     "local_scan",
+                )
+
+        # P0.19.6: ação narrada = ação visual. Com labels do frame real,
+        # tema/objeto genérico sem evidência da ação não aprova.
+        if require_action_evidence or frame_labels is not None:
+            from agents.video_director.asset_validator_p0193 import score_action_match
+            action = score_action_match(
+                {"action": scene.visual_action, "object": scene.visual_subject},
+                frame_labels or [],
+            )
+            if not action["action_evidence"]:
+                return AssetMatchResult(
+                    str(asset_path), round(min(49.0, action["score"]), 1), False,
+                    "Rejeitado P0.19.6: frame sem evidência visual da ação narrada "
+                    f"('{scene.visual_action}')",
+                    "frame_semantic",
                 )
 
         generic_terms = ("generic_office", "random_desk", "stock_placeholder", "unrelated_chart")
