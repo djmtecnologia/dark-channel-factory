@@ -90,8 +90,12 @@ def _get_whisper_model():
     if model_whisper is None:
         with _whisper_lock:
             if model_whisper is None:
-                model_whisper = _dm.load_whisper_model()
+                loaded = _dm.load_whisper_model()
+                if loaded is None:
+                    raise RuntimeError("load_whisper_model() retornou None")
+                model_whisper = loaded
     return model_whisper
+
 
 # Flag de segurança (Prompt 3): fila automática de upload DESABILITADA até homologação do Prompt 4
 UPLOAD_QUEUE_DISABLED_UNTIL_PROMPT_4 = True
@@ -99,17 +103,19 @@ UPLOAD_QUEUE_DISABLED_UNTIL_PROMPT_4 = True
 
 def _ensure_runtime_initialized():
     """Inicializa dependências, licença, log Tee e Whisper quando executado como worker operacional."""
-    global _DEPS, _RUNTIME_INITIALIZED, model_whisper
+    global _DEPS, _RUNTIME_INITIALIZED
     if _RUNTIME_INITIALIZED:
         return
     _DEPS = _dm.check_and_download_dependencies()
     authorized, msg = saas_manager.check_access()
     if not authorized:
         saas_manager.block_screen(msg)
+    # Antes do Tee: se o load falhar, _RUNTIME_INITIALIZED segue False e uma
+    # nova tentativa não envolve o stdout de novo (prints duplicados no log).
+    _get_whisper_model()  # não recarrega se o lazy-load já carregou
     log_file = open("factory_console.log", "a", encoding="utf-8")
     sys.stdout = Tee(sys.stdout, log_file)
     sys.stderr = Tee(sys.stderr, log_file)
-    _get_whisper_model()  # não recarrega se o lazy-load já carregou
     _RUNTIME_INITIALIZED = True
 
 # ==========================================
