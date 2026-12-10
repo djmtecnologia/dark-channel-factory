@@ -76,6 +76,11 @@ except ImportError:
 # ==========================================
 model_whisper = None
 _whisper_lock = threading.Lock()
+# Serializa transcribe(): renders podem rodar em threads (asyncio.to_thread
+# no video_engine) e o modelo compartilhado não é documentado como
+# thread-safe; concorrência também dobra o pico de memória CPU/GPU.
+_whisper_transcribe_lock = threading.Lock()
+_runtime_init_lock = threading.Lock()
 upload_queue = Queue()
 
 
@@ -106,17 +111,22 @@ def _ensure_runtime_initialized():
     global _DEPS, _RUNTIME_INITIALIZED
     if _RUNTIME_INITIALIZED:
         return
-    _DEPS = _dm.check_and_download_dependencies()
-    authorized, msg = saas_manager.check_access()
-    if not authorized:
-        saas_manager.block_screen(msg)
-    # Antes do Tee: se o load falhar, _RUNTIME_INITIALIZED segue False e uma
-    # nova tentativa não envolve o stdout de novo (prints duplicados no log).
-    _get_whisper_model()  # não recarrega se o lazy-load já carregou
-    log_file = open("factory_console.log", "a", encoding="utf-8")
-    sys.stdout = Tee(sys.stdout, log_file)
-    sys.stderr = Tee(sys.stderr, log_file)
-    _RUNTIME_INITIALIZED = True
+    # Lock + double-check: chamadas concorrentes não podem checar deps/
+    # licença duas vezes nem envolver stdout/stderr em Tee duplicado.
+    with _runtime_init_lock:
+        if _RUNTIME_INITIALIZED:
+            return
+        _DEPS = _dm.check_and_download_dependencies()
+        authorized, msg = saas_manager.check_access()
+        if not authorized:
+            saas_manager.block_screen(msg)
+        # Antes do Tee: se o load falhar, _RUNTIME_INITIALIZED segue False e uma
+        # nova tentativa não envolve o stdout de novo (prints duplicados no log).
+        _get_whisper_model()  # não recarrega se o lazy-load já carregou
+        log_file = open("factory_console.log", "a", encoding="utf-8")
+        sys.stdout = Tee(sys.stdout, log_file)
+        sys.stderr = Tee(sys.stderr, log_file)
+        _RUNTIME_INITIALIZED = True
 
 # ==========================================
 # 1. MOTOR DE UPLOAD (DESABILITADO ATÉ PROMPT 4)
@@ -1747,7 +1757,9 @@ def generate_subtitles_locally(audio_path, job_id):
     try:
         # Dentro do try: se o load falhar (whisper ausente/download),
         # retorna None como a falha de transcrição, sem derrubar o render.
-        result = _get_whisper_model().transcribe(audio_path, verbose=False, fp16=False)
+        model = _get_whisper_model()
+        with _whisper_transcribe_lock:
+            result = model.transcribe(audio_path, verbose=False, fp16=False)
         subs = SSAFile()
         for segment in result['segments']:
             start = int(segment['start'] * 1000)
