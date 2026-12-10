@@ -294,6 +294,13 @@ def evaluate_post_render_scene_integrity(
     from agents.video_director.asset_validator_p0193 import (
         detect_anachronisms, extract_narration_action_profile, score_action_match,
     )
+    if frame_classifier is None:
+        # P0.19.6 fechamento: visão real por padrão (Gemini/OpenAI via env);
+        # sem chave continua None -> fail-closed abaixo.
+        from agents.video_director.vision_classifier import (
+            get_default_frame_classifier,
+        )
+        frame_classifier = get_default_frame_classifier()
     evidence_dir = evidence_dir or (mp4_path.parent / "p0196_evidence")
     frames_by_scene = extract_scene_frames(mp4_path, scenes, evidence_dir)
     scene_reports: List[Dict[str, Any]] = []

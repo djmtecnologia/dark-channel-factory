@@ -121,3 +121,12 @@ bot_profile/
 !.env.example
 !.env.homolog.example
 *.wav
+
+# P0.19.6 fechamento — debug/scratch/voz de referência fora do repo
+debug_*.png
+debug_*.jpg
+scratch_*.py
+*_reference.wav
+referencia_*.wav
+teste_*.wav
+jm.wav

@@ -1,49 +1,412 @@
-# Dark Channel Factory — lock (pin das versoes minimas declaradas em requirements.txt)
-# Regenerar com pip-compile no ambiente de producao (Windows) antes de travar deploy.
-
-aiofiles==23.2.1
-aiohttp==3.9.5
+# Dark Channel Factory — lock gerado com pip-compile (2026-12-10, Linux/py3)
+# ATENCAO: resolve versoes atuais compativeis com requirements.txt; validar no Windows de producao antes de travar deploy.
+aiofiles==25.1.0
+    # via -r /tmp/requirements.txt
+aiohappyeyeballs==2.7.1
+    # via aiohttp
+aiohttp==3.14.5
+    # via
+    #   -r /tmp/requirements.txt
+    #   edge-tts
+aiosignal==1.4.0
+    # via aiohttp
 aiosqlite==0.21.0
-anthropic==0.28.0
-apscheduler==3.10.4
+    # via -r /tmp/requirements.txt
+annotated-doc==0.0.7
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anthropic==2.19.0
+    # via -r /tmp/requirements.txt
+anyio==4.16.0
+    # via
+    #   anthropic
+    #   fastapi
+    #   httpx
+    #   httpx2
+    #   openai
+    #   starlette
+apscheduler==3.11.3
+    # via -r /tmp/requirements.txt
 argon2-cffi==25.1.0
-beautifulsoup4==4.12.3
+    # via -r /tmp/requirements.txt
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
+attrs==26.1.0
+    # via
+    #   aiohttp
+    #   outcome
+    #   trio
+beautifulsoup4==4.15.0
+    # via -r /tmp/requirements.txt
+certifi==2026.11.20
+    # via
+    #   edge-tts
+    #   httpcore
+    #   httpx
+    #   requests
+    #   selenium
+cffi==2.1.1
+    # via
+    #   argon2-cffi-bindings
+    #   cryptography
+chardet==7.7.0
+    # via pysrt
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via
+    #   huggingface-hub
+    #   rq
 colorama==0.4.6
-edge-tts==6.1.12
-fastapi==0.115.0
+    # via -r /tmp/requirements.txt
+croniter==7.0.0
+    # via rq
+crontab==1.0.5
+    # via rq-scheduler
+cryptography==51.0.1
+    # via google-auth
+decorator==5.3.2
+    # via moviepy
+docstring-parser==0.18.0
+    # via anthropic
+edge-tts==7.4.2
+    # via -r /tmp/requirements.txt
+fastapi==0.166.0
+    # via -r /tmp/requirements.txt
 ffmpeg-python==0.2.0
-google-api-python-client==2.130.0
-google-auth-httplib2==0.2.0
-google-auth-oauthlib==1.2.0
-google-generativeai==0.8.0
+    # via -r /tmp/requirements.txt
+filelock==4.4.2
+    # via huggingface-hub
+freezegun==1.5.5
+    # via rq-scheduler
+frozenlist==1.8.0
+    # via
+    #   aiohttp
+    #   aiosignal
+fsspec==2026.9.0
+    # via huggingface-hub
+future==1.0.0
+    # via ffmpeg-python
+google-ai-generativelanguage==0.6.15
+    # via google-generativeai
+google-api-core[grpc]==2.33.0
+    # via
+    #   google-ai-generativelanguage
+    #   google-api-python-client
+    #   google-generativeai
+google-api-python-client==2.204.0
+    # via
+    #   -r /tmp/requirements.txt
+    #   google-generativeai
+google-auth==2.63.4
+    # via
+    #   google-ai-generativelanguage
+    #   google-api-core
+    #   google-api-python-client
+    #   google-auth-httplib2
+    #   google-auth-oauthlib
+    #   google-generativeai
+google-auth-httplib2==0.4.4
+    # via
+    #   -r /tmp/requirements.txt
+    #   google-api-python-client
+google-auth-oauthlib==1.5.0
+    # via -r /tmp/requirements.txt
+google-generativeai==0.8.6
+    # via -r /tmp/requirements.txt
+googleapis-common-protos==1.75.0
+    # via
+    #   google-api-core
+    #   grpcio-status
+greenlet==3.5.6
+    # via playwright
+grpcio==1.86.0
+    # via
+    #   google-api-core
+    #   grpcio-status
+grpcio-status==1.71.2
+    # via google-api-core
+h11==0.16.0
+    # via
+    #   httpcore
+    #   httpcore2
+    #   wsproto
+hf-xet==1.8.2
+    # via huggingface-hub
+httpcore==1.0.9
+    # via httpx
+httpcore2==2.18.1
+    # via httpx2
+httplib2==0.32.1
+    # via
+    #   google-api-python-client
+    #   google-auth-httplib2
 httpretty==1.1.4
-httpx==0.27.0
-huggingface-hub==0.33.0
-humanize==4.9.0
-jinja2==3.1.4
-moviepy==1.0.3
-numpy==1.26.0
-openai==1.30.0
-Pillow==10.3.0
-playwright==1.44.0
-psycopg2-binary==2.9.9
-pydantic==2.7.0
-pydantic-settings==2.2.0
+    # via -r /tmp/requirements.txt
+httpx==0.29.0
+    # via -r /tmp/requirements.txt
+httpx2==2.18.1
+    # via
+    #   anthropic
+    #   huggingface-hub
+    #   openai
+huggingface-hub==2.7.0
+    # via -r /tmp/requirements.txt
+humanize==4.17.0
+    # via -r /tmp/requirements.txt
+idna==3.21
+    # via
+    #   anyio
+    #   httpx
+    #   httpx2
+    #   requests
+    #   trio
+    #   yarl
+imageio==2.38.2
+    # via moviepy
+imageio-ffmpeg==0.8.2
+    # via moviepy
+iniconfig==2.3.1
+    # via pytest
+jinja2==3.1.6
+    # via -r /tmp/requirements.txt
+jiter==0.19.0
+    # via
+    #   anthropic
+    #   openai
+lxml==6.2.1
+    # via pytrends
+markdown-it-py==4.3.0
+    # via rich
+markupsafe==3.0.4
+    # via jinja2
+mdurl==0.1.2
+    # via markdown-it-py
+moviepy==2.2.1
+    # via -r /tmp/requirements.txt
+multidict==7.2.1
+    # via
+    #   aiohttp
+    #   yarl
+numpy==2.5.5
+    # via
+    #   -r /tmp/requirements.txt
+    #   imageio
+    #   moviepy
+    #   pandas
+oauthlib==4.0.1
+    # via requests-oauthlib
+openai==3.66.0
+    # via -r /tmp/requirements.txt
+opentelemetry-api==1.46.1
+    # via
+    #   anthropic
+    #   fastapi
+outcome==1.3.0.post0
+    # via
+    #   trio
+    #   trio-websocket
+packaging==26.4
+    # via
+    #   huggingface-hub
+    #   pytest
+    #   webdriver-manager
+pandas==3.1.2
+    # via pytrends
+pillow==11.3.0
+    # via
+    #   -r /tmp/requirements.txt
+    #   imageio
+    #   moviepy
+playwright==1.65.3
+    # via -r /tmp/requirements.txt
+pluggy==1.7.0
+    # via pytest
+proglog==0.1.12
+    # via moviepy
+propcache==0.5.4
+    # via
+    #   aiohttp
+    #   yarl
+proto-plus==1.28.2
+    # via
+    #   google-ai-generativelanguage
+    #   google-api-core
+protobuf==5.29.6
+    # via
+    #   google-ai-generativelanguage
+    #   google-api-core
+    #   google-generativeai
+    #   googleapis-common-protos
+    #   grpcio-status
+    #   proto-plus
+psycopg2-binary==2.9.13
+    # via -r /tmp/requirements.txt
+pyasn1==0.6.5
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via
+    #   -r /tmp/requirements.txt
+    #   anthropic
+    #   fastapi
+    #   google-generativeai
+    #   openai
+    #   pydantic-settings
+    #   sqlmodel
+pydantic-core==2.50.5
+    # via pydantic
+pydantic-settings==2.16.4
+    # via -r /tmp/requirements.txt
+pygments==2.21.0
+    # via
+    #   pytest
+    #   rich
+pyparsing==3.3.3
+    # via httplib2
+pysocks==1.7.1
+    # via urllib3
 pysrt==1.1.2
-pytest==8.2.0
-pytest-asyncio==0.23.6
-pytest-mock==3.14.0
-python-dotenv==1.0.0
-python-multipart==0.0.9
-python-slugify==8.0.0
+    # via -r /tmp/requirements.txt
+pytest==9.2.0
+    # via
+    #   -r /tmp/requirements.txt
+    #   pytest-asyncio
+    #   pytest-mock
+pytest-asyncio==1.5.0
+    # via -r /tmp/requirements.txt
+pytest-mock==3.17.0
+    # via -r /tmp/requirements.txt
+python-dateutil==4.0.0
+    # via
+    #   croniter
+    #   freezegun
+    #   pandas
+    #   rq-scheduler
+python-dotenv==1.2.4
+    # via
+    #   -r /tmp/requirements.txt
+    #   moviepy
+    #   pydantic-settings
+    #   webdriver-manager
+python-multipart==0.0.34
+    # via -r /tmp/requirements.txt
+python-slugify==9.2.1
+    # via -r /tmp/requirements.txt
 pytrends==4.9.2
-redis==5.0.0
-requests==2.31.0
-rich==13.7.0
-rq==1.16.0
-rq-scheduler==0.13.0
-schedule==1.2.1
-selenium==4.18.1
-sqlmodel==0.0.22
-tenacity==8.3.0
-webdriver-manager==4.0.1
+    # via -r /tmp/requirements.txt
+pyyaml==6.0.4
+    # via huggingface-hub
+redis==8.2.0
+    # via
+    #   -r /tmp/requirements.txt
+    #   rq
+requests==2.34.2
+    # via
+    #   -r /tmp/requirements.txt
+    #   google-api-core
+    #   pytrends
+    #   requests-oauthlib
+    #   webdriver-manager
+requests-oauthlib==2.0.0
+    # via google-auth-oauthlib
+rich==15.0.0
+    # via -r /tmp/requirements.txt
+rq==3.1.0
+    # via
+    #   -r /tmp/requirements.txt
+    #   rq-scheduler
+rq-scheduler==0.14.0
+    # via -r /tmp/requirements.txt
+schedule==1.2.2
+    # via -r /tmp/requirements.txt
+selenium==4.54.0
+    # via -r /tmp/requirements.txt
+sniffio==1.3.1
+    # via
+    #   anthropic
+    #   openai
+    #   trio
+sortedcontainers==2.4.0
+    # via trio
+soupsieve==4.1.4
+    # via beautifulsoup4
+sqlalchemy==2.1.10
+    # via sqlmodel
+sqlmodel==0.0.50
+    # via -r /tmp/requirements.txt
+starlette==1.10.0
+    # via fastapi
+tabulate==0.10.0
+    # via edge-tts
+tenacity==9.2.1
+    # via -r /tmp/requirements.txt
+text-unidecode==1.3
+    # via python-slugify
+tqdm==4.70.1
+    # via
+    #   google-generativeai
+    #   huggingface-hub
+    #   proglog
+trio==0.35.0
+    # via
+    #   selenium
+    #   trio-websocket
+trio-websocket==0.12.2
+    # via selenium
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   aiohttp
+    #   aiosignal
+    #   aiosqlite
+    #   anthropic
+    #   anyio
+    #   beautifulsoup4
+    #   edge-tts
+    #   fastapi
+    #   google-generativeai
+    #   grpcio
+    #   httpx2
+    #   huggingface-hub
+    #   openai
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   pydantic-settings
+    #   pytest-asyncio
+    #   selenium
+    #   sqlalchemy
+    #   sqlmodel
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+    #   pydantic-settings
+tzdata==2026.6
+    # via python-dateutil
+tzlocal==5.4.5
+    # via apscheduler
+uritemplate==4.2.0
+    # via google-api-python-client
+urllib3[socks]==2.8.0
+    # via
+    #   requests
+    #   selenium
+webdriver-manager==4.1.2
+    # via -r /tmp/requirements.txt
+websocket-client==1.9.2
+    # via selenium
+wsproto==1.3.2
+    # via trio-websocket
+yarl==1.25.1
+    # via aiohttp
