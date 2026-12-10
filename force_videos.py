@@ -1,8 +1,9 @@
 import os
-from sqlalchemy import create_engine, text
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
+
+from sqlalchemy import create_engine, text
 DATABASE_URL = os.getenv("DATABASE_URL")
 
 print("==============================================")

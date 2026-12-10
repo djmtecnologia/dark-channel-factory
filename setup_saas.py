@@ -1,12 +1,13 @@
 import os
 import asyncio
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import SQLModel, create_engine, Session, select
 
 # Importar modelos para que o SQLModel os reconheça
 from cloud_hub.models import Tenant, Channel, VideoJob
-
-load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 

@@ -1,9 +1,10 @@
 import os
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import Session, create_engine, select
 from cloud_hub.models import VideoJob
-
-load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if DATABASE_URL and "sslmode=" not in DATABASE_URL:

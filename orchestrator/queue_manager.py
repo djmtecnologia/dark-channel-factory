@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 from uuid import UUID
 
-from dotenv import load_dotenv
 try:
     from redis import Redis
     from rq import Queue
@@ -19,7 +18,6 @@ except ImportError:
 
 from shared.logger import get_logger
 
-load_dotenv()
 logger = get_logger(__name__)
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")

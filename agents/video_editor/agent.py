@@ -8,8 +8,6 @@ import os
 from pathlib import Path
 from uuid import UUID
 
-from dotenv import load_dotenv
-
 from agents.video_editor.media_fetcher import fetch_all_broll
 from agents.video_editor.subtitle_generator import (
     generate_hormozi_subtitles,
@@ -23,7 +21,6 @@ from shared.logger import get_logger
 from shared.models import ScriptData, VideoData
 from shared.storage import job_audio_path, job_video_path, cleanup_temp_files
 
-load_dotenv()
 logger = get_logger(__name__)
 
 

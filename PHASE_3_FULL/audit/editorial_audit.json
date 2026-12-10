@@ -1,0 +1,16 @@
+{
+  "topic": "Como a Inteligência Artificial está transformando o trabalho — e quais profissionais estarão preparados para o futuro?",
+  "duration_min": 10.28,
+  "hook_0_30s": "Forte: inicia com provocação direta sobre automação acontecendo agora e promete revelar a habilidade humana insubstituível.",
+  "narrative_progression": "8 blocos bem estruturados (Hook -> Transformação -> O que é automatizado -> Profissões -> Limites da IA -> Vantagem competitiva -> Plano de ação -> Payoff).",
+  "retention_devices": [
+    "Open loop inicial",
+    "Microhooks entre blocos",
+    "90 cortes visuais (~6.8s/cena)",
+    "Payoff respondido no bloco 8"
+  ],
+  "weaknesses": [
+    "Duração final ficou em 10m17s (no limite inferior da tolerância de 10-15 min).",
+    "Algumas cenas de escritório genéricas poderiam ter maior especificidade visual."
+  ]
+}

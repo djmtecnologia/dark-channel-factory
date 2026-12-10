@@ -8,10 +8,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 import requests
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
 # --- CONFIGURACOES ---
-load_dotenv()
+load_environment()
 # O script agora aponta para a pasta real de saída da fábrica
 VIDEOS_DIR = Path(os.getcwd()) / "videos_finais"
 PROFILES_DIR = Path(os.getenv("CHROME_PROFILES_DIR", r"C:\Users\User\AppData\Local\Google\Chrome\User Data"))

@@ -1,0 +1,1082 @@
+[
+  {
+    "scene_id": "scene_01",
+    "narration_text": "Em menos de cinco anos, quase metade das habilidades que você usa hoje no trabalho vai mudar. A inteligência artificial não está apenas chegando ao escritório — ela já está reescrevendo quem faz o quê.",
+    "narration_start": 0.0,
+    "narration_end": 16.65,
+    "visual_description": "Abertura cinematográfica tecnológica com rede neural abstrata e destaque de impacto",
+    "visual_prompt": "artificial intelligence neural network future work",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_01_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 16.652109,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Em menos de cinco anos, quase metade das habilidades vai mudar.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 1,
+    "narration": "Em menos de cinco anos, quase metade das habilidades que você usa hoje no trabalho vai mudar. A inteligência artificial não está apenas chegando ao escritório — ela já está reescrevendo quem faz o quê.",
+    "text": "Em menos de cinco anos, quase metade das habilidades que você usa hoje no trabalho vai mudar. A inteligência artificial não está apenas chegando ao escritório — ela já está reescrevendo quem faz o quê.",
+    "duration_s": 16.652109
+  },
+  {
+    "scene_id": "scene_02",
+    "narration_text": "Durante décadas, a automação substituiu tarefas físicas e repetitivas em fábricas. Agora, pela primeira vez na história, sistemas capazes de gerar texto, código, análises e imagens estão assumindo atividades cognitivas que antes pareciam exclusivamente humanas.",
+    "narration_start": 16.65,
+    "narration_end": 40.72,
+    "visual_description": "Comparação visual entre linha de montagem industrial e fluxo cognitivo digital",
+    "visual_prompt": "automation factory vs digital cognitive workflow",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_02_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 24.063447,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Sistemas agora assumem atividades cognitivas antes humanas.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 2,
+    "narration": "Durante décadas, a automação substituiu tarefas físicas e repetitivas em fábricas. Agora, pela primeira vez na história, sistemas capazes de gerar texto, código, análises e imagens estão assumindo atividades cognitivas que antes pareciam exclusivamente humanas.",
+    "text": "Durante décadas, a automação substituiu tarefas físicas e repetitivas em fábricas. Agora, pela primeira vez na história, sistemas capazes de gerar texto, código, análises e imagens estão assumindo atividades cognitivas que antes pareciam exclusivamente humanas.",
+    "duration_s": 24.063447
+  },
+  {
+    "scene_id": "scene_03",
+    "narration_text": "A grande virada não está apenas em responder perguntas. Agentes autônomos já conseguem planejar tarefas, cruzar planilhas, redigir relatórios e operar sistemas inteiros em segundos, multiplicando a capacidade produtiva de uma única pessoa.",
+    "narration_start": 40.72,
+    "narration_end": 61.83,
+    "visual_description": "Diagrama de fluxo de agente autônomo executando múltiplas tarefas em paralelo",
+    "visual_prompt": "autonomous ai agent workflow diagram",
+    "visual_category": "flowchart",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_03_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 21.113107,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Agentes autônomos multiplicam a capacidade produtiva.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 3,
+    "narration": "A grande virada não está apenas em responder perguntas. Agentes autônomos já conseguem planejar tarefas, cruzar planilhas, redigir relatórios e operar sistemas inteiros em segundos, multiplicando a capacidade produtiva de uma única pessoa.",
+    "text": "A grande virada não está apenas em responder perguntas. Agentes autônomos já conseguem planejar tarefas, cruzar planilhas, redigir relatórios e operar sistemas inteiros em segundos, multiplicando a capacidade produtiva de uma única pessoa.",
+    "duration_s": 21.113107
+  },
+  {
+    "scene_id": "scene_04",
+    "narration_text": "Relatórios recentes do Fórum Econômico Mundial e do Fundo Monetário Internacional apontam que cerca de quarenta por cento dos empregos globais têm algum grau de exposição à inteligência artificial, especialmente nas economias mais digitalizadas.",
+    "narration_start": 61.83,
+    "narration_end": 81.71,
+    "visual_description": "Gráfico de barras e indicador de 40% de exposição global no mercado de trabalho",
+    "visual_prompt": "global labor market ai exposure 40 percent chart",
+    "visual_category": "chart",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_04_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 19.881315,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "40% dos empregos globais têm exposição à inteligência artificial.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 4,
+    "narration": "Relatórios recentes do Fórum Econômico Mundial e do Fundo Monetário Internacional apontam que cerca de quarenta por cento dos empregos globais têm algum grau de exposição à inteligência artificial, especialmente nas economias mais digitalizadas.",
+    "text": "Relatórios recentes do Fórum Econômico Mundial e do Fundo Monetário Internacional apontam que cerca de quarenta por cento dos empregos globais têm algum grau de exposição à inteligência artificial, especialmente nas economias mais digitalizadas.",
+    "duration_s": 19.881315
+  },
+  {
+    "scene_id": "scene_05",
+    "narration_text": "No atendimento ao cliente, assistentes baseados em linguagem natural já resolvem a maior parte das dúvidas simples em segundos. O profissional humano não desapareceu, mas passou a atuar nos casos complexos, que exigem empatia e negociação.",
+    "narration_start": 81.71,
+    "narration_end": 102.41,
+    "visual_description": "Fluxo de triagem inteligente: IA resolve nível 1, humano atua em casos complexos",
+    "visual_prompt": "customer support ai chatbot human escalation",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_05_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 20.695193,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O humano passa a atuar nos casos que exigem empatia.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 5,
+    "narration": "No atendimento ao cliente, assistentes baseados em linguagem natural já resolvem a maior parte das dúvidas simples em segundos. O profissional humano não desapareceu, mas passou a atuar nos casos complexos, que exigem empatia e negociação.",
+    "text": "No atendimento ao cliente, assistentes baseados em linguagem natural já resolvem a maior parte das dúvidas simples em segundos. O profissional humano não desapareceu, mas passou a atuar nos casos complexos, que exigem empatia e negociação.",
+    "duration_s": 20.695193
+  },
+  {
+    "scene_id": "scene_06",
+    "narration_text": "Na engenharia de software, copilotos de código aceleram entregas e reduzem erros básicos. Isso eleva a régua do mercado: quem apenas escreve código repetitivo perde espaço para quem sabe arquitetar soluções e validar sistemas.",
+    "narration_start": 102.41,
+    "narration_end": 122.21,
+    "visual_description": "Ambiente de código com copiloto e destaque para arquitetura de sistemas",
+    "visual_prompt": "software engineering code copilot architecture",
+    "visual_category": "code",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_06_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 19.808662,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Quem arquiteta soluções ganha espaço sobre código repetitivo.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 6,
+    "narration": "Na engenharia de software, copilotos de código aceleram entregas e reduzem erros básicos. Isso eleva a régua do mercado: quem apenas escreve código repetitivo perde espaço para quem sabe arquitetar soluções e validar sistemas.",
+    "text": "Na engenharia de software, copilotos de código aceleram entregas e reduzem erros básicos. Isso eleva a régua do mercado: quem apenas escreve código repetitivo perde espaço para quem sabe arquitetar soluções e validar sistemas.",
+    "duration_s": 19.808662
+  },
+  {
+    "scene_id": "scene_07",
+    "narration_text": "As funções mais vulneráveis são aquelas baseadas em rotina previsível: digitação, triagem documental, tradução literal, suporte básico e análises financeiras padronizadas. Quanto mais repetitiva a tarefa, maior a velocidade da automação.",
+    "narration_start": 122.21,
+    "narration_end": 144.16,
+    "visual_description": "Matriz de risco de automação destacando tarefas repetitivas e padronizadas",
+    "visual_prompt": "repetitive jobs automation risk matrix",
+    "visual_category": "chart",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_07_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 21.947982,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Quanto mais repetitiva a tarefa, maior a velocidade da automação.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 7,
+    "narration": "As funções mais vulneráveis são aquelas baseadas em rotina previsível: digitação, triagem documental, tradução literal, suporte básico e análises financeiras padronizadas. Quanto mais repetitiva a tarefa, maior a velocidade da automação.",
+    "text": "As funções mais vulneráveis são aquelas baseadas em rotina previsível: digitação, triagem documental, tradução literal, suporte básico e análises financeiras padronizadas. Quanto mais repetitiva a tarefa, maior a velocidade da automação.",
+    "duration_s": 21.947982
+  },
+  {
+    "scene_id": "scene_08",
+    "narration_text": "Advogados, médicos, professores e profissionais de marketing não serão substituídos em massa, mas quem dominar ferramentas de IA terá vantagem decisiva. Na saúde, por exemplo, algoritmos já auxiliam na detecção precoce de exames.",
+    "narration_start": 144.16,
+    "narration_end": 164.84,
+    "visual_description": "Painel setorial mostrando medicina, direito, educação e marketing potencializados por IA",
+    "visual_prompt": "healthcare law education ai augmentation",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_08_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 20.675329,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Quem dominar ferramentas de IA terá vantagem decisiva.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 8,
+    "narration": "Advogados, médicos, professores e profissionais de marketing não serão substituídos em massa, mas quem dominar ferramentas de IA terá vantagem decisiva. Na saúde, por exemplo, algoritmos já auxiliam na detecção precoce de exames.",
+    "text": "Advogados, médicos, professores e profissionais de marketing não serão substituídos em massa, mas quem dominar ferramentas de IA terá vantagem decisiva. Na saúde, por exemplo, algoritmos já auxiliam na detecção precoce de exames.",
+    "duration_s": 20.675329
+  },
+  {
+    "scene_id": "scene_09",
+    "narration_text": "Julgamento ético, liderança em momentos de crise, criatividade estratégica e trabalho manual em ambientes imprevisíveis continuam sendo diferenciais humanos. Construir confiança entre pessoas ainda não é algo que um algoritmo consiga replicar.",
+    "narration_start": 164.84,
+    "narration_end": 185.51,
+    "visual_description": "Diagrama de competências humanas: ética, liderança, criatividade e confiança",
+    "visual_prompt": "human skills ethics leadership creativity trust",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_09_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 20.673878,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Construir confiança entre pessoas ainda é humano.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 9,
+    "narration": "Julgamento ético, liderança em momentos de crise, criatividade estratégica e trabalho manual em ambientes imprevisíveis continuam sendo diferenciais humanos. Construir confiança entre pessoas ainda não é algo que um algoritmo consiga replicar.",
+    "text": "Julgamento ético, liderança em momentos de crise, criatividade estratégica e trabalho manual em ambientes imprevisíveis continuam sendo diferenciais humanos. Construir confiança entre pessoas ainda não é algo que um algoritmo consiga replicar.",
+    "duration_s": 20.673878
+  },
+  {
+    "scene_id": "scene_10",
+    "narration_text": "Ao mesmo tempo, surgem novas especialidades: gestores de automação, auditores de algoritmos, curadores de dados e especialistas em integração entre equipes humanas e agentes digitais. O mercado sempre cria funções em torno das novas tecnologias.",
+    "narration_start": 185.51,
+    "narration_end": 207.64,
+    "visual_description": "Mapa de novas carreiras: auditoria de IA, gestão de automação e curadoria de dados",
+    "visual_prompt": "emerging ai careers automation manager auditor",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_10_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 22.13034,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Surgem novas especialidades em torno das novas tecnologias.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 10,
+    "narration": "Ao mesmo tempo, surgem novas especialidades: gestores de automação, auditores de algoritmos, curadores de dados e especialistas em integração entre equipes humanas e agentes digitais. O mercado sempre cria funções em torno das novas tecnologias.",
+    "text": "Ao mesmo tempo, surgem novas especialidades: gestores de automação, auditores de algoritmos, curadores de dados e especialistas em integração entre equipes humanas e agentes digitais. O mercado sempre cria funções em torno das novas tecnologias.",
+    "duration_s": 22.13034
+  },
+  {
+    "scene_id": "scene_11",
+    "narration_text": "Mais importante do que decorar comandos é desenvolver pensamento crítico, capacidade de fazer as perguntas certas e clareza para revisar o que a máquina entrega. Saber trabalhar com a IA vale mais do que competir contra ela.",
+    "narration_start": 207.64,
+    "narration_end": 226.09,
+    "visual_description": "Comparativo visual: competir contra a IA vs colaborar com a IA",
+    "visual_prompt": "human ai collaboration critical thinking",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_11_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 18.446531,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Saber trabalhar com a IA vale mais do que competir contra ela.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 11,
+    "narration": "Mais importante do que decorar comandos é desenvolver pensamento crítico, capacidade de fazer as perguntas certas e clareza para revisar o que a máquina entrega. Saber trabalhar com a IA vale mais do que competir contra ela.",
+    "text": "Mais importante do que decorar comandos é desenvolver pensamento crítico, capacidade de fazer as perguntas certas e clareza para revisar o que a máquina entrega. Saber trabalhar com a IA vale mais do que competir contra ela.",
+    "duration_s": 18.446531
+  },
+  {
+    "scene_id": "scene_12",
+    "narration_text": "Empresas que adotam inteligência artificial com método reduzem gargalos operacionais e liberam suas equipes para decisões estratégicas. O risco real não é a tecnologia em si, mas a lentidão em treinar pessoas para esse novo cenário.",
+    "narration_start": 226.09,
+    "narration_end": 245.73,
+    "visual_description": "Gráfico de produtividade corporativa e redução de gargalos operacionais",
+    "visual_prompt": "enterprise productivity ai training bottlenecks",
+    "visual_category": "chart",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_12_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 19.641224,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O risco real é a lentidão em treinar pessoas.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 12,
+    "narration": "Empresas que adotam inteligência artificial com método reduzem gargalos operacionais e liberam suas equipes para decisões estratégicas. O risco real não é a tecnologia em si, mas a lentidão em treinar pessoas para esse novo cenário.",
+    "text": "Empresas que adotam inteligência artificial com método reduzem gargalos operacionais e liberam suas equipes para decisões estratégicas. O risco real não é a tecnologia em si, mas a lentidão em treinar pessoas para esse novo cenário.",
+    "duration_s": 19.641224
+  },
+  {
+    "scene_id": "scene_13",
+    "narration_text": "Nos próximos cinco anos, a inteligência artificial será tão comum quanto a internet ou as planilhas eletrônicas. A diferença estará entre profissionais que apenas consomem tecnologia e aqueles que a utilizam para multiplicar resultados.",
+    "narration_start": 245.73,
+    "narration_end": 265.62,
+    "visual_description": "Linha do tempo tecnológica: internet -> planilhas -> inteligência artificial ubíqua",
+    "visual_prompt": "future 5 years technology timeline ubiquitous ai",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_13_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 19.888118,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A IA será tão comum quanto a internet ou as planilhas.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 13,
+    "narration": "Nos próximos cinco anos, a inteligência artificial será tão comum quanto a internet ou as planilhas eletrônicas. A diferença estará entre profissionais que apenas consomem tecnologia e aqueles que a utilizam para multiplicar resultados.",
+    "text": "Nos próximos cinco anos, a inteligência artificial será tão comum quanto a internet ou as planilhas eletrônicas. A diferença estará entre profissionais que apenas consomem tecnologia e aqueles que a utilizam para multiplicar resultados.",
+    "duration_s": 19.888118
+  },
+  {
+    "scene_id": "scene_14",
+    "narration_text": "A transformação do trabalho já está em curso. Quem entende como essas ferramentas funcionam ganha tempo, relevância e autonomia para construir uma carreira mais sólida diante das mudanças que vêm pela frente.",
+    "narration_start": 265.62,
+    "narration_end": 282.81,
+    "visual_description": "Síntese visual com pilares: tempo, relevância e autonomia profissional",
+    "visual_prompt": "career resilience autonomy future summary",
+    "visual_category": "diagram",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_14_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 17.187982,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Quem entende as ferramentas ganha tempo e relevância.",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 14,
+    "narration": "A transformação do trabalho já está em curso. Quem entende como essas ferramentas funcionam ganha tempo, relevância e autonomia para construir uma carreira mais sólida diante das mudanças que vêm pela frente.",
+    "text": "A transformação do trabalho já está em curso. Quem entende como essas ferramentas funcionam ganha tempo, relevância e autonomia para construir uma carreira mais sólida diante das mudanças que vêm pela frente.",
+    "duration_s": 17.187982
+  },
+  {
+    "scene_id": "scene_15",
+    "narration_text": "E você, qual habilidade pretende desenvolver primeiro para acompanhar essa mudança? Deixe seu comentário, compartilhe este vídeo com quem precisa se preparar e acompanhe os próximos conteúdos do canal.",
+    "narration_start": 282.81,
+    "narration_end": 299.75,
+    "visual_description": "Encerramento limpo e tecnológico com convite à participação",
+    "visual_prompt": "minimalist dark tech outro call to action",
+    "visual_category": "cta",
+    "required_visual_elements": [],
+    "forbidden_visual_elements": [],
+    "asset_path": "PHASE_3\\project\\composed_assets\\scene_15_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 16.942902,
+    "transition": "fade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Qual habilidade você pretende desenvolver primeiro?",
+    "visual_style": "modern_editorial_dark",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 15,
+    "narration": "E você, qual habilidade pretende desenvolver primeiro para acompanhar essa mudança? Deixe seu comentário, compartilhe este vídeo com quem precisa se preparar e acompanhe os próximos conteúdos do canal.",
+    "text": "E você, qual habilidade pretende desenvolver primeiro para acompanhar essa mudança? Deixe seu comentário, compartilhe este vídeo com quem precisa se preparar e acompanhe os próximos conteúdos do canal.",
+    "duration_s": 16.942902
+  }
+]

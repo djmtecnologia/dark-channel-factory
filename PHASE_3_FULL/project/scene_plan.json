@@ -1,0 +1,5222 @@
+[
+  {
+    "scene_id": "scene_01",
+    "narration_text": "Enquanto você assiste a este vídeo, empresas no mundo inteiro estão automatizando tarefas que milhões de profissionais faziam todos os dias.",
+    "narration_start": 0.0,
+    "narration_end": 7.19,
+    "visual_description": "Profissional olhando para tela com dados em movimento em escritório moderno",
+    "visual_prompt": "Profissional olhando para tela com dados em movimento em escritório moderno",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_01.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.186576,
+    "transition": "fade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Enquanto você assiste a este vídeo, empresas no mundo inteiro estão automatizando tarefas que milhões de profissionais faziam todos os dias.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 1,
+    "narration": "Enquanto você assiste a este vídeo, empresas no mundo inteiro estão automatizando tarefas que milhões de profissionais faziam todos os dias.",
+    "text": "Enquanto você assiste a este vídeo, empresas no mundo inteiro estão automatizando tarefas que milhões de profissionais faziam todos os dias.",
+    "duration_s": 7.186576
+  },
+  {
+    "scene_id": "scene_02",
+    "narration_text": "Não se trata mais de uma previsão distante para daqui a dez anos. A mudança já está acontecendo dentro dos escritórios, fábricas e hospitais.",
+    "narration_start": 7.19,
+    "narration_end": 15.62,
+    "visual_description": "Close em mãos digitando rapidamente em notebook",
+    "visual_prompt": "Close em mãos digitando rapidamente em notebook",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_02.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 8.428844,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Não se trata mais de uma previsão distante para daqui a dez anos. A mudança já está acontecendo dentro dos escritórios, fábricas e hospitais.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 2,
+    "narration": "Não se trata mais de uma previsão distante para daqui a dez anos. A mudança já está acontecendo dentro dos escritórios, fábricas e hospitais.",
+    "text": "Não se trata mais de uma previsão distante para daqui a dez anos. A mudança já está acontecendo dentro dos escritórios, fábricas e hospitais.",
+    "duration_s": 8.428844
+  },
+  {
+    "scene_id": "scene_03",
+    "narration_text": "Mas existe uma habilidade humana que a inteligência artificial ainda não consegue substituir com facilidade, e ignorá-la pode custar caro.",
+    "narration_start": 15.62,
+    "narration_end": 22.92,
+    "visual_description": "Pessoa pensativa observando cidade pela janela de prédio comercial",
+    "visual_prompt": "Pessoa pensativa observando cidade pela janela de prédio comercial",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_03.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.302676,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Mas existe uma habilidade humana que a inteligência artificial ainda não consegue substituir com facilidade, e ignorá-la pode custar caro.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 3,
+    "narration": "Mas existe uma habilidade humana que a inteligência artificial ainda não consegue substituir com facilidade, e ignorá-la pode custar caro.",
+    "text": "Mas existe uma habilidade humana que a inteligência artificial ainda não consegue substituir com facilidade, e ignorá-la pode custar caro.",
+    "duration_s": 7.302676
+  },
+  {
+    "scene_id": "scene_04",
+    "narration_text": "Nos próximos minutos, você vai entender exatamente o que está mudando e o que fazer hoje para estar do lado certo dessa transformação.",
+    "narration_start": 22.92,
+    "narration_end": 30.14,
+    "visual_description": "Equipe reunida em mesa de trabalho discutindo estratégia",
+    "visual_prompt": "Equipe reunida em mesa de trabalho discutindo estratégia",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_04.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.221406,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Nos próximos minutos, você vai entender exatamente o que está mudando e o que fazer hoje para estar do lado certo dessa transformação.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 4,
+    "narration": "Nos próximos minutos, você vai entender exatamente o que está mudando e o que fazer hoje para estar do lado certo dessa transformação.",
+    "text": "Nos próximos minutos, você vai entender exatamente o que está mudando e o que fazer hoje para estar do lado certo dessa transformação.",
+    "duration_s": 7.221406
+  },
+  {
+    "scene_id": "scene_05",
+    "narration_text": "Durante décadas, acreditamos que a automação substituiria apenas o trabalho manual e repetitivo nas linhas de montagem industriais.",
+    "narration_start": 30.14,
+    "narration_end": 37.51,
+    "visual_description": "Ambiente corporativo movimentado com pessoas circulando",
+    "visual_prompt": "Ambiente corporativo movimentado com pessoas circulando",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_05.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.372336,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Durante décadas, acreditamos que a automação substituiria apenas o trabalho manual e repetitivo nas linhas de montagem industriais.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 5,
+    "narration": "Durante décadas, acreditamos que a automação substituiria apenas o trabalho manual e repetitivo nas linhas de montagem industriais.",
+    "text": "Durante décadas, acreditamos que a automação substituiria apenas o trabalho manual e repetitivo nas linhas de montagem industriais.",
+    "duration_s": 7.372336
+  },
+  {
+    "scene_id": "scene_06",
+    "narration_text": "Robôs assumiram soldas, pinturas e cargas pesadas. Mas o trabalho intelectual parecia protegido atrás das mesas de escritório.",
+    "narration_start": 37.51,
+    "narration_end": 45.24,
+    "visual_description": "Braços robóticos operando em linha de produção industrial",
+    "visual_prompt": "Braços robóticos operando em linha de produção industrial",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_06.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.732245,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Robôs assumiram soldas, pinturas e cargas pesadas. Mas o trabalho intelectual parecia protegido atrás das mesas de escritório.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 6,
+    "narration": "Robôs assumiram soldas, pinturas e cargas pesadas. Mas o trabalho intelectual parecia protegido atrás das mesas de escritório.",
+    "text": "Robôs assumiram soldas, pinturas e cargas pesadas. Mas o trabalho intelectual parecia protegido atrás das mesas de escritório.",
+    "duration_s": 7.732245
+  },
+  {
+    "scene_id": "scene_07",
+    "narration_text": "Essa fronteira desapareceu. Hoje, sistemas de inteligência artificial redigem contratos, analisam exames médicos e escrevem códigos completos.",
+    "narration_start": 45.24,
+    "narration_end": 54.25,
+    "visual_description": "Analista trabalhando com múltiplos monitores de dados",
+    "visual_prompt": "Analista trabalhando com múltiplos monitores de dados",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_07.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 9.009342,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Essa fronteira desapareceu. Hoje, sistemas de inteligência artificial redigem contratos, analisam exames médicos e escrevem códigos completos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 7,
+    "narration": "Essa fronteira desapareceu. Hoje, sistemas de inteligência artificial redigem contratos, analisam exames médicos e escrevem códigos completos.",
+    "text": "Essa fronteira desapareceu. Hoje, sistemas de inteligência artificial redigem contratos, analisam exames médicos e escrevem códigos completos.",
+    "duration_s": 9.009342
+  },
+  {
+    "scene_id": "scene_08",
+    "narration_text": "Na medicina, algoritmos já identificam padrões em imagens de tomografia com velocidade superior à leitura humana isolada.",
+    "narration_start": 54.25,
+    "narration_end": 61.05,
+    "visual_description": "Médico analisando radiografia ou exame digital em tela",
+    "visual_prompt": "Médico analisando radiografia ou exame digital em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_08.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.791837,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Na medicina, algoritmos já identificam padrões em imagens de tomografia com velocidade superior à leitura humana isolada.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 8,
+    "narration": "Na medicina, algoritmos já identificam padrões em imagens de tomografia com velocidade superior à leitura humana isolada.",
+    "text": "Na medicina, algoritmos já identificam padrões em imagens de tomografia com velocidade superior à leitura humana isolada.",
+    "duration_s": 6.791837
+  },
+  {
+    "scene_id": "scene_09",
+    "narration_text": "No setor jurídico, escritórios utilizam modelos inteligentes para revisar milhares de páginas de processos em poucos minutos.",
+    "narration_start": 61.05,
+    "narration_end": 68.26,
+    "visual_description": "Advogado ou consultor revisando documentos em escritório",
+    "visual_prompt": "Advogado ou consultor revisando documentos em escritório",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_09.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.209796,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "No setor jurídico, escritórios utilizam modelos inteligentes para revisar milhares de páginas de processos em poucos minutos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 9,
+    "narration": "No setor jurídico, escritórios utilizam modelos inteligentes para revisar milhares de páginas de processos em poucos minutos.",
+    "text": "No setor jurídico, escritórios utilizam modelos inteligentes para revisar milhares de páginas de processos em poucos minutos.",
+    "duration_s": 7.209796
+  },
+  {
+    "scene_id": "scene_10",
+    "narration_text": "Tudo isso acontece porque a nova geração de inteligência artificial não apenas segue regras fixas: ela aprende padrões complexos.",
+    "narration_start": 68.26,
+    "narration_end": 75.2,
+    "visual_description": "Centro de dados com servidores iluminados",
+    "visual_prompt": "Centro de dados com servidores iluminados",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_10.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.942766,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Tudo isso acontece porque a nova geração de inteligência artificial não apenas segue regras fixas: ela aprende padrões complexos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 10,
+    "narration": "Tudo isso acontece porque a nova geração de inteligência artificial não apenas segue regras fixas: ela aprende padrões complexos.",
+    "text": "Tudo isso acontece porque a nova geração de inteligência artificial não apenas segue regras fixas: ela aprende padrões complexos.",
+    "duration_s": 6.942766
+  },
+  {
+    "scene_id": "scene_11",
+    "narration_text": "O que antes exigia equipes inteiras de suporte agora cabe em uma interface conversacional acessível de qualquer celular.",
+    "narration_start": 75.2,
+    "narration_end": 81.66,
+    "visual_description": "Pessoa usando smartphone em café ou transporte",
+    "visual_prompt": "Pessoa usando smartphone em café ou transporte",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_11.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.466757,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "O que antes exigia equipes inteiras de suporte agora cabe em uma interface conversacional acessível de qualquer celular.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 11,
+    "narration": "O que antes exigia equipes inteiras de suporte agora cabe em uma interface conversacional acessível de qualquer celular.",
+    "text": "O que antes exigia equipes inteiras de suporte agora cabe em uma interface conversacional acessível de qualquer celular.",
+    "duration_s": 6.466757
+  },
+  {
+    "scene_id": "scene_12",
+    "narration_text": "Empresas de todos os tamanhos perceberam que podem reduzir custos operacionais e acelerar entregas usando essas ferramentas.",
+    "narration_start": 81.66,
+    "narration_end": 88.97,
+    "visual_description": "Gráficos financeiros em tela de computador",
+    "visual_prompt": "Gráficos financeiros em tela de computador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_12.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.302676,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Empresas de todos os tamanhos perceberam que podem reduzir custos operacionais e acelerar entregas usando essas ferramentas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 12,
+    "narration": "Empresas de todos os tamanhos perceberam que podem reduzir custos operacionais e acelerar entregas usando essas ferramentas.",
+    "text": "Empresas de todos os tamanhos perceberam que podem reduzir custos operacionais e acelerar entregas usando essas ferramentas.",
+    "duration_s": 7.302676
+  },
+  {
+    "scene_id": "scene_13",
+    "narration_text": "Pequenos negócios agora têm acesso a análises de mercado e automações que antes custavam milhões de reais.",
+    "narration_start": 88.97,
+    "narration_end": 95.2,
+    "visual_description": "Empresário analisando tablet em depósito ou loja",
+    "visual_prompt": "Empresário analisando tablet em depósito ou loja",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_13.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.234558,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Pequenos negócios agora têm acesso a análises de mercado e automações que antes custavam milhões de reais.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 13,
+    "narration": "Pequenos negócios agora têm acesso a análises de mercado e automações que antes custavam milhões de reais.",
+    "text": "Pequenos negócios agora têm acesso a análises de mercado e automações que antes custavam milhões de reais.",
+    "duration_s": 6.234558
+  },
+  {
+    "scene_id": "scene_14",
+    "narration_text": "A velocidade dessa adoção é sem precedentes. Em menos de dois anos, ferramentas generativas entraram na rotina de milhões.",
+    "narration_start": 95.2,
+    "narration_end": 102.55,
+    "visual_description": "Relógio ou ampulheta simbolizando velocidade da mudança",
+    "visual_prompt": "Relógio ou ampulheta simbolizando velocidade da mudança",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_14.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.349116,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "A velocidade dessa adoção é sem precedentes. Em menos de dois anos, ferramentas generativas entraram na rotina de milhões.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 14,
+    "narration": "A velocidade dessa adoção é sem precedentes. Em menos de dois anos, ferramentas generativas entraram na rotina de milhões.",
+    "text": "A velocidade dessa adoção é sem precedentes. Em menos de dois anos, ferramentas generativas entraram na rotina de milhões.",
+    "duration_s": 7.349116
+  },
+  {
+    "scene_id": "scene_15",
+    "narration_text": "E é exatamente por isso que tanta gente se pergunta: o meu trabalho será o próximo a desaparecer?",
+    "narration_start": 102.55,
+    "narration_end": 107.8,
+    "visual_description": "Profissional olhando preocupado para tela de notebook",
+    "visual_prompt": "Profissional olhando preocupado para tela de notebook",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_15.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.24771,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "E é exatamente por isso que tanta gente se pergunta: o meu trabalho será o próximo a desaparecer?",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 15,
+    "narration": "E é exatamente por isso que tanta gente se pergunta: o meu trabalho será o próximo a desaparecer?",
+    "text": "E é exatamente por isso que tanta gente se pergunta: o meu trabalho será o próximo a desaparecer?",
+    "duration_s": 5.24771
+  },
+  {
+    "scene_id": "scene_16",
+    "narration_text": "Para responder a essa pergunta sem pânico, precisamos olhar para o que a inteligência artificial realmente automatiza primeiro.",
+    "narration_start": 107.8,
+    "narration_end": 114.13,
+    "visual_description": "Pessoa organizando papéis e planilhas no escritório",
+    "visual_prompt": "Pessoa organizando papéis e planilhas no escritório",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_16.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.327438,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Para responder a essa pergunta sem pânico, precisamos olhar para o que a inteligência artificial realmente automatiza primeiro.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 16,
+    "narration": "Para responder a essa pergunta sem pânico, precisamos olhar para o que a inteligência artificial realmente automatiza primeiro.",
+    "text": "Para responder a essa pergunta sem pânico, precisamos olhar para o que a inteligência artificial realmente automatiza primeiro.",
+    "duration_s": 6.327438
+  },
+  {
+    "scene_id": "scene_17",
+    "narration_text": "O primeiro alvo são as tarefas previsíveis e baseadas em volume, como triagem de chamados e atendimento inicial.",
+    "narration_start": 114.13,
+    "narration_end": 120.55,
+    "visual_description": "Atendente com headset em central de atendimento",
+    "visual_prompt": "Atendente com headset em central de atendimento",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_17.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.420317,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O primeiro alvo são as tarefas previsíveis e baseadas em volume, como triagem de chamados e atendimento inicial.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 17,
+    "narration": "O primeiro alvo são as tarefas previsíveis e baseadas em volume, como triagem de chamados e atendimento inicial.",
+    "text": "O primeiro alvo são as tarefas previsíveis e baseadas em volume, como triagem de chamados e atendimento inicial.",
+    "duration_s": 6.420317
+  },
+  {
+    "scene_id": "scene_18",
+    "narration_text": "Hoje, assistentes virtuais resolvem dúvidas frequentes, agendam horários e processam reembolsos sem intervenção humana direta.",
+    "narration_start": 120.55,
+    "narration_end": 127.8,
+    "visual_description": "Tela de chat ou mensagens automatizadas",
+    "visual_prompt": "Tela de chat ou mensagens automatizadas",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_18.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.256236,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Hoje, assistentes virtuais resolvem dúvidas frequentes, agendam horários e processam reembolsos sem intervenção humana direta.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 18,
+    "narration": "Hoje, assistentes virtuais resolvem dúvidas frequentes, agendam horários e processam reembolsos sem intervenção humana direta.",
+    "text": "Hoje, assistentes virtuais resolvem dúvidas frequentes, agendam horários e processam reembolsos sem intervenção humana direta.",
+    "duration_s": 7.256236
+  },
+  {
+    "scene_id": "scene_19",
+    "narration_text": "Na área administrativa e financeira, lançamentos de notas fiscais, conciliações bancárias e relatórios mensais estão sendo automatizados.",
+    "narration_start": 127.8,
+    "narration_end": 136.23,
+    "visual_description": "Contador ou analista financeiro usando calculadora e computador",
+    "visual_prompt": "Contador ou analista financeiro usando calculadora e computador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_19.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 8.428844,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Na área administrativa e financeira, lançamentos de notas fiscais, conciliações bancárias e relatórios mensais estão sendo automatizados.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 19,
+    "narration": "Na área administrativa e financeira, lançamentos de notas fiscais, conciliações bancárias e relatórios mensais estão sendo automatizados.",
+    "text": "Na área administrativa e financeira, lançamentos de notas fiscais, conciliações bancárias e relatórios mensais estão sendo automatizados.",
+    "duration_s": 8.428844
+  },
+  {
+    "scene_id": "scene_20",
+    "narration_text": "Cruzar milhares de linhas em uma planilha deixou de ser uma tarefa de horas para se tornar um comando de segundos.",
+    "narration_start": 136.23,
+    "narration_end": 142.14,
+    "visual_description": "Planilha de dados sendo rolada em monitor",
+    "visual_prompt": "Planilha de dados sendo rolada em monitor",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_20.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.909478,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Cruzar milhares de linhas em uma planilha deixou de ser uma tarefa de horas para se tornar um comando de segundos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 20,
+    "narration": "Cruzar milhares de linhas em uma planilha deixou de ser uma tarefa de horas para se tornar um comando de segundos.",
+    "text": "Cruzar milhares de linhas em uma planilha deixou de ser uma tarefa de horas para se tornar um comando de segundos.",
+    "duration_s": 5.909478
+  },
+  {
+    "scene_id": "scene_21",
+    "narration_text": "Até mesmo na programação, escrever código repetitivo, criar testes unitários e documentar funções já conta com copilotos.",
+    "narration_start": 142.14,
+    "narration_end": 149.42,
+    "visual_description": "Programador escrevendo código em tela escura",
+    "visual_prompt": "Programador escrevendo código em tela escura",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_21.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.279456,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Até mesmo na programação, escrever código repetitivo, criar testes unitários e documentar funções já conta com copilotos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 21,
+    "narration": "Até mesmo na programação, escrever código repetitivo, criar testes unitários e documentar funções já conta com copilotos.",
+    "text": "Até mesmo na programação, escrever código repetitivo, criar testes unitários e documentar funções já conta com copilotos.",
+    "duration_s": 7.279456
+  },
+  {
+    "scene_id": "scene_22",
+    "narration_text": "Na produção de conteúdo, rascunhos de e-mails, resumos de reuniões, legendas e traduções são gerados instantaneamente.",
+    "narration_start": 149.42,
+    "narration_end": 156.55,
+    "visual_description": "Redator ou jornalista digitando em café",
+    "visual_prompt": "Redator ou jornalista digitando em café",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_22.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.128526,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Na produção de conteúdo, rascunhos de e-mails, resumos de reuniões, legendas e traduções são gerados instantaneamente.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 22,
+    "narration": "Na produção de conteúdo, rascunhos de e-mails, resumos de reuniões, legendas e traduções são gerados instantaneamente.",
+    "text": "Na produção de conteúdo, rascunhos de e-mails, resumos de reuniões, legendas e traduções são gerados instantaneamente.",
+    "duration_s": 7.128526
+  },
+  {
+    "scene_id": "scene_23",
+    "narration_text": "No design e no marketing, variações de anúncios, remoção de fundos e testes de layout acontecem em ritmo acelerado.",
+    "narration_start": 156.55,
+    "narration_end": 163.09,
+    "visual_description": "Designer gráfico trabalhando em tablet ou monitor",
+    "visual_prompt": "Designer gráfico trabalhando em tablet ou monitor",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_23.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.536417,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "No design e no marketing, variações de anúncios, remoção de fundos e testes de layout acontecem em ritmo acelerado.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 23,
+    "narration": "No design e no marketing, variações de anúncios, remoção de fundos e testes de layout acontecem em ritmo acelerado.",
+    "text": "No design e no marketing, variações de anúncios, remoção de fundos e testes de layout acontecem em ritmo acelerado.",
+    "duration_s": 6.536417
+  },
+  {
+    "scene_id": "scene_24",
+    "narration_text": "Em recursos humanos, sistemas filtram currículos, organizam agendas de entrevistas e resumem perfis de candidatos.",
+    "narration_start": 163.09,
+    "narration_end": 169.91,
+    "visual_description": "Recrutador analisando currículos em escritório",
+    "visual_prompt": "Recrutador analisando currículos em escritório",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_24.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.826667,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Em recursos humanos, sistemas filtram currículos, organizam agendas de entrevistas e resumem perfis de candidatos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 24,
+    "narration": "Em recursos humanos, sistemas filtram currículos, organizam agendas de entrevistas e resumem perfis de candidatos.",
+    "text": "Em recursos humanos, sistemas filtram currículos, organizam agendas de entrevistas e resumem perfis de candidatos.",
+    "duration_s": 6.826667
+  },
+  {
+    "scene_id": "scene_25",
+    "narration_text": "Na logística, algoritmos preveem demanda, otimizam rotas de entrega e reduzem desperdícios de estoque em tempo real.",
+    "narration_start": 169.91,
+    "narration_end": 176.38,
+    "visual_description": "Centro logístico com esteiras e caixas em movimento",
+    "visual_prompt": "Centro logístico com esteiras e caixas em movimento",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_25.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.466757,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Na logística, algoritmos preveem demanda, otimizam rotas de entrega e reduzem desperdícios de estoque em tempo real.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 25,
+    "narration": "Na logística, algoritmos preveem demanda, otimizam rotas de entrega e reduzem desperdícios de estoque em tempo real.",
+    "text": "Na logística, algoritmos preveem demanda, otimizam rotas de entrega e reduzem desperdícios de estoque em tempo real.",
+    "duration_s": 6.466757
+  },
+  {
+    "scene_id": "scene_26",
+    "narration_text": "No varejo digital, recomendações personalizadas e precificação dinâmica ajustam ofertas a cada segundo conforme o comportamento.",
+    "narration_start": 176.38,
+    "narration_end": 183.51,
+    "visual_description": "Pessoa fazendo compras online ou usando e-commerce",
+    "visual_prompt": "Pessoa fazendo compras online ou usando e-commerce",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_26.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.128526,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "No varejo digital, recomendações personalizadas e precificação dinâmica ajustam ofertas a cada segundo conforme o comportamento.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 26,
+    "narration": "No varejo digital, recomendações personalizadas e precificação dinâmica ajustam ofertas a cada segundo conforme o comportamento.",
+    "text": "No varejo digital, recomendações personalizadas e precificação dinâmica ajustam ofertas a cada segundo conforme o comportamento.",
+    "duration_s": 7.128526
+  },
+  {
+    "scene_id": "scene_27",
+    "narration_text": "Na educação, plataformas adaptam exercícios ao ritmo de cada aluno e corrigem avaliações objetivas automaticamente.",
+    "narration_start": 183.51,
+    "narration_end": 190.52,
+    "visual_description": "Estudante assistindo aula online em notebook",
+    "visual_prompt": "Estudante assistindo aula online em notebook",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_27.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.012426,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Na educação, plataformas adaptam exercícios ao ritmo de cada aluno e corrigem avaliações objetivas automaticamente.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 27,
+    "narration": "Na educação, plataformas adaptam exercícios ao ritmo de cada aluno e corrigem avaliações objetivas automaticamente.",
+    "text": "Na educação, plataformas adaptam exercícios ao ritmo de cada aluno e corrigem avaliações objetivas automaticamente.",
+    "duration_s": 7.012426
+  },
+  {
+    "scene_id": "scene_28",
+    "narration_text": "O padrão é claro: qualquer atividade que dependa de copiar, formatar, resumir ou classificar informações está sendo transformada.",
+    "narration_start": 190.52,
+    "narration_end": 197.92,
+    "visual_description": "Engenheiro observando planta ou modelo 3D em tela",
+    "visual_prompt": "Engenheiro observando planta ou modelo 3D em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_28.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.395556,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "O padrão é claro: qualquer atividade que dependa de copiar, formatar, resumir ou classificar informações está sendo transformada.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 28,
+    "narration": "O padrão é claro: qualquer atividade que dependa de copiar, formatar, resumir ou classificar informações está sendo transformada.",
+    "text": "O padrão é claro: qualquer atividade que dependa de copiar, formatar, resumir ou classificar informações está sendo transformada.",
+    "duration_s": 7.395556
+  },
+  {
+    "scene_id": "scene_29",
+    "narration_text": "Isso significa que o trabalho operacional puro perde valor econômico quando pode ser executado por software.",
+    "narration_start": 197.92,
+    "narration_end": 203.85,
+    "visual_description": "Sala de reunião vazia com telas acesas",
+    "visual_prompt": "Sala de reunião vazia com telas acesas",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_29.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.932698,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Isso significa que o trabalho operacional puro perde valor econômico quando pode ser executado por software.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 29,
+    "narration": "Isso significa que o trabalho operacional puro perde valor econômico quando pode ser executado por software.",
+    "text": "Isso significa que o trabalho operacional puro perde valor econômico quando pode ser executado por software.",
+    "duration_s": 5.932698
+  },
+  {
+    "scene_id": "scene_30",
+    "narration_text": "Mas atenção: automatizar uma tarefa não é a mesma coisa que eliminar uma profissão inteira.",
+    "narration_start": 203.85,
+    "narration_end": 208.91,
+    "visual_description": "Profissional concentrado analisando projeto",
+    "visual_prompt": "Profissional concentrado analisando projeto",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_30.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.06195,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Mas atenção: automatizar uma tarefa não é a mesma coisa que eliminar uma profissão inteira.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 30,
+    "narration": "Mas atenção: automatizar uma tarefa não é a mesma coisa que eliminar uma profissão inteira.",
+    "text": "Mas atenção: automatizar uma tarefa não é a mesma coisa que eliminar uma profissão inteira.",
+    "duration_s": 5.06195
+  },
+  {
+    "scene_id": "scene_31",
+    "narration_text": "Essa é a distinção mais importante deste vídeo: a inteligência artificial substitui tarefas, não necessariamente carreiras completas.",
+    "narration_start": 208.91,
+    "narration_end": 216.58,
+    "visual_description": "Duas pessoas conversando em frente a quadro branco",
+    "visual_prompt": "Duas pessoas conversando em frente a quadro branco",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_31.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.674195,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Essa é a distinção mais importante deste vídeo: a inteligência artificial substitui tarefas, não necessariamente carreiras completas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 31,
+    "narration": "Essa é a distinção mais importante deste vídeo: a inteligência artificial substitui tarefas, não necessariamente carreiras completas.",
+    "text": "Essa é a distinção mais importante deste vídeo: a inteligência artificial substitui tarefas, não necessariamente carreiras completas.",
+    "duration_s": 7.674195
+  },
+  {
+    "scene_id": "scene_32",
+    "narration_text": "Um arquiteto não passa o dia apenas desenhando linhas; ele entende o cliente, negocia restrições e assume responsabilidade técnica.",
+    "narration_start": 216.58,
+    "narration_end": 223.7,
+    "visual_description": "Arquiteto ou engenheiro revisando projeto em mesa",
+    "visual_prompt": "Arquiteto ou engenheiro revisando projeto em mesa",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_32.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.116916,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Um arquiteto não passa o dia apenas desenhando linhas; ele entende o cliente, negocia restrições e assume responsabilidade técnica.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 32,
+    "narration": "Um arquiteto não passa o dia apenas desenhando linhas; ele entende o cliente, negocia restrições e assume responsabilidade técnica.",
+    "text": "Um arquiteto não passa o dia apenas desenhando linhas; ele entende o cliente, negocia restrições e assume responsabilidade técnica.",
+    "duration_s": 7.116916
+  },
+  {
+    "scene_id": "scene_33",
+    "narration_text": "Um médico não apenas lê exames; ele acolhe o paciente, interpreta o contexto humano e decide o tratamento seguro.",
+    "narration_start": 223.7,
+    "narration_end": 229.99,
+    "visual_description": "Enfermeira ou médico conversando com paciente",
+    "visual_prompt": "Enfermeira ou médico conversando com paciente",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_33.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.292608,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Um médico não apenas lê exames; ele acolhe o paciente, interpreta o contexto humano e decide o tratamento seguro.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 33,
+    "narration": "Um médico não apenas lê exames; ele acolhe o paciente, interpreta o contexto humano e decide o tratamento seguro.",
+    "text": "Um médico não apenas lê exames; ele acolhe o paciente, interpreta o contexto humano e decide o tratamento seguro.",
+    "duration_s": 6.292608
+  },
+  {
+    "scene_id": "scene_34",
+    "narration_text": "Um professor não apenas entrega informação; ele inspira, percebe dificuldades emocionais e adapta a didática ao grupo.",
+    "narration_start": 229.99,
+    "narration_end": 236.5,
+    "visual_description": "Professor explicando conteúdo para alunos em sala",
+    "visual_prompt": "Professor explicando conteúdo para alunos em sala",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_34.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.501587,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Um professor não apenas entrega informação; ele inspira, percebe dificuldades emocionais e adapta a didática ao grupo.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 34,
+    "narration": "Um professor não apenas entrega informação; ele inspira, percebe dificuldades emocionais e adapta a didática ao grupo.",
+    "text": "Um professor não apenas entrega informação; ele inspira, percebe dificuldades emocionais e adapta a didática ao grupo.",
+    "duration_s": 6.501587
+  },
+  {
+    "scene_id": "scene_35",
+    "narration_text": "Na tecnologia, o programador júnior que apenas traduz especificações simples enfrenta mais pressão do que quem projeta sistemas.",
+    "narration_start": 236.5,
+    "narration_end": 243.62,
+    "visual_description": "Desenvolvedor sênior orientando colega no computador",
+    "visual_prompt": "Desenvolvedor sênior orientando colega no computador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_35.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.128526,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Na tecnologia, o programador júnior que apenas traduz especificações simples enfrenta mais pressão do que quem projeta sistemas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 35,
+    "narration": "Na tecnologia, o programador júnior que apenas traduz especificações simples enfrenta mais pressão do que quem projeta sistemas.",
+    "text": "Na tecnologia, o programador júnior que apenas traduz especificações simples enfrenta mais pressão do que quem projeta sistemas.",
+    "duration_s": 7.128526
+  },
+  {
+    "scene_id": "scene_36",
+    "narration_text": "No marketing, quem só escreve textos genéricos perde espaço, mas quem entende posicionamento e psicologia do consumidor cresce.",
+    "narration_start": 243.62,
+    "narration_end": 251.03,
+    "visual_description": "Equipe de marketing analisando campanha em tela",
+    "visual_prompt": "Equipe de marketing analisando campanha em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_36.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.407166,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "No marketing, quem só escreve textos genéricos perde espaço, mas quem entende posicionamento e psicologia do consumidor cresce.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 36,
+    "narration": "No marketing, quem só escreve textos genéricos perde espaço, mas quem entende posicionamento e psicologia do consumidor cresce.",
+    "text": "No marketing, quem só escreve textos genéricos perde espaço, mas quem entende posicionamento e psicologia do consumidor cresce.",
+    "duration_s": 7.407166
+  },
+  {
+    "scene_id": "scene_37",
+    "narration_text": "Nas finanças, a planilha pronta vale pouco; o valor está em interpretar riscos e alinhar decisões ao momento da empresa.",
+    "narration_start": 251.03,
+    "narration_end": 257.9,
+    "visual_description": "Consultor financeiro apresentando plano para cliente",
+    "visual_prompt": "Consultor financeiro apresentando plano para cliente",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_37.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.873107,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Nas finanças, a planilha pronta vale pouco; o valor está em interpretar riscos e alinhar decisões ao momento da empresa.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 37,
+    "narration": "Nas finanças, a planilha pronta vale pouco; o valor está em interpretar riscos e alinhar decisões ao momento da empresa.",
+    "text": "Nas finanças, a planilha pronta vale pouco; o valor está em interpretar riscos e alinhar decisões ao momento da empresa.",
+    "duration_s": 6.873107
+  },
+  {
+    "scene_id": "scene_38",
+    "narration_text": "Em fábricas modernas, o operador manual vira supervisor de sistemas automatizados, responsável por qualidade e manutenção.",
+    "narration_start": 257.9,
+    "narration_end": 265.3,
+    "visual_description": "Operador supervisionando painel de controle industrial",
+    "visual_prompt": "Operador supervisionando painel de controle industrial",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_38.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.395556,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Em fábricas modernas, o operador manual vira supervisor de sistemas automatizados, responsável por qualidade e manutenção.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 38,
+    "narration": "Em fábricas modernas, o operador manual vira supervisor de sistemas automatizados, responsável por qualidade e manutenção.",
+    "text": "Em fábricas modernas, o operador manual vira supervisor de sistemas automatizados, responsável por qualidade e manutenção.",
+    "duration_s": 7.395556
+  },
+  {
+    "scene_id": "scene_39",
+    "narration_text": "Na comunicação, ferramentas editam vídeos e transcrevem entrevistas, liberando tempo para apuração profunda e narrativa.",
+    "narration_start": 265.3,
+    "narration_end": 272.11,
+    "visual_description": "Jornalista ou produtor em estúdio de gravação",
+    "visual_prompt": "Jornalista ou produtor em estúdio de gravação",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_39.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.815057,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Na comunicação, ferramentas editam vídeos e transcrevem entrevistas, liberando tempo para apuração profunda e narrativa.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 39,
+    "narration": "Na comunicação, ferramentas editam vídeos e transcrevem entrevistas, liberando tempo para apuração profunda e narrativa.",
+    "text": "Na comunicação, ferramentas editam vídeos e transcrevem entrevistas, liberando tempo para apuração profunda e narrativa.",
+    "duration_s": 6.815057
+  },
+  {
+    "scene_id": "scene_40",
+    "narration_text": "O trabalho remoto também muda: equipes menores, apoiadas por automação, entregam projetos que antes exigiam departamentos.",
+    "narration_start": 272.11,
+    "narration_end": 279.3,
+    "visual_description": "Pessoa trabalhando em home office com fone de ouvido",
+    "visual_prompt": "Pessoa trabalhando em home office com fone de ouvido",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_40.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.186576,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O trabalho remoto também muda: equipes menores, apoiadas por automação, entregam projetos que antes exigiam departamentos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 40,
+    "narration": "O trabalho remoto também muda: equipes menores, apoiadas por automação, entregam projetos que antes exigiam departamentos.",
+    "text": "O trabalho remoto também muda: equipes menores, apoiadas por automação, entregam projetos que antes exigiam departamentos.",
+    "duration_s": 7.186576
+  },
+  {
+    "scene_id": "scene_41",
+    "narration_text": "Em vendas, o atendimento básico é automatizado, mas vendas complexas continuam dependendo de confiança e escuta ativa.",
+    "narration_start": 279.3,
+    "narration_end": 286.13,
+    "visual_description": "Corretor ou vendedor conversando com cliente",
+    "visual_prompt": "Corretor ou vendedor conversando com cliente",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_41.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.826667,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Em vendas, o atendimento básico é automatizado, mas vendas complexas continuam dependendo de confiança e escuta ativa.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 41,
+    "narration": "Em vendas, o atendimento básico é automatizado, mas vendas complexas continuam dependendo de confiança e escuta ativa.",
+    "text": "Em vendas, o atendimento básico é automatizado, mas vendas complexas continuam dependendo de confiança e escuta ativa.",
+    "duration_s": 6.826667
+  },
+  {
+    "scene_id": "scene_42",
+    "narration_text": "Na pesquisa científica, modelos aceleram simulações, mas formular boas hipóteses continua sendo um desafio humano.",
+    "narration_start": 286.13,
+    "narration_end": 292.85,
+    "visual_description": "Cientista em laboratório analisando amostras",
+    "visual_prompt": "Cientista em laboratório analisando amostras",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_42.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.722177,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Na pesquisa científica, modelos aceleram simulações, mas formular boas hipóteses continua sendo um desafio humano.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 42,
+    "narration": "Na pesquisa científica, modelos aceleram simulações, mas formular boas hipóteses continua sendo um desafio humano.",
+    "text": "Na pesquisa científica, modelos aceleram simulações, mas formular boas hipóteses continua sendo um desafio humano.",
+    "duration_s": 6.722177
+  },
+  {
+    "scene_id": "scene_43",
+    "narration_text": "Portanto, o risco real não está no título do cargo, mas em continuar executando apenas a parte mecânica da função.",
+    "narration_start": 292.85,
+    "narration_end": 299.11,
+    "visual_description": "Pessoas em treinamento corporativo ou workshop",
+    "visual_prompt": "Pessoas em treinamento corporativo ou workshop",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_43.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.257778,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Portanto, o risco real não está no título do cargo, mas em continuar executando apenas a parte mecânica da função.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 43,
+    "narration": "Portanto, o risco real não está no título do cargo, mas em continuar executando apenas a parte mecânica da função.",
+    "text": "Portanto, o risco real não está no título do cargo, mas em continuar executando apenas a parte mecânica da função.",
+    "duration_s": 6.257778
+  },
+  {
+    "scene_id": "scene_44",
+    "narration_text": "Quem sobe um degrau na cadeia de valor passa a dirigir a tecnologia, em vez de competir com ela.",
+    "narration_start": 299.11,
+    "narration_end": 304.27,
+    "visual_description": "Pessoa subindo escadas em prédio moderno",
+    "visual_prompt": "Pessoa subindo escadas em prédio moderno",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_44.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.16644,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Quem sobe um degrau na cadeia de valor passa a dirigir a tecnologia, em vez de competir com ela.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 44,
+    "narration": "Quem sobe um degrau na cadeia de valor passa a dirigir a tecnologia, em vez de competir com ela.",
+    "text": "Quem sobe um degrau na cadeia de valor passa a dirigir a tecnologia, em vez de competir com ela.",
+    "duration_s": 5.16644
+  },
+  {
+    "scene_id": "scene_45",
+    "narration_text": "E é aqui que chegamos à pergunta central: o que a inteligência artificial ainda não consegue substituir?",
+    "narration_start": 304.27,
+    "narration_end": 309.49,
+    "visual_description": "Close em rosto de profissional determinado",
+    "visual_prompt": "Close em rosto de profissional determinado",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_45.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.21288,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "E é aqui que chegamos à pergunta central: o que a inteligência artificial ainda não consegue substituir?",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 45,
+    "narration": "E é aqui que chegamos à pergunta central: o que a inteligência artificial ainda não consegue substituir?",
+    "text": "E é aqui que chegamos à pergunta central: o que a inteligência artificial ainda não consegue substituir?",
+    "duration_s": 5.21288
+  },
+  {
+    "scene_id": "scene_46",
+    "narration_text": "A primeira grande fronteira é o julgamento humano em cenários ambíguos, onde não existe resposta certa nos dados históricos.",
+    "narration_start": 309.49,
+    "narration_end": 316.48,
+    "visual_description": "Líder falando com equipe em sala de reunião",
+    "visual_prompt": "Líder falando com equipe em sala de reunião",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_46.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.989206,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "A primeira grande fronteira é o julgamento humano em cenários ambíguos, onde não existe resposta certa nos dados históricos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 46,
+    "narration": "A primeira grande fronteira é o julgamento humano em cenários ambíguos, onde não existe resposta certa nos dados históricos.",
+    "text": "A primeira grande fronteira é o julgamento humano em cenários ambíguos, onde não existe resposta certa nos dados históricos.",
+    "duration_s": 6.989206
+  },
+  {
+    "scene_id": "scene_47",
+    "narration_text": "Modelos estatísticos calculam probabilidades, mas não assumem responsabilidade ética, jurídica ou financeira por uma decisão difícil.",
+    "narration_start": 316.48,
+    "narration_end": 324.36,
+    "visual_description": "Duas pessoas apertando as mãos após negociação",
+    "visual_prompt": "Duas pessoas apertando as mãos após negociação",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_47.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.883175,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Modelos estatísticos calculam probabilidades, mas não assumem responsabilidade ética, jurídica ou financeira por uma decisão difícil.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 47,
+    "narration": "Modelos estatísticos calculam probabilidades, mas não assumem responsabilidade ética, jurídica ou financeira por uma decisão difícil.",
+    "text": "Modelos estatísticos calculam probabilidades, mas não assumem responsabilidade ética, jurídica ou financeira por uma decisão difícil.",
+    "duration_s": 7.883175
+  },
+  {
+    "scene_id": "scene_48",
+    "narration_text": "A segunda fronteira é a liderança real: inspirar pessoas em momentos de crise, alinhar interesses e construir confiança.",
+    "narration_start": 324.36,
+    "narration_end": 330.93,
+    "visual_description": "Gestor ouvindo atentamente colaborador",
+    "visual_prompt": "Gestor ouvindo atentamente colaborador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_48.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.571247,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "A segunda fronteira é a liderança real: inspirar pessoas em momentos de crise, alinhar interesses e construir confiança.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 48,
+    "narration": "A segunda fronteira é a liderança real: inspirar pessoas em momentos de crise, alinhar interesses e construir confiança.",
+    "text": "A segunda fronteira é a liderança real: inspirar pessoas em momentos de crise, alinhar interesses e construir confiança.",
+    "duration_s": 6.571247
+  },
+  {
+    "scene_id": "scene_49",
+    "narration_text": "Nenhuma máquina cria senso de propósito compartilhado ou resolve conflitos emocionais entre sócios e equipes.",
+    "narration_start": 330.93,
+    "narration_end": 337.51,
+    "visual_description": "Equipe comemorando resultado ou projeto concluído",
+    "visual_prompt": "Equipe comemorando resultado ou projeto concluído",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_49.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.582857,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Nenhuma máquina cria senso de propósito compartilhado ou resolve conflitos emocionais entre sócios e equipes.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 49,
+    "narration": "Nenhuma máquina cria senso de propósito compartilhado ou resolve conflitos emocionais entre sócios e equipes.",
+    "text": "Nenhuma máquina cria senso de propósito compartilhado ou resolve conflitos emocionais entre sócios e equipes.",
+    "duration_s": 6.582857
+  },
+  {
+    "scene_id": "scene_50",
+    "narration_text": "A terceira fronteira é a negociação complexa, onde tom de voz, timing, leitura de ambiente e concessões fazem toda diferença.",
+    "narration_start": 337.51,
+    "narration_end": 344.84,
+    "visual_description": "Mesa de negociação com executivos conversando",
+    "visual_prompt": "Mesa de negociação com executivos conversando",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_50.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.325896,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "A terceira fronteira é a negociação complexa, onde tom de voz, timing, leitura de ambiente e concessões fazem toda diferença.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 50,
+    "narration": "A terceira fronteira é a negociação complexa, onde tom de voz, timing, leitura de ambiente e concessões fazem toda diferença.",
+    "text": "A terceira fronteira é a negociação complexa, onde tom de voz, timing, leitura de ambiente e concessões fazem toda diferença.",
+    "duration_s": 7.325896
+  },
+  {
+    "scene_id": "scene_51",
+    "narration_text": "A quarta fronteira é a criatividade aplicada: conectar referências improváveis para resolver um problema novo de negócio.",
+    "narration_start": 344.84,
+    "narration_end": 351.26,
+    "visual_description": "Criativos desenhando ideias em caderno ou post-its",
+    "visual_prompt": "Criativos desenhando ideias em caderno ou post-its",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_51.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.420317,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A quarta fronteira é a criatividade aplicada: conectar referências improváveis para resolver um problema novo de negócio.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 51,
+    "narration": "A quarta fronteira é a criatividade aplicada: conectar referências improváveis para resolver um problema novo de negócio.",
+    "text": "A quarta fronteira é a criatividade aplicada: conectar referências improváveis para resolver um problema novo de negócio.",
+    "duration_s": 6.420317
+  },
+  {
+    "scene_id": "scene_52",
+    "narration_text": "A inteligência artificial recombina muito bem o que já existe, mas tem dificuldade para definir o que realmente importa criar.",
+    "narration_start": 351.26,
+    "narration_end": 358.04,
+    "visual_description": "Artista ou designer criando projeto manual",
+    "visual_prompt": "Artista ou designer criando projeto manual",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_52.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.780227,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "A inteligência artificial recombina muito bem o que já existe, mas tem dificuldade para definir o que realmente importa criar.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 52,
+    "narration": "A inteligência artificial recombina muito bem o que já existe, mas tem dificuldade para definir o que realmente importa criar.",
+    "text": "A inteligência artificial recombina muito bem o que já existe, mas tem dificuldade para definir o que realmente importa criar.",
+    "duration_s": 6.780227
+  },
+  {
+    "scene_id": "scene_53",
+    "narration_text": "A quinta fronteira é a visão sistêmica: enxergar como uma mudança tecnológica afeta clientes, cultura, marca e operação.",
+    "narration_start": 358.04,
+    "narration_end": 365.3,
+    "visual_description": "Pessoa analisando mapa ou estratégia em mesa",
+    "visual_prompt": "Pessoa analisando mapa ou estratégia em mesa",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_53.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.256236,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "A quinta fronteira é a visão sistêmica: enxergar como uma mudança tecnológica afeta clientes, cultura, marca e operação.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 53,
+    "narration": "A quinta fronteira é a visão sistêmica: enxergar como uma mudança tecnológica afeta clientes, cultura, marca e operação.",
+    "text": "A quinta fronteira é a visão sistêmica: enxergar como uma mudança tecnológica afeta clientes, cultura, marca e operação.",
+    "duration_s": 7.256236
+  },
+  {
+    "scene_id": "scene_54",
+    "narration_text": "Além disso, profissões que exigem destreza física em ambientes imprevisíveis seguem muito mais difíceis de automatizar.",
+    "narration_start": 365.3,
+    "narration_end": 371.76,
+    "visual_description": "Técnico realizando reparo físico em equipamento",
+    "visual_prompt": "Técnico realizando reparo físico em equipamento",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_54.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.466757,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Além disso, profissões que exigem destreza física em ambientes imprevisíveis seguem muito mais difíceis de automatizar.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 54,
+    "narration": "Além disso, profissões que exigem destreza física em ambientes imprevisíveis seguem muito mais difíceis de automatizar.",
+    "text": "Além disso, profissões que exigem destreza física em ambientes imprevisíveis seguem muito mais difíceis de automatizar.",
+    "duration_s": 6.466757
+  },
+  {
+    "scene_id": "scene_55",
+    "narration_text": "E qualquer serviço baseado em empatia genuína, cuidado humano e presença física mantém um valor que o software não replica.",
+    "narration_start": 371.76,
+    "narration_end": 378.45,
+    "visual_description": "Psicólogo ou terapeuta em atendimento",
+    "visual_prompt": "Psicólogo ou terapeuta em atendimento",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_55.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.687347,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "E qualquer serviço baseado em empatia genuína, cuidado humano e presença física mantém um valor que o software não replica.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 55,
+    "narration": "E qualquer serviço baseado em empatia genuína, cuidado humano e presença física mantém um valor que o software não replica.",
+    "text": "E qualquer serviço baseado em empatia genuína, cuidado humano e presença física mantém um valor que o software não replica.",
+    "duration_s": 6.687347
+  },
+  {
+    "scene_id": "scene_56",
+    "narration_text": "Saber fazer as perguntas certas vale mais do que decorar respostas, porque a máquina responde rápido, mas não sabe o que perguntar.",
+    "narration_start": 378.45,
+    "narration_end": 385.71,
+    "visual_description": "Pessoa fazendo pergunta em palestra ou auditório",
+    "visual_prompt": "Pessoa fazendo pergunta em palestra ou auditório",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_56.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.256236,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Saber fazer as perguntas certas vale mais do que decorar respostas, porque a máquina responde rápido, mas não sabe o que perguntar.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 56,
+    "narration": "Saber fazer as perguntas certas vale mais do que decorar respostas, porque a máquina responde rápido, mas não sabe o que perguntar.",
+    "text": "Saber fazer as perguntas certas vale mais do que decorar respostas, porque a máquina responde rápido, mas não sabe o que perguntar.",
+    "duration_s": 7.256236
+  },
+  {
+    "scene_id": "scene_57",
+    "narration_text": "Outro ponto crítico é a curadoria: modelos erram com confiança, e alguém precisa validar fatos, fontes e coerência.",
+    "narration_start": 385.71,
+    "narration_end": 392.56,
+    "visual_description": "Revisor checando detalhes em documento impresso",
+    "visual_prompt": "Revisor checando detalhes em documento impresso",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_57.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.849887,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Outro ponto crítico é a curadoria: modelos erram com confiança, e alguém precisa validar fatos, fontes e coerência.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 57,
+    "narration": "Outro ponto crítico é a curadoria: modelos erram com confiança, e alguém precisa validar fatos, fontes e coerência.",
+    "text": "Outro ponto crítico é a curadoria: modelos erram com confiança, e alguém precisa validar fatos, fontes e coerência.",
+    "duration_s": 6.849887
+  },
+  {
+    "scene_id": "scene_58",
+    "narration_text": "Em resumo, tudo o que envolve responsabilidade, contexto humano, confiança e direção estratégica continua sendo território humano.",
+    "narration_start": 392.56,
+    "narration_end": 399.5,
+    "visual_description": "Empreendedor apresentando ideia para investidores",
+    "visual_prompt": "Empreendedor apresentando ideia para investidores",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_58.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.942766,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Em resumo, tudo o que envolve responsabilidade, contexto humano, confiança e direção estratégica continua sendo território humano.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 58,
+    "narration": "Em resumo, tudo o que envolve responsabilidade, contexto humano, confiança e direção estratégica continua sendo território humano.",
+    "text": "Em resumo, tudo o que envolve responsabilidade, contexto humano, confiança e direção estratégica continua sendo território humano.",
+    "duration_s": 6.942766
+  },
+  {
+    "scene_id": "scene_59",
+    "narration_text": "Mas saber o que a máquina não faz é apenas metade do jogo. A outra metade é saber trabalhar junto com ela.",
+    "narration_start": 399.5,
+    "narration_end": 405.52,
+    "visual_description": "Pessoa olhando para frente em corredor iluminado",
+    "visual_prompt": "Pessoa olhando para frente em corredor iluminado",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_59.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.025578,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Mas saber o que a máquina não faz é apenas metade do jogo. A outra metade é saber trabalhar junto com ela.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 59,
+    "narration": "Mas saber o que a máquina não faz é apenas metade do jogo. A outra metade é saber trabalhar junto com ela.",
+    "text": "Mas saber o que a máquina não faz é apenas metade do jogo. A outra metade é saber trabalhar junto com ela.",
+    "duration_s": 6.025578
+  },
+  {
+    "scene_id": "scene_60",
+    "narration_text": "É aí que surge o profissional que não apenas sobrevive à mudança, mas multiplica sua relevância no mercado.",
+    "narration_start": 405.52,
+    "narration_end": 411.33,
+    "visual_description": "Profissional usando notebook com expressão confiante",
+    "visual_prompt": "Profissional usando notebook com expressão confiante",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_60.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.804989,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "É aí que surge o profissional que não apenas sobrevive à mudança, mas multiplica sua relevância no mercado.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 60,
+    "narration": "É aí que surge o profissional que não apenas sobrevive à mudança, mas multiplica sua relevância no mercado.",
+    "text": "É aí que surge o profissional que não apenas sobrevive à mudança, mas multiplica sua relevância no mercado.",
+    "duration_s": 5.804989
+  },
+  {
+    "scene_id": "scene_61",
+    "narration_text": "Existe uma frase que resume bem esse momento: você não será substituído pela inteligência artificial, mas por alguém que a usa melhor.",
+    "narration_start": 411.33,
+    "narration_end": 418.44,
+    "visual_description": "Pessoa trabalhando com agilidade em notebook moderno",
+    "visual_prompt": "Pessoa trabalhando com agilidade em notebook moderno",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_61.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.105306,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Existe uma frase que resume bem esse momento: você não será substituído pela inteligência artificial, mas por alguém que a usa melhor.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 61,
+    "narration": "Existe uma frase que resume bem esse momento: você não será substituído pela inteligência artificial, mas por alguém que a usa melhor.",
+    "text": "Existe uma frase que resume bem esse momento: você não será substituído pela inteligência artificial, mas por alguém que a usa melhor.",
+    "duration_s": 7.105306
+  },
+  {
+    "scene_id": "scene_62",
+    "narration_text": "O profissional com vantagem usa a IA como um multiplicador de capacidade, delegando o rascunho e focando na qualidade final.",
+    "narration_start": 418.44,
+    "narration_end": 425.34,
+    "visual_description": "Analista revisando gráficos gerados em tela",
+    "visual_prompt": "Analista revisando gráficos gerados em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_62.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.907937,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O profissional com vantagem usa a IA como um multiplicador de capacidade, delegando o rascunho e focando na qualidade final.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 62,
+    "narration": "O profissional com vantagem usa a IA como um multiplicador de capacidade, delegando o rascunho e focando na qualidade final.",
+    "text": "O profissional com vantagem usa a IA como um multiplicador de capacidade, delegando o rascunho e focando na qualidade final.",
+    "duration_s": 6.907937
+  },
+  {
+    "scene_id": "scene_63",
+    "narration_text": "Em vez de gastar três horas organizando uma ata ou um relatório, ele gera a base em minutos e dedica tempo à estratégia.",
+    "narration_start": 425.34,
+    "narration_end": 432.24,
+    "visual_description": "Gestor coordenando projeto com equipe",
+    "visual_prompt": "Gestor coordenando projeto com equipe",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_63.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.896327,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Em vez de gastar três horas organizando uma ata ou um relatório, ele gera a base em minutos e dedica tempo à estratégia.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 63,
+    "narration": "Em vez de gastar três horas organizando uma ata ou um relatório, ele gera a base em minutos e dedica tempo à estratégia.",
+    "text": "Em vez de gastar três horas organizando uma ata ou um relatório, ele gera a base em minutos e dedica tempo à estratégia.",
+    "duration_s": 6.896327
+  },
+  {
+    "scene_id": "scene_64",
+    "narration_text": "A primeira competência desse profissional é o letramento digital prático: entender o que cada ferramenta faz bem e onde falha.",
+    "narration_start": 432.24,
+    "narration_end": 439.01,
+    "visual_description": "Pessoa testando ferramentas digitais no computador",
+    "visual_prompt": "Pessoa testando ferramentas digitais no computador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_64.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.768617,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "A primeira competência desse profissional é o letramento digital prático: entender o que cada ferramenta faz bem e onde falha.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 64,
+    "narration": "A primeira competência desse profissional é o letramento digital prático: entender o que cada ferramenta faz bem e onde falha.",
+    "text": "A primeira competência desse profissional é o letramento digital prático: entender o que cada ferramenta faz bem e onde falha.",
+    "duration_s": 6.768617
+  },
+  {
+    "scene_id": "scene_65",
+    "narration_text": "A segunda competência é a clareza de comunicação: quem sabe estruturar contexto, objetivo e critérios obtém resultados muito superiores.",
+    "narration_start": 439.01,
+    "narration_end": 446.89,
+    "visual_description": "Mãos escrevendo instruções claras no teclado",
+    "visual_prompt": "Mãos escrevendo instruções claras no teclado",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_65.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.883175,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "A segunda competência é a clareza de comunicação: quem sabe estruturar contexto, objetivo e critérios obtém resultados muito superiores.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 65,
+    "narration": "A segunda competência é a clareza de comunicação: quem sabe estruturar contexto, objetivo e critérios obtém resultados muito superiores.",
+    "text": "A segunda competência é a clareza de comunicação: quem sabe estruturar contexto, objetivo e critérios obtém resultados muito superiores.",
+    "duration_s": 7.883175
+  },
+  {
+    "scene_id": "scene_66",
+    "narration_text": "A terceira competência é o pensamento crítico: nunca aceitar a primeira resposta sem verificar dados, premissas e impacto.",
+    "narration_start": 446.89,
+    "narration_end": 453.72,
+    "visual_description": "Profissional comparando documentos na mesa",
+    "visual_prompt": "Profissional comparando documentos na mesa",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_66.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.826667,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A terceira competência é o pensamento crítico: nunca aceitar a primeira resposta sem verificar dados, premissas e impacto.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 66,
+    "narration": "A terceira competência é o pensamento crítico: nunca aceitar a primeira resposta sem verificar dados, premissas e impacto.",
+    "text": "A terceira competência é o pensamento crítico: nunca aceitar a primeira resposta sem verificar dados, premissas e impacto.",
+    "duration_s": 6.826667
+  },
+  {
+    "scene_id": "scene_67",
+    "narration_text": "Na prática, um gestor comercial usa IA para analisar objeções de clientes e treinar sua equipe com simulações realistas.",
+    "narration_start": 453.72,
+    "narration_end": 460.65,
+    "visual_description": "Empresário analisando métricas de vendas",
+    "visual_prompt": "Empresário analisando métricas de vendas",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_67.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.931156,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Na prática, um gestor comercial usa IA para analisar objeções de clientes e treinar sua equipe com simulações realistas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 67,
+    "narration": "Na prática, um gestor comercial usa IA para analisar objeções de clientes e treinar sua equipe com simulações realistas.",
+    "text": "Na prática, um gestor comercial usa IA para analisar objeções de clientes e treinar sua equipe com simulações realistas.",
+    "duration_s": 6.931156
+  },
+  {
+    "scene_id": "scene_68",
+    "narration_text": "Um desenvolvedor usa assistentes para acelerar protótipos e dedica sua energia à arquitetura, segurança e experiência do usuário.",
+    "narration_start": 460.65,
+    "narration_end": 467.64,
+    "visual_description": "Desenvolvedor testando aplicação em tela",
+    "visual_prompt": "Desenvolvedor testando aplicação em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_68.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.989206,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Um desenvolvedor usa assistentes para acelerar protótipos e dedica sua energia à arquitetura, segurança e experiência do usuário.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 68,
+    "narration": "Um desenvolvedor usa assistentes para acelerar protótipos e dedica sua energia à arquitetura, segurança e experiência do usuário.",
+    "text": "Um desenvolvedor usa assistentes para acelerar protótipos e dedica sua energia à arquitetura, segurança e experiência do usuário.",
+    "duration_s": 6.989206
+  },
+  {
+    "scene_id": "scene_69",
+    "narration_text": "Um criador de conteúdo automatiza cortes e legendas, ganhando fôlego para pesquisar histórias mais profundas e originais.",
+    "narration_start": 467.64,
+    "narration_end": 474.51,
+    "visual_description": "Produtor de conteúdo editando vídeo",
+    "visual_prompt": "Produtor de conteúdo editando vídeo",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_69.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.873107,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Um criador de conteúdo automatiza cortes e legendas, ganhando fôlego para pesquisar histórias mais profundas e originais.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 69,
+    "narration": "Um criador de conteúdo automatiza cortes e legendas, ganhando fôlego para pesquisar histórias mais profundas e originais.",
+    "text": "Um criador de conteúdo automatiza cortes e legendas, ganhando fôlego para pesquisar histórias mais profundas e originais.",
+    "duration_s": 6.873107
+  },
+  {
+    "scene_id": "scene_70",
+    "narration_text": "Perceba o padrão: a tecnologia reduz o custo da execução, e isso aumenta o valor de quem tem critério e repertório.",
+    "narration_start": 474.51,
+    "narration_end": 480.99,
+    "visual_description": "Consultora apresentando resultados em reunião",
+    "visual_prompt": "Consultora apresentando resultados em reunião",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_70.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.478367,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Perceba o padrão: a tecnologia reduz o custo da execução, e isso aumenta o valor de quem tem critério e repertório.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 70,
+    "narration": "Perceba o padrão: a tecnologia reduz o custo da execução, e isso aumenta o valor de quem tem critério e repertório.",
+    "text": "Perceba o padrão: a tecnologia reduz o custo da execução, e isso aumenta o valor de quem tem critério e repertório.",
+    "duration_s": 6.478367
+  },
+  {
+    "scene_id": "scene_71",
+    "narration_text": "Quem não domina os fundamentos da própria área não consegue sequer avaliar se a resposta da máquina está certa ou errada.",
+    "narration_start": 480.99,
+    "narration_end": 487.55,
+    "visual_description": "Pessoa lendo livro técnico ou estudando",
+    "visual_prompt": "Pessoa lendo livro técnico ou estudando",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_71.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.559637,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Quem não domina os fundamentos da própria área não consegue sequer avaliar se a resposta da máquina está certa ou errada.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 71,
+    "narration": "Quem não domina os fundamentos da própria área não consegue sequer avaliar se a resposta da máquina está certa ou errada.",
+    "text": "Quem não domina os fundamentos da própria área não consegue sequer avaliar se a resposta da máquina está certa ou errada.",
+    "duration_s": 6.559637
+  },
+  {
+    "scene_id": "scene_72",
+    "narration_text": "Por isso, profundidade na sua especialidade somada à fluência em ferramentas digitais cria uma combinação extremamente rara.",
+    "narration_start": 487.55,
+    "narration_end": 494.45,
+    "visual_description": "Equipe multidisciplinar trabalhando junta",
+    "visual_prompt": "Equipe multidisciplinar trabalhando junta",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_72.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.896327,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Por isso, profundidade na sua especialidade somada à fluência em ferramentas digitais cria uma combinação extremamente rara.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 72,
+    "narration": "Por isso, profundidade na sua especialidade somada à fluência em ferramentas digitais cria uma combinação extremamente rara.",
+    "text": "Por isso, profundidade na sua especialidade somada à fluência em ferramentas digitais cria uma combinação extremamente rara.",
+    "duration_s": 6.896327
+  },
+  {
+    "scene_id": "scene_73",
+    "narration_text": "Empresas já estão contratando e promovendo com base nessa capacidade de entregar mais impacto com estruturas mais enxutas.",
+    "narration_start": 494.45,
+    "narration_end": 501.41,
+    "visual_description": "Líder de startup em ambiente de inovação",
+    "visual_prompt": "Líder de startup em ambiente de inovação",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_73.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.965986,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Empresas já estão contratando e promovendo com base nessa capacidade de entregar mais impacto com estruturas mais enxutas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 73,
+    "narration": "Empresas já estão contratando e promovendo com base nessa capacidade de entregar mais impacto com estruturas mais enxutas.",
+    "text": "Empresas já estão contratando e promovendo com base nessa capacidade de entregar mais impacto com estruturas mais enxutas.",
+    "duration_s": 6.965986
+  },
+  {
+    "scene_id": "scene_74",
+    "narration_text": "A boa notícia é que você não precisa virar programador para aproveitar essa onda. Você só precisa de um plano claro.",
+    "narration_start": 501.41,
+    "narration_end": 507.47,
+    "visual_description": "Pessoa organizando agenda e metas no computador",
+    "visual_prompt": "Pessoa organizando agenda e metas no computador",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_74.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.060408,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A boa notícia é que você não precisa virar programador para aproveitar essa onda. Você só precisa de um plano claro.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 74,
+    "narration": "A boa notícia é que você não precisa virar programador para aproveitar essa onda. Você só precisa de um plano claro.",
+    "text": "A boa notícia é que você não precisa virar programador para aproveitar essa onda. Você só precisa de um plano claro.",
+    "duration_s": 6.060408
+  },
+  {
+    "scene_id": "scene_75",
+    "narration_text": "Veja agora os passos práticos que qualquer profissional pode começar a aplicar ainda hoje.",
+    "narration_start": 507.47,
+    "narration_end": 512.21,
+    "visual_description": "Caminho ou ponte iluminada simbolizando transição",
+    "visual_prompt": "Caminho ou ponte iluminada simbolizando transição",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_75.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 4.736871,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Veja agora os passos práticos que qualquer profissional pode começar a aplicar ainda hoje.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 75,
+    "narration": "Veja agora os passos práticos que qualquer profissional pode começar a aplicar ainda hoje.",
+    "text": "Veja agora os passos práticos que qualquer profissional pode começar a aplicar ainda hoje.",
+    "duration_s": 4.736871
+  },
+  {
+    "scene_id": "scene_76",
+    "narration_text": "Passo um: mapeie a sua semana de trabalho e identifique todas as tarefas repetitivas que consomem tempo sem exigir decisão complexa.",
+    "narration_start": 512.21,
+    "narration_end": 519.57,
+    "visual_description": "Pessoa listando tarefas em caderno ao lado do notebook",
+    "visual_prompt": "Pessoa listando tarefas em caderno ao lado do notebook",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_76.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.360726,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Passo um: mapeie a sua semana de trabalho e identifique todas as tarefas repetitivas que consomem tempo sem exigir decisão complexa.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 76,
+    "narration": "Passo um: mapeie a sua semana de trabalho e identifique todas as tarefas repetitivas que consomem tempo sem exigir decisão complexa.",
+    "text": "Passo um: mapeie a sua semana de trabalho e identifique todas as tarefas repetitivas que consomem tempo sem exigir decisão complexa.",
+    "duration_s": 7.360726
+  },
+  {
+    "scene_id": "scene_77",
+    "narration_text": "Passo dois: escolha uma ou duas ferramentas confiáveis e teste aplicá-las nessas tarefas específicas durante trinta dias seguidos.",
+    "narration_start": 519.57,
+    "narration_end": 527.06,
+    "visual_description": "Profissional testando assistente digital em tela",
+    "visual_prompt": "Profissional testando assistente digital em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_77.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.488435,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Passo dois: escolha uma ou duas ferramentas confiáveis e teste aplicá-las nessas tarefas específicas durante trinta dias seguidos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 77,
+    "narration": "Passo dois: escolha uma ou duas ferramentas confiáveis e teste aplicá-las nessas tarefas específicas durante trinta dias seguidos.",
+    "text": "Passo dois: escolha uma ou duas ferramentas confiáveis e teste aplicá-las nessas tarefas específicas durante trinta dias seguidos.",
+    "duration_s": 7.488435
+  },
+  {
+    "scene_id": "scene_78",
+    "narration_text": "Não tente aprender vinte aplicativos de uma vez. Domine um fluxo real do seu dia a dia e meça o tempo economizado.",
+    "narration_start": 527.06,
+    "narration_end": 533.82,
+    "visual_description": "Pessoa comparando resultados no monitor",
+    "visual_prompt": "Pessoa comparando resultados no monitor",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_78.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.757007,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Não tente aprender vinte aplicativos de uma vez. Domine um fluxo real do seu dia a dia e meça o tempo economizado.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 78,
+    "narration": "Não tente aprender vinte aplicativos de uma vez. Domine um fluxo real do seu dia a dia e meça o tempo economizado.",
+    "text": "Não tente aprender vinte aplicativos de uma vez. Domine um fluxo real do seu dia a dia e meça o tempo economizado.",
+    "duration_s": 6.757007
+  },
+  {
+    "scene_id": "scene_79",
+    "narration_text": "Passo três: invista nas habilidades humanas que valorizam com a automação, como comunicação clara, negociação e visão de negócio.",
+    "narration_start": 533.82,
+    "narration_end": 541.37,
+    "visual_description": "Profissional fazendo curso ou treinamento online",
+    "visual_prompt": "Profissional fazendo curso ou treinamento online",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_79.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.558095,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Passo três: invista nas habilidades humanas que valorizam com a automação, como comunicação clara, negociação e visão de negócio.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 79,
+    "narration": "Passo três: invista nas habilidades humanas que valorizam com a automação, como comunicação clara, negociação e visão de negócio.",
+    "text": "Passo três: invista nas habilidades humanas que valorizam com a automação, como comunicação clara, negociação e visão de negócio.",
+    "duration_s": 7.558095
+  },
+  {
+    "scene_id": "scene_80",
+    "narration_text": "Passo quatro: compartilhe o que você aprende com sua equipe ou clientes. Quem lidera a adoção dentro da empresa ganha visibilidade.",
+    "narration_start": 541.37,
+    "narration_end": 548.65,
+    "visual_description": "Reunião produtiva com equipe colaborando",
+    "visual_prompt": "Reunião produtiva com equipe colaborando",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_80.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.279456,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Passo quatro: compartilhe o que você aprende com sua equipe ou clientes. Quem lidera a adoção dentro da empresa ganha visibilidade.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 80,
+    "narration": "Passo quatro: compartilhe o que você aprende com sua equipe ou clientes. Quem lidera a adoção dentro da empresa ganha visibilidade.",
+    "text": "Passo quatro: compartilhe o que você aprende com sua equipe ou clientes. Quem lidera a adoção dentro da empresa ganha visibilidade.",
+    "duration_s": 7.279456
+  },
+  {
+    "scene_id": "scene_81",
+    "narration_text": "Passo cinco: tenha atenção absoluta à privacidade e à segurança. Nunca insira dados confidenciais de clientes em ferramentas abertas.",
+    "narration_start": 548.65,
+    "narration_end": 556.79,
+    "visual_description": "Cadeado digital ou segurança de dados em tela",
+    "visual_prompt": "Cadeado digital ou segurança de dados em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_81.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 8.138594,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Passo cinco: tenha atenção absoluta à privacidade e à segurança. Nunca insira dados confidenciais de clientes em ferramentas abertas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 81,
+    "narration": "Passo cinco: tenha atenção absoluta à privacidade e à segurança. Nunca insira dados confidenciais de clientes em ferramentas abertas.",
+    "text": "Passo cinco: tenha atenção absoluta à privacidade e à segurança. Nunca insira dados confidenciais de clientes em ferramentas abertas.",
+    "duration_s": 8.138594
+  },
+  {
+    "scene_id": "scene_82",
+    "narration_text": "Construa um portfólio de problemas resolvidos, mostrando como você combina conhecimento técnico, critério humano e velocidade digital.",
+    "narration_start": 556.79,
+    "narration_end": 563.97,
+    "visual_description": "Pessoa atualizando portfólio ou currículo no notebook",
+    "visual_prompt": "Pessoa atualizando portfólio ou currículo no notebook",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_82.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.174966,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Construa um portfólio de problemas resolvidos, mostrando como você combina conhecimento técnico, critério humano e velocidade digital.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 82,
+    "narration": "Construa um portfólio de problemas resolvidos, mostrando como você combina conhecimento técnico, critério humano e velocidade digital.",
+    "text": "Construa um portfólio de problemas resolvidos, mostrando como você combina conhecimento técnico, critério humano e velocidade digital.",
+    "duration_s": 7.174966
+  },
+  {
+    "scene_id": "scene_83",
+    "narration_text": "Se você é gestor ou empresário, crie espaço seguro para sua equipe experimentar ferramentas, medir ganhos e revisar processos.",
+    "narration_start": 563.97,
+    "narration_end": 571.36,
+    "visual_description": "Líder orientando equipe em escritório moderno",
+    "visual_prompt": "Líder orientando equipe em escritório moderno",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_83.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.395556,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Se você é gestor ou empresário, crie espaço seguro para sua equipe experimentar ferramentas, medir ganhos e revisar processos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 83,
+    "narration": "Se você é gestor ou empresário, crie espaço seguro para sua equipe experimentar ferramentas, medir ganhos e revisar processos.",
+    "text": "Se você é gestor ou empresário, crie espaço seguro para sua equipe experimentar ferramentas, medir ganhos e revisar processos.",
+    "duration_s": 7.395556
+  },
+  {
+    "scene_id": "scene_84",
+    "narration_text": "Pequenos ganhos semanais de produtividade se acumulam em uma vantagem competitiva enorme ao longo de um único ano.",
+    "narration_start": 571.36,
+    "narration_end": 577.39,
+    "visual_description": "Gráfico de crescimento constante em tela",
+    "visual_prompt": "Gráfico de crescimento constante em tela",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_84.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.025578,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Pequenos ganhos semanais de produtividade se acumulam em uma vantagem competitiva enorme ao longo de um único ano.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 84,
+    "narration": "Pequenos ganhos semanais de produtividade se acumulam em uma vantagem competitiva enorme ao longo de um único ano.",
+    "text": "Pequenos ganhos semanais de produtividade se acumulam em uma vantagem competitiva enorme ao longo de um único ano.",
+    "duration_s": 6.025578
+  },
+  {
+    "scene_id": "scene_85",
+    "narration_text": "O maior erro agora é esperar a poeira baixar, porque essa tecnologia não é uma moda passageira: é a nova infraestrutura.",
+    "narration_start": 577.39,
+    "narration_end": 584.07,
+    "visual_description": "Pessoa olhando para o horizonte ao amanhecer",
+    "visual_prompt": "Pessoa olhando para o horizonte ao amanhecer",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_85.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.687347,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "O maior erro agora é esperar a poeira baixar, porque essa tecnologia não é uma moda passageira: é a nova infraestrutura.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 85,
+    "narration": "O maior erro agora é esperar a poeira baixar, porque essa tecnologia não é uma moda passageira: é a nova infraestrutura.",
+    "text": "O maior erro agora é esperar a poeira baixar, porque essa tecnologia não é uma moda passageira: é a nova infraestrutura.",
+    "duration_s": 6.687347
+  },
+  {
+    "scene_id": "scene_86",
+    "narration_text": "Quem começa hoje aprende sem desespero, com tempo para testar, errar pequeno e ajustar a rota profissional.",
+    "narration_start": 584.07,
+    "narration_end": 590.22,
+    "visual_description": "Profissional fechando acordo ou apertando mãos",
+    "visual_prompt": "Profissional fechando acordo ou apertando mãos",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_86.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.141678,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Quem começa hoje aprende sem desespero, com tempo para testar, errar pequeno e ajustar a rota profissional.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 86,
+    "narration": "Quem começa hoje aprende sem desespero, com tempo para testar, errar pequeno e ajustar a rota profissional.",
+    "text": "Quem começa hoje aprende sem desespero, com tempo para testar, errar pequeno e ajustar a rota profissional.",
+    "duration_s": 6.141678
+  },
+  {
+    "scene_id": "scene_87",
+    "narration_text": "No início deste vídeo, falamos sobre o que a inteligência artificial ainda não substitui facilmente.",
+    "narration_start": 590.22,
+    "narration_end": 595.48,
+    "visual_description": "Pessoa trabalhando em escritório iluminado com vista panorâmica",
+    "visual_prompt": "Pessoa trabalhando em escritório iluminado com vista panorâmica",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_87.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 5.25932,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "No início deste vídeo, falamos sobre o que a inteligência artificial ainda não substitui facilmente.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 87,
+    "narration": "No início deste vídeo, falamos sobre o que a inteligência artificial ainda não substitui facilmente.",
+    "text": "No início deste vídeo, falamos sobre o que a inteligência artificial ainda não substitui facilmente.",
+    "duration_s": 5.25932
+  },
+  {
+    "scene_id": "scene_88",
+    "narration_text": "A resposta está na combinação entre responsabilidade, julgamento humano e capacidade de dirigir ferramentas inteligentes com propósito.",
+    "narration_start": 595.48,
+    "narration_end": 602.72,
+    "visual_description": "Close em olhar atento e humano em ambiente de trabalho",
+    "visual_prompt": "Close em olhar atento e humano em ambiente de trabalho",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_88.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 7.244626,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A resposta está na combinação entre responsabilidade, julgamento humano e capacidade de dirigir ferramentas inteligentes com propósito.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 88,
+    "narration": "A resposta está na combinação entre responsabilidade, julgamento humano e capacidade de dirigir ferramentas inteligentes com propósito.",
+    "text": "A resposta está na combinação entre responsabilidade, julgamento humano e capacidade de dirigir ferramentas inteligentes com propósito.",
+    "duration_s": 7.244626
+  },
+  {
+    "scene_id": "scene_89",
+    "narration_text": "O futuro do trabalho não pertence às máquinas nem a quem ignora a mudança, mas a quem une humanidade e método.",
+    "narration_start": 602.72,
+    "narration_end": 608.73,
+    "visual_description": "Equipe diversa caminhando junta em prédio moderno",
+    "visual_prompt": "Equipe diversa caminhando junta em prédio moderno",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_89.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 6.013968,
+    "transition": "crossfade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "O futuro do trabalho não pertence às máquinas nem a quem ignora a mudança, mas a quem une humanidade e método.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 89,
+    "narration": "O futuro do trabalho não pertence às máquinas nem a quem ignora a mudança, mas a quem une humanidade e método.",
+    "text": "O futuro do trabalho não pertence às máquinas nem a quem ignora a mudança, mas a quem une humanidade e método.",
+    "duration_s": 6.013968
+  },
+  {
+    "scene_id": "scene_90",
+    "narration_text": "Qual tarefa do seu trabalho você vai automatizar primeiro esta semana? Deixe nos comentários e inscreva-se para acompanhar os próximos episódios.",
+    "narration_start": 608.73,
+    "narration_end": 616.8,
+    "visual_description": "Tela final com ambiente profissional organizado",
+    "visual_prompt": "Tela final com ambiente profissional organizado",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_FULL\\assets\\scene_90.mp4",
+    "asset_source": "Pexels",
+    "asset_match_score": 0.0,
+    "duration_seconds": 8.068934,
+    "transition": "fade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "Qual tarefa do seu trabalho você vai automatizar primeiro esta semana? Deixe nos comentários e inscreva-se para acompanhar os próximos episódios.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {},
+    "composition_constraints": {},
+    "id": 90,
+    "narration": "Qual tarefa do seu trabalho você vai automatizar primeiro esta semana? Deixe nos comentários e inscreva-se para acompanhar os próximos episódios.",
+    "text": "Qual tarefa do seu trabalho você vai automatizar primeiro esta semana? Deixe nos comentários e inscreva-se para acompanhar os próximos episódios.",
+    "duration_s": 8.068934
+  }
+]

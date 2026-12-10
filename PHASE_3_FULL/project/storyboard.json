@@ -1,0 +1,906 @@
+{
+  "project_title": "Como a Inteligência Artificial está transformando o trabalho — e quais profissionais estarão preparados para o futuro?",
+  "total_words": 1649,
+  "scenes": [
+    {
+      "scene_id": "scene_01",
+      "block": "1. Hook e provocação",
+      "visual_description": "Profissional olhando para tela com dados em movimento em escritório moderno",
+      "pexels_query": "office worker computer screen night",
+      "narration": "Enquanto você assiste a este vídeo, empresas no mundo inteiro estão automatizando tarefas que milhões de profissionais faziam todos os dias.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "fade"
+    },
+    {
+      "scene_id": "scene_02",
+      "block": "1. Hook e provocação",
+      "visual_description": "Close em mãos digitando rapidamente em notebook",
+      "pexels_query": "hands typing laptop closeup",
+      "narration": "Não se trata mais de uma previsão distante para daqui a dez anos. A mudança já está acontecendo dentro dos escritórios, fábricas e hospitais.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_03",
+      "block": "1. Hook e provocação",
+      "visual_description": "Pessoa pensativa observando cidade pela janela de prédio comercial",
+      "pexels_query": "business person looking out window city",
+      "narration": "Mas existe uma habilidade humana que a inteligência artificial ainda não consegue substituir com facilidade, e ignorá-la pode custar caro.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_04",
+      "block": "1. Hook e provocação",
+      "visual_description": "Equipe reunida em mesa de trabalho discutindo estratégia",
+      "pexels_query": "team meeting office discussion",
+      "narration": "Nos próximos minutos, você vai entender exatamente o que está mudando e o que fazer hoje para estar do lado certo dessa transformação.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_05",
+      "block": "2. A transformação já começou",
+      "visual_description": "Ambiente corporativo movimentado com pessoas circulando",
+      "pexels_query": "modern corporate office people walking",
+      "narration": "Durante décadas, acreditamos que a automação substituiria apenas o trabalho manual e repetitivo nas linhas de montagem industriais.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_06",
+      "block": "2. A transformação já começou",
+      "visual_description": "Braços robóticos operando em linha de produção industrial",
+      "pexels_query": "industrial robot arm factory",
+      "narration": "Robôs assumiram soldas, pinturas e cargas pesadas. Mas o trabalho intelectual parecia protegido atrás das mesas de escritório.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_07",
+      "block": "2. A transformação já começou",
+      "visual_description": "Analista trabalhando com múltiplos monitores de dados",
+      "pexels_query": "data analyst multiple monitors",
+      "narration": "Essa fronteira desapareceu. Hoje, sistemas de inteligência artificial redigem contratos, analisam exames médicos e escrevem códigos completos.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_08",
+      "block": "2. A transformação já começou",
+      "visual_description": "Médico analisando radiografia ou exame digital em tela",
+      "pexels_query": "doctor analyzing medical scan screen",
+      "narration": "Na medicina, algoritmos já identificam padrões em imagens de tomografia com velocidade superior à leitura humana isolada.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_09",
+      "block": "2. A transformação já começou",
+      "visual_description": "Advogado ou consultor revisando documentos em escritório",
+      "pexels_query": "lawyer reading documents office",
+      "narration": "No setor jurídico, escritórios utilizam modelos inteligentes para revisar milhares de páginas de processos em poucos minutos.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_10",
+      "block": "2. A transformação já começou",
+      "visual_description": "Centro de dados com servidores iluminados",
+      "pexels_query": "server room data center lights",
+      "narration": "Tudo isso acontece porque a nova geração de inteligência artificial não apenas segue regras fixas: ela aprende padrões complexos.",
+      "template": "network_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_11",
+      "block": "2. A transformação já começou",
+      "visual_description": "Pessoa usando smartphone em café ou transporte",
+      "pexels_query": "person using smartphone coffee shop",
+      "narration": "O que antes exigia equipes inteiras de suporte agora cabe em uma interface conversacional acessível de qualquer celular.",
+      "template": "technology_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_12",
+      "block": "2. A transformação já começou",
+      "visual_description": "Gráficos financeiros em tela de computador",
+      "pexels_query": "financial charts computer screen",
+      "narration": "Empresas de todos os tamanhos perceberam que podem reduzir custos operacionais e acelerar entregas usando essas ferramentas.",
+      "template": "statistics_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_13",
+      "block": "2. A transformação já começou",
+      "visual_description": "Empresário analisando tablet em depósito ou loja",
+      "pexels_query": "business owner tablet warehouse",
+      "narration": "Pequenos negócios agora têm acesso a análises de mercado e automações que antes custavam milhões de reais.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_14",
+      "block": "2. A transformação já começou",
+      "visual_description": "Relógio ou ampulheta simbolizando velocidade da mudança",
+      "pexels_query": "clock time passing office",
+      "narration": "A velocidade dessa adoção é sem precedentes. Em menos de dois anos, ferramentas generativas entraram na rotina de milhões.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_15",
+      "block": "2. A transformação já começou",
+      "visual_description": "Profissional olhando preocupado para tela de notebook",
+      "pexels_query": "worried worker laptop office",
+      "narration": "E é exatamente por isso que tanta gente se pergunta: o meu trabalho será o próximo a desaparecer?",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_16",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Pessoa organizando papéis e planilhas no escritório",
+      "pexels_query": "office paperwork spreadsheets desk",
+      "narration": "Para responder a essa pergunta sem pânico, precisamos olhar para o que a inteligência artificial realmente automatiza primeiro.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_17",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Atendente com headset em central de atendimento",
+      "pexels_query": "customer service headset office",
+      "narration": "O primeiro alvo são as tarefas previsíveis e baseadas em volume, como triagem de chamados e atendimento inicial.",
+      "template": "statistics_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_18",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Tela de chat ou mensagens automatizadas",
+      "pexels_query": "typing message smartphone chat",
+      "narration": "Hoje, assistentes virtuais resolvem dúvidas frequentes, agendam horários e processam reembolsos sem intervenção humana direta.",
+      "template": "technology_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_19",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Contador ou analista financeiro usando calculadora e computador",
+      "pexels_query": "accountant calculator laptop desk",
+      "narration": "Na área administrativa e financeira, lançamentos de notas fiscais, conciliações bancárias e relatórios mensais estão sendo automatizados.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_20",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Planilha de dados sendo rolada em monitor",
+      "pexels_query": "spreadsheet data computer monitor",
+      "narration": "Cruzar milhares de linhas em uma planilha deixou de ser uma tarefa de horas para se tornar um comando de segundos.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_21",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Programador escrevendo código em tela escura",
+      "pexels_query": "software developer coding screen",
+      "narration": "Até mesmo na programação, escrever código repetitivo, criar testes unitários e documentar funções já conta com copilotos.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_22",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Redator ou jornalista digitando em café",
+      "pexels_query": "writer typing laptop cafe",
+      "narration": "Na produção de conteúdo, rascunhos de e-mails, resumos de reuniões, legendas e traduções são gerados instantaneamente.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_23",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Designer gráfico trabalhando em tablet ou monitor",
+      "pexels_query": "graphic designer working monitor",
+      "narration": "No design e no marketing, variações de anúncios, remoção de fundos e testes de layout acontecem em ritmo acelerado.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_24",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Recrutador analisando currículos em escritório",
+      "pexels_query": "hr recruiter reviewing resume",
+      "narration": "Em recursos humanos, sistemas filtram currículos, organizam agendas de entrevistas e resumem perfis de candidatos.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_25",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Centro logístico com esteiras e caixas em movimento",
+      "pexels_query": "logistics warehouse conveyor belt",
+      "narration": "Na logística, algoritmos preveem demanda, otimizam rotas de entrega e reduzem desperdícios de estoque em tempo real.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_26",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Pessoa fazendo compras online ou usando e-commerce",
+      "pexels_query": "online shopping laptop credit card",
+      "narration": "No varejo digital, recomendações personalizadas e precificação dinâmica ajustam ofertas a cada segundo conforme o comportamento.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_27",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Estudante assistindo aula online em notebook",
+      "pexels_query": "student online learning laptop",
+      "narration": "Na educação, plataformas adaptam exercícios ao ritmo de cada aluno e corrigem avaliações objetivas automaticamente.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_28",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Engenheiro observando planta ou modelo 3D em tela",
+      "pexels_query": "engineer 3d model computer",
+      "narration": "O padrão é claro: qualquer atividade que dependa de copiar, formatar, resumir ou classificar informações está sendo transformada.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_29",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Sala de reunião vazia com telas acesas",
+      "pexels_query": "empty conference room modern office",
+      "narration": "Isso significa que o trabalho operacional puro perde valor econômico quando pode ser executado por software.",
+      "template": "statistics_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_30",
+      "block": "3. O que está sendo automatizado",
+      "visual_description": "Profissional concentrado analisando projeto",
+      "pexels_query": "focused professional working desk",
+      "narration": "Mas atenção: automatizar uma tarefa não é a mesma coisa que eliminar uma profissão inteira.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_31",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Duas pessoas conversando em frente a quadro branco",
+      "pexels_query": "two people whiteboard office",
+      "narration": "Essa é a distinção mais importante deste vídeo: a inteligência artificial substitui tarefas, não necessariamente carreiras completas.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_32",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Arquiteto ou engenheiro revisando projeto em mesa",
+      "pexels_query": "architect reviewing blueprint desk",
+      "narration": "Um arquiteto não passa o dia apenas desenhando linhas; ele entende o cliente, negocia restrições e assume responsabilidade técnica.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_33",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Enfermeira ou médico conversando com paciente",
+      "pexels_query": "doctor talking to patient clinic",
+      "narration": "Um médico não apenas lê exames; ele acolhe o paciente, interpreta o contexto humano e decide o tratamento seguro.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_34",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Professor explicando conteúdo para alunos em sala",
+      "pexels_query": "teacher classroom students",
+      "narration": "Um professor não apenas entrega informação; ele inspira, percebe dificuldades emocionais e adapta a didática ao grupo.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_35",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Desenvolvedor sênior orientando colega no computador",
+      "pexels_query": "developers collaborating laptop",
+      "narration": "Na tecnologia, o programador júnior que apenas traduz especificações simples enfrenta mais pressão do que quem projeta sistemas.",
+      "template": "technology_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_36",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Equipe de marketing analisando campanha em tela",
+      "pexels_query": "marketing team reviewing campaign",
+      "narration": "No marketing, quem só escreve textos genéricos perde espaço, mas quem entende posicionamento e psicologia do consumidor cresce.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_37",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Consultor financeiro apresentando plano para cliente",
+      "pexels_query": "financial advisor meeting client",
+      "narration": "Nas finanças, a planilha pronta vale pouco; o valor está em interpretar riscos e alinhar decisões ao momento da empresa.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_38",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Operador supervisionando painel de controle industrial",
+      "pexels_query": "factory control room operator",
+      "narration": "Em fábricas modernas, o operador manual vira supervisor de sistemas automatizados, responsável por qualidade e manutenção.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_39",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Jornalista ou produtor em estúdio de gravação",
+      "pexels_query": "video production studio camera",
+      "narration": "Na comunicação, ferramentas editam vídeos e transcrevem entrevistas, liberando tempo para apuração profunda e narrativa.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_40",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Pessoa trabalhando em home office com fone de ouvido",
+      "pexels_query": "remote work home office laptop",
+      "narration": "O trabalho remoto também muda: equipes menores, apoiadas por automação, entregam projetos que antes exigiam departamentos.",
+      "template": "comparison_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_41",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Corretor ou vendedor conversando com cliente",
+      "pexels_query": "salesperson talking client office",
+      "narration": "Em vendas, o atendimento básico é automatizado, mas vendas complexas continuam dependendo de confiança e escuta ativa.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_42",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Cientista em laboratório analisando amostras",
+      "pexels_query": "scientist laboratory research",
+      "narration": "Na pesquisa científica, modelos aceleram simulações, mas formular boas hipóteses continua sendo um desafio humano.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_43",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Pessoas em treinamento corporativo ou workshop",
+      "pexels_query": "corporate training workshop",
+      "narration": "Portanto, o risco real não está no título do cargo, mas em continuar executando apenas a parte mecânica da função.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_44",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Pessoa subindo escadas em prédio moderno",
+      "pexels_query": "person walking up stairs modern building",
+      "narration": "Quem sobe um degrau na cadeia de valor passa a dirigir a tecnologia, em vez de competir com ela.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_45",
+      "block": "4. As profissões em transformação",
+      "visual_description": "Close em rosto de profissional determinado",
+      "pexels_query": "confident professional portrait office",
+      "narration": "E é aqui que chegamos à pergunta central: o que a inteligência artificial ainda não consegue substituir?",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_46",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Líder falando com equipe em sala de reunião",
+      "pexels_query": "leader speaking team meeting",
+      "narration": "A primeira grande fronteira é o julgamento humano em cenários ambíguos, onde não existe resposta certa nos dados históricos.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_47",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Duas pessoas apertando as mãos após negociação",
+      "pexels_query": "business handshake agreement",
+      "narration": "Modelos estatísticos calculam probabilidades, mas não assumem responsabilidade ética, jurídica ou financeira por uma decisão difícil.",
+      "template": "comparison_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_48",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Gestor ouvindo atentamente colaborador",
+      "pexels_query": "manager listening employee office",
+      "narration": "A segunda fronteira é a liderança real: inspirar pessoas em momentos de crise, alinhar interesses e construir confiança.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_49",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Equipe comemorando resultado ou projeto concluído",
+      "pexels_query": "team celebrating success office",
+      "narration": "Nenhuma máquina cria senso de propósito compartilhado ou resolve conflitos emocionais entre sócios e equipes.",
+      "template": "statistics_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_50",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Mesa de negociação com executivos conversando",
+      "pexels_query": "business negotiation meeting table",
+      "narration": "A terceira fronteira é a negociação complexa, onde tom de voz, timing, leitura de ambiente e concessões fazem toda diferença.",
+      "template": "chart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_51",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Criativos desenhando ideias em caderno ou post-its",
+      "pexels_query": "creative brainstorming sticky notes",
+      "narration": "A quarta fronteira é a criatividade aplicada: conectar referências improváveis para resolver um problema novo de negócio.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_52",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Artista ou designer criando projeto manual",
+      "pexels_query": "designer sketching notebook",
+      "narration": "A inteligência artificial recombina muito bem o que já existe, mas tem dificuldade para definir o que realmente importa criar.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_53",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Pessoa analisando mapa ou estratégia em mesa",
+      "pexels_query": "strategy planning desk notebook",
+      "narration": "A quinta fronteira é a visão sistêmica: enxergar como uma mudança tecnológica afeta clientes, cultura, marca e operação.",
+      "template": "network_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_54",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Técnico realizando reparo físico em equipamento",
+      "pexels_query": "technician repairing equipment",
+      "narration": "Além disso, profissões que exigem destreza física em ambientes imprevisíveis seguem muito mais difíceis de automatizar.",
+      "template": "technology_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_55",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Psicólogo ou terapeuta em atendimento",
+      "pexels_query": "counselor talking client office",
+      "narration": "E qualquer serviço baseado em empatia genuína, cuidado humano e presença física mantém um valor que o software não replica.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_56",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Pessoa fazendo pergunta em palestra ou auditório",
+      "pexels_query": "conference audience microphone question",
+      "narration": "Saber fazer as perguntas certas vale mais do que decorar respostas, porque a máquina responde rápido, mas não sabe o que perguntar.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_57",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Revisor checando detalhes em documento impresso",
+      "pexels_query": "checking document pen desk",
+      "narration": "Outro ponto crítico é a curadoria: modelos erram com confiança, e alguém precisa validar fatos, fontes e coerência.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_58",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Empreendedor apresentando ideia para investidores",
+      "pexels_query": "entrepreneur presentation pitch",
+      "narration": "Em resumo, tudo o que envolve responsabilidade, contexto humano, confiança e direção estratégica continua sendo território humano.",
+      "template": "timeline_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_59",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Pessoa olhando para frente em corredor iluminado",
+      "pexels_query": "person walking bright corridor",
+      "narration": "Mas saber o que a máquina não faz é apenas metade do jogo. A outra metade é saber trabalhar junto com ela.",
+      "template": "comparison_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_60",
+      "block": "5. O que a IA ainda não substitui",
+      "visual_description": "Profissional usando notebook com expressão confiante",
+      "pexels_query": "smiling professional laptop office",
+      "narration": "É aí que surge o profissional que não apenas sobrevive à mudança, mas multiplica sua relevância no mercado.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_61",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Pessoa trabalhando com agilidade em notebook moderno",
+      "pexels_query": "fast working laptop modern office",
+      "narration": "Existe uma frase que resume bem esse momento: você não será substituído pela inteligência artificial, mas por alguém que a usa melhor.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_62",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Analista revisando gráficos gerados em tela",
+      "pexels_query": "analyst reviewing dashboard screen",
+      "narration": "O profissional com vantagem usa a IA como um multiplicador de capacidade, delegando o rascunho e focando na qualidade final.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_63",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Gestor coordenando projeto com equipe",
+      "pexels_query": "project manager team laptop",
+      "narration": "Em vez de gastar três horas organizando uma ata ou um relatório, ele gera a base em minutos e dedica tempo à estratégia.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_64",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Pessoa testando ferramentas digitais no computador",
+      "pexels_query": "person testing software computer",
+      "narration": "A primeira competência desse profissional é o letramento digital prático: entender o que cada ferramenta faz bem e onde falha.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_65",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Mãos escrevendo instruções claras no teclado",
+      "pexels_query": "hands typing keyboard closeup",
+      "narration": "A segunda competência é a clareza de comunicação: quem sabe estruturar contexto, objetivo e critérios obtém resultados muito superiores.",
+      "template": "network_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_66",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Profissional comparando documentos na mesa",
+      "pexels_query": "person comparing documents desk",
+      "narration": "A terceira competência é o pensamento crítico: nunca aceitar a primeira resposta sem verificar dados, premissas e impacto.",
+      "template": "comparison_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_67",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Empresário analisando métricas de vendas",
+      "pexels_query": "entrepreneur checking metrics tablet",
+      "narration": "Na prática, um gestor comercial usa IA para analisar objeções de clientes e treinar sua equipe com simulações realistas.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_68",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Desenvolvedor testando aplicação em tela",
+      "pexels_query": "programmer testing app monitor",
+      "narration": "Um desenvolvedor usa assistentes para acelerar protótipos e dedica sua energia à arquitetura, segurança e experiência do usuário.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_69",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Produtor de conteúdo editando vídeo",
+      "pexels_query": "video editor timeline computer",
+      "narration": "Um criador de conteúdo automatiza cortes e legendas, ganhando fôlego para pesquisar histórias mais profundas e originais.",
+      "template": "timeline_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_70",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Consultora apresentando resultados em reunião",
+      "pexels_query": "woman presenting business meeting",
+      "narration": "Perceba o padrão: a tecnologia reduz o custo da execução, e isso aumenta o valor de quem tem critério e repertório.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_71",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Pessoa lendo livro técnico ou estudando",
+      "pexels_query": "person reading book study desk",
+      "narration": "Quem não domina os fundamentos da própria área não consegue sequer avaliar se a resposta da máquina está certa ou errada.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_72",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Equipe multidisciplinar trabalhando junta",
+      "pexels_query": "diverse team working together office",
+      "narration": "Por isso, profundidade na sua especialidade somada à fluência em ferramentas digitais cria uma combinação extremamente rara.",
+      "template": "network_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_73",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Líder de startup em ambiente de inovação",
+      "pexels_query": "startup founder office laptop",
+      "narration": "Empresas já estão contratando e promovendo com base nessa capacidade de entregar mais impacto com estruturas mais enxutas.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_74",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Pessoa organizando agenda e metas no computador",
+      "pexels_query": "planning goals notebook laptop",
+      "narration": "A boa notícia é que você não precisa virar programador para aproveitar essa onda. Você só precisa de um plano claro.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_75",
+      "block": "6. O profissional que ganha vantagem",
+      "visual_description": "Caminho ou ponte iluminada simbolizando transição",
+      "pexels_query": "modern bridge architecture perspective",
+      "narration": "Veja agora os passos práticos que qualquer profissional pode começar a aplicar ainda hoje.",
+      "template": "timeline_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_76",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Pessoa listando tarefas em caderno ao lado do notebook",
+      "pexels_query": "writing checklist notebook laptop",
+      "narration": "Passo um: mapeie a sua semana de trabalho e identifique todas as tarefas repetitivas que consomem tempo sem exigir decisão complexa.",
+      "template": "flowchart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_77",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Profissional testando assistente digital em tela",
+      "pexels_query": "person using ai tool laptop",
+      "narration": "Passo dois: escolha uma ou duas ferramentas confiáveis e teste aplicá-las nessas tarefas específicas durante trinta dias seguidos.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_78",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Pessoa comparando resultados no monitor",
+      "pexels_query": "analyzing results computer screen",
+      "narration": "Não tente aprender vinte aplicativos de uma vez. Domine um fluxo real do seu dia a dia e meça o tempo economizado.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_79",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Profissional fazendo curso ou treinamento online",
+      "pexels_query": "watching online course headphones",
+      "narration": "Passo três: invista nas habilidades humanas que valorizam com a automação, como comunicação clara, negociação e visão de negócio.",
+      "template": "network_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_80",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Reunião produtiva com equipe colaborando",
+      "pexels_query": "productive team meeting office",
+      "narration": "Passo quatro: compartilhe o que você aprende com sua equipe ou clientes. Quem lidera a adoção dentro da empresa ganha visibilidade.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_81",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Cadeado digital ou segurança de dados em tela",
+      "pexels_query": "cybersecurity data protection screen",
+      "narration": "Passo cinco: tenha atenção absoluta à privacidade e à segurança. Nunca insira dados confidenciais de clientes em ferramentas abertas.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_82",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Pessoa atualizando portfólio ou currículo no notebook",
+      "pexels_query": "updating portfolio laptop desk",
+      "narration": "Construa um portfólio de problemas resolvidos, mostrando como você combina conhecimento técnico, critério humano e velocidade digital.",
+      "template": "chart_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_83",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Líder orientando equipe em escritório moderno",
+      "pexels_query": "mentor guiding colleague office",
+      "narration": "Se você é gestor ou empresário, crie espaço seguro para sua equipe experimentar ferramentas, medir ganhos e revisar processos.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_84",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Gráfico de crescimento constante em tela",
+      "pexels_query": "business growth chart screen",
+      "narration": "Pequenos ganhos semanais de produtividade se acumulam em uma vantagem competitiva enorme ao longo de um único ano.",
+      "template": "statistics_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_85",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Pessoa olhando para o horizonte ao amanhecer",
+      "pexels_query": "person looking sunrise city",
+      "narration": "O maior erro agora é esperar a poeira baixar, porque essa tecnologia não é uma moda passageira: é a nova infraestrutura.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_86",
+      "block": "7. O plano de adaptação",
+      "visual_description": "Profissional fechando acordo ou apertando mãos",
+      "pexels_query": "colleagues shaking hands office",
+      "narration": "Quem começa hoje aprende sem desespero, com tempo para testar, errar pequeno e ajustar a rota profissional.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_87",
+      "block": "8. Conclusão e payoff",
+      "visual_description": "Pessoa trabalhando em escritório iluminado com vista panorâmica",
+      "pexels_query": "executive office panoramic view",
+      "narration": "No início deste vídeo, falamos sobre o que a inteligência artificial ainda não substitui facilmente.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_88",
+      "block": "8. Conclusão e payoff",
+      "visual_description": "Close em olhar atento e humano em ambiente de trabalho",
+      "pexels_query": "person thinking portrait office",
+      "narration": "A resposta está na combinação entre responsabilidade, julgamento humano e capacidade de dirigir ferramentas inteligentes com propósito.",
+      "template": "network_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_89",
+      "block": "8. Conclusão e payoff",
+      "visual_description": "Equipe diversa caminhando junta em prédio moderno",
+      "pexels_query": "business team walking modern hall",
+      "narration": "O futuro do trabalho não pertence às máquinas nem a quem ignora a mudança, mas a quem une humanidade e método.",
+      "template": "comparison_template",
+      "camera_motion": "static_subtle",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_90",
+      "block": "8. Conclusão e payoff",
+      "visual_description": "Tela final com ambiente profissional organizado",
+      "pexels_query": "clean modern desk laptop",
+      "narration": "Qual tarefa do seu trabalho você vai automatizar primeiro esta semana? Deixe nos comentários e inscreva-se para acompanhar os próximos episódios.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "fade"
+    }
+  ]
+}

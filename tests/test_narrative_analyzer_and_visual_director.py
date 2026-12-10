@@ -1667,7 +1667,7 @@ class TestSprint22AuditFixes(unittest.TestCase):
         client._call_gemini = strict_gemini
         client._call_openai = strict_openai
 
-        with patch("shared.llm_client.MOCK_LLM", False):
+        with patch("shared.llm_client._is_mock_llm", return_value=False):
             resp = client.complete("sys", "usr", timeout=12.5)
         self.assertEqual(resp.text, "ok")
         self.assertEqual(len(seen_timeouts), 2)

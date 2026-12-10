@@ -46,7 +46,7 @@ def create_project_zip(source_dir=".", output_filename="dark-channel-factory-sou
         'build', 'chrome_profiles', 'dist', 'node_modules', 'output',
         'sessions', 'temp', 'tmp', 'user_data', 'videos_finais', 'venv',
         'venv_clonagem', 'app_data', 'bin', 'credentials', 'test_assets',
-        'scratch', '.cache'
+        'scratch', '.cache', 'homolog_data'
     }
 
     # Extensoes que nao sao codigo fonte (midia, logs, binarios, bancos locais, chaves/certificados, caches)
@@ -54,7 +54,7 @@ def create_project_zip(source_dir=".", output_filename="dark-channel-factory-sou
         '.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.mp3', '.wav',
         '.pyc', '.pyo', '.pyd', '.log', '.bak', '.zip', '.exe', '.tmp',
         '.temp', '.swp', '.swo', '.cache',
-        '.db', '.sqlite', '.sqlite3', '.db-shm', '.db-wal', '.sqlite-shm', '.sqlite-wal',
+        '.db', '.sqlite', '.sqlite3', '.db-shm', '.db-wal', '.db-journal', '.sqlite-shm', '.sqlite-wal',
         '.pem', '.key', '.p12', '.pfx', '.crt', '.cer', '.der', '.jks', '.keystore',
         '.session', '.session-journal'
     }

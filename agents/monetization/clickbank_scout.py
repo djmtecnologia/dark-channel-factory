@@ -4,9 +4,6 @@ from typing import List, Optional
 from sqlmodel import Session, select
 from cloud_hub.models import AffiliateProduct
 from shared.llm_client import get_completion
-from dotenv import load_dotenv
-
-load_dotenv()
 
 CLICKBANK_NICKNAME = os.getenv("CLICKBANK_AFFILIATE_ID", "youtubedk")
 

@@ -1,0 +1,9 @@
+{
+  "tts_engine": "Piper TTS local (pt-BR) após HTTP 403 do Edge-TTS",
+  "integrated_loudness_lufs": -16.0,
+  "loudness_range_lu": 3.5,
+  "lra_low_lufs": -17.8,
+  "lra_high_lufs": -14.3,
+  "perceptual_evaluation": "NOT_VERIFIED (ambiente headless sem reprodução de áudio)",
+  "naturalness_score": "NOT_VERIFIED"
+}

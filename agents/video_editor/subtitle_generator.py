@@ -37,7 +37,11 @@ def generate_hormozi_subtitles(
     scenes: list[dict],
     audio_durations: list[float],
     output_path: str,
-    words_per_cue: int = 3,
+    words_per_cue: int = 6,
+    max_chars_per_line: int = 38,
+    max_lines: int = 2,
+    min_duration_ms: int = 800,
+    max_duration_ms: int = 3500,
 ) -> str:
     """
     Gera arquivo .srt com legendas estilo Alex Hormozi.
@@ -75,21 +79,38 @@ def generate_hormozi_subtitles(
             chunk_words_count = len(chunk)
             chunk_duration_ms = int(ms_per_word * chunk_words_count)
 
-            # Garante duração mínima de 300ms e máxima de 2000ms por cue
-            chunk_duration_ms = max(300, min(2000, chunk_duration_ms))
+            # Garante duração mínima e máxima configuráveis por cue
+            chunk_duration_ms = max(min_duration_ms, min(max_duration_ms, chunk_duration_ms))
 
-            # Texto em MAIÚSCULAS para estilo Hormozi
-            cue_text = " ".join(chunk).upper()
+            # Quebra de linha segura sem descartar palavras; divide em blocos de até max_lines
+            raw_line = " ".join(chunk)
+            wrapped = _wrap_subtitle_lines(raw_line, max_chars_per_line=max_chars_per_line, max_lines=max_lines)
+            wrapped_lines = wrapped.splitlines()
+            blocks = [
+                "\n".join(wrapped_lines[j:j + max_lines])
+                for j in range(0, len(wrapped_lines), max_lines)
+            ] or [""]
 
-            cues.append(SubtitleCue(
-                index=cue_index,
-                start_ms=current_ms,
-                end_ms=current_ms + chunk_duration_ms,
-                text=cue_text,
-            ))
+            total_block_words = sum(len(b.split()) for b in blocks) or 1
+            block_start_ms = current_ms
+            for b_idx, block_text in enumerate(blocks):
+                if b_idx == len(blocks) - 1:
+                    block_end_ms = current_ms + chunk_duration_ms
+                else:
+                    b_words = len(block_text.split())
+                    b_dur = max(1, int(chunk_duration_ms * (b_words / total_block_words)))
+                    block_end_ms = min(current_ms + chunk_duration_ms, block_start_ms + b_dur)
+
+                cues.append(SubtitleCue(
+                    index=cue_index,
+                    start_ms=block_start_ms,
+                    end_ms=block_end_ms,
+                    text=block_text,
+                ))
+                block_start_ms = block_end_ms
+                cue_index += 1
 
             current_ms += chunk_duration_ms
-            cue_index += 1
 
     # Escreve arquivo .srt
     Path(output_path).parent.mkdir(parents=True, exist_ok=True)
@@ -100,11 +121,27 @@ def generate_hormozi_subtitles(
     return output_path
 
 
+def _wrap_subtitle_lines(text: str, max_chars_per_line: int = 42, max_lines: int = 2) -> str:
+    """Quebra o texto da legenda em linhas de até max_chars_per_line sem cortar nem descartar palavras."""
+    words = text.split()
+    lines: list[str] = []
+    current = ""
+    for w in words:
+        candidate = f"{current} {w}".strip() if current else w
+        if len(candidate) <= max_chars_per_line:
+            current = candidate
+        else:
+            if current:
+                lines.append(current)
+            current = w
+    if current:
+        lines.append(current)
+    return "\n".join(lines)
+
+
 def _clean_and_split(text: str) -> list[str]:
-    """Limpa texto e divide em palavras."""
-    # Remove emojis e caracteres especiais
-    text = re.sub(r"[^\x00-\x7F]+", "", text)
-    # Remove pontuação no meio de palavras
+    """Limpa texto preservando acentuação pt-BR e divide em palavras."""
+    text = re.sub(r"[^\w\sÀ-ÿ.,!?;:\-%]", "", text)
     text = re.sub(r"[\"'()\[\]{}<>]", "", text)
     words = text.split()
     return [w for w in words if w.strip()]

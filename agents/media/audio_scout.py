@@ -1,9 +1,7 @@
 import os
 import requests
 import random
-from dotenv import load_dotenv
 
-load_dotenv()
 PIXABAY_API_KEY = os.getenv("PIXABAY_API_KEY")
 
 class AudioScout:
@@ -71,5 +69,7 @@ class AudioScout:
                 pass
 
 if __name__ == "__main__":
+    from shared.env_loader import load_environment
+    load_environment()
     scout = AudioScout()
     scout.download_theme_music()

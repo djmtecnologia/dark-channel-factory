@@ -4,9 +4,6 @@ import re
 import json
 import time
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
-
-load_dotenv()
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY")
 
@@ -236,6 +233,8 @@ Example Output: AI predicting Granada soccer matches"""
         return brief
 
 if __name__ == "__main__":
+    from shared.env_loader import load_environment
+    load_environment()
     scout = ViralScout()
     virais = scout.get_viral_videos(niche="AI money automation")
     if virais:

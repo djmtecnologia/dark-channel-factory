@@ -12,6 +12,7 @@ import ctypes
 import logging
 import os
 import sys
+import threading
 import time
 from ctypes import wintypes
 from dataclasses import dataclass, field
@@ -19,6 +20,10 @@ from enum import Enum
 from typing import Any, Callable, List, Mapping, Optional
 
 logger = logging.getLogger(__name__)
+
+# Serializa alterações temporárias de HANDLE_FLAG_INHERIT no processo pai
+# para evitar condições de corrida entre lançamentos concorrentes.
+_HANDLE_INHERITANCE_LOCK = threading.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -29,6 +34,13 @@ CREATE_SUSPENDED = 0x00000004
 CREATE_UNICODE_ENVIRONMENT = 0x00000400
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CREATE_NO_WINDOW = 0x08000000
+EXTENDED_STARTUPINFO_PRESENT = 0x00080000
+PROC_THREAD_ATTRIBUTE_HANDLE_LIST = 0x00020002
+STARTF_USESTDHANDLES = 0x00000100
+HANDLE_FLAG_INHERIT = 0x00000001
+STD_INPUT_HANDLE = -10
+STD_OUTPUT_HANDLE = -11
+STD_ERROR_HANDLE = -12
 
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
@@ -74,6 +86,13 @@ class STARTUPINFOW(ctypes.Structure):
         ("hStdInput", wintypes.HANDLE),
         ("hStdOutput", wintypes.HANDLE),
         ("hStdError", wintypes.HANDLE),
+    ]
+
+
+class STARTUPINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("StartupInfo", STARTUPINFOW),
+        ("lpAttributeList", wintypes.LPVOID),
     ]
 
 
@@ -235,6 +254,151 @@ class Win32Api:
             raise RuntimeError("Win32Api is only available on Windows")
         self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._configure_signatures()
+        self._unconfirmed_lock = threading.Lock()
+        self._unconfirmed_terminations: Dict[int, Dict[str, Any]] = {}
+
+    def get_unconfirmed_terminations(self) -> Dict[int, Dict[str, Any]]:
+        """Retorna cópia das entradas em estado de contenção inconclusiva."""
+        with self._unconfirmed_lock:
+            return {pid: dict(info) for pid, info in self._unconfirmed_terminations.items()}
+
+    def _close_process_and_thread_handles(self, p_handle: int, t_handle: int) -> tuple[bool, bool]:
+        """Fecha hProcess e hThread com isolamento de erros e retorna evidência individual de fechamento."""
+        p_closed = not bool(p_handle)
+        if p_handle:
+            try:
+                if self.close_handle(p_handle):
+                    p_closed = True
+                else:
+                    err = self.get_last_error()
+                    logger.error(
+                        "Falha ao fechar hProcess após falha de restauração (hProcess=%s, winerr=%s)",
+                        p_handle,
+                        err,
+                    )
+            except Exception as exc:
+                err = self.get_last_error()
+                logger.error(
+                    "Exceção ao fechar hProcess após falha de restauração (hProcess=%s, winerr=%s, err=%s)",
+                    p_handle,
+                    err,
+                    exc,
+                )
+
+        t_closed = not bool(t_handle)
+        if t_handle:
+            try:
+                if self.close_handle(t_handle):
+                    t_closed = True
+                else:
+                    err = self.get_last_error()
+                    logger.error(
+                        "Falha ao fechar hThread após falha de restauração (hThread=%s, winerr=%s)",
+                        t_handle,
+                        err,
+                    )
+            except Exception as exc:
+                err = self.get_last_error()
+                logger.error(
+                    "Exceção ao fechar hThread após falha de restauração (hThread=%s, winerr=%s, err=%s)",
+                    t_handle,
+                    err,
+                    exc,
+                )
+
+        return p_closed, t_closed
+
+    def reconcile_unconfirmed_termination(self, pid: int, timeout_ms: int = 5000) -> bool:
+        """
+        Tenta confirmar ou concluir a terminação de um processo em contenção inconclusiva.
+        Só fecha os handles e remove a responsabilidade quando WAIT_OBJECT_0 for confirmado.
+        """
+        with self._unconfirmed_lock:
+            entry = self._unconfirmed_terminations.get(pid)
+            if entry is None:
+                return True
+            if entry.get("reconciling", False):
+                return False
+            entry["reconciling"] = True
+            p_handle = int(entry["hProcess"])
+            t_handle = int(entry["hThread"])
+            process_terminated = bool(entry.get("process_terminated", False))
+
+        try:
+            term_ok = False
+            if p_handle and not process_terminated:
+                try:
+                    term_ok = self.terminate_process(p_handle, 1)
+                    if not term_ok:
+                        err = self.get_last_error()
+                        logger.error(
+                            "Reconciliação: falha ao encerrar processo em contenção inconclusiva (pid=%s, hProcess=%s, winerr=%s)",
+                            pid,
+                            p_handle,
+                            err,
+                        )
+                except Exception as exc:
+                    err = self.get_last_error()
+                    logger.error(
+                        "Reconciliação: exceção ao encerrar processo em contenção inconclusiva (pid=%s, hProcess=%s, winerr=%s, err=%s)",
+                        pid,
+                        p_handle,
+                        err,
+                        exc,
+                    )
+
+                wait_res = None
+                try:
+                    wait_res = self.wait_for_single_object(p_handle, timeout_ms)
+                except Exception as exc:
+                    err = self.get_last_error()
+                    logger.error(
+                        "Reconciliação: exceção em WaitForSingleObject (pid=%s, hProcess=%s, winerr=%s, err=%s)",
+                        pid,
+                        p_handle,
+                        err,
+                        exc,
+                    )
+                    return False
+
+                if wait_res != WAIT_OBJECT_0:
+                    logger.error(
+                        "Reconciliação: terminação ainda não confirmada (pid=%s, hProcess=%s, wait_res=%s)",
+                        pid,
+                        p_handle,
+                        wait_res,
+                    )
+                    return False
+                process_terminated = True
+
+            p_closed, t_closed = self._close_process_and_thread_handles(p_handle, t_handle)
+            if not (p_closed and t_closed):
+                with self._unconfirmed_lock:
+                    current = self._unconfirmed_terminations.get(pid)
+                    if current is entry:
+                        current["process_terminated"] = process_terminated
+                        if p_closed:
+                            current["hProcess"] = 0
+                        if t_closed:
+                            current["hThread"] = 0
+                logger.error(
+                    "Reconciliação: fechamento de handles incompleto; pendência preservada (pid=%s, p_closed=%s, t_closed=%s)",
+                    pid,
+                    p_closed,
+                    t_closed,
+                )
+                return False
+
+            with self._unconfirmed_lock:
+                current = self._unconfirmed_terminations.get(pid)
+                if current is entry:
+                    self._unconfirmed_terminations.pop(pid, None)
+            return True
+        finally:
+            with self._unconfirmed_lock:
+                current = self._unconfirmed_terminations.get(pid)
+                if current is entry:
+                    current["reconciling"] = False
 
     def _configure_signatures(self) -> None:
         k32 = self._kernel32
@@ -259,10 +423,32 @@ class Win32Api:
             wintypes.DWORD,
             wintypes.LPVOID,
             wintypes.LPCWSTR,
-            ctypes.POINTER(STARTUPINFOW),
+            wintypes.LPVOID,
             ctypes.POINTER(PROCESS_INFORMATION),
         ]
         k32.CreateProcessW.restype = wintypes.BOOL
+
+        k32.InitializeProcThreadAttributeList.argtypes = [
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        k32.InitializeProcThreadAttributeList.restype = wintypes.BOOL
+
+        k32.UpdateProcThreadAttribute.argtypes = [
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.c_size_t,
+            wintypes.LPVOID,
+            ctypes.c_size_t,
+            wintypes.LPVOID,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        k32.UpdateProcThreadAttribute.restype = wintypes.BOOL
+
+        k32.DeleteProcThreadAttributeList.argtypes = [wintypes.LPVOID]
+        k32.DeleteProcThreadAttributeList.restype = None
 
         k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
         k32.AssignProcessToJobObject.restype = wintypes.BOOL
@@ -294,6 +480,15 @@ class Win32Api:
 
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
         k32.CloseHandle.restype = wintypes.BOOL
+
+        k32.GetHandleInformation.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        k32.GetHandleInformation.restype = wintypes.BOOL
+
+        k32.SetHandleInformation.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD]
+        k32.SetHandleInformation.restype = wintypes.BOOL
+
+        k32.GetStdHandle.argtypes = [wintypes.DWORD]
+        k32.GetStdHandle.restype = wintypes.HANDLE
 
         k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
         k32.OpenProcess.restype = wintypes.HANDLE
@@ -338,20 +533,37 @@ class Win32Api:
             )
         )
 
+    def get_handle_inheritable(self, handle: int) -> tuple[bool, bool]:
+        flags = wintypes.DWORD(0)
+        ok = bool(
+            self._kernel32.GetHandleInformation(
+                wintypes.HANDLE(handle), ctypes.byref(flags)
+            )
+        )
+        return ok, bool(flags.value & HANDLE_FLAG_INHERIT)
+
+    def set_handle_inheritable(self, handle: int, inheritable: bool) -> bool:
+        flags = HANDLE_FLAG_INHERIT if inheritable else 0
+        return bool(
+            self._kernel32.SetHandleInformation(
+                wintypes.HANDLE(handle), HANDLE_FLAG_INHERIT, flags
+            )
+        )
+
     def create_process_suspended(
         self,
         command_line: str,
         working_dir: Optional[str] = None,
         creation_flags: int = 0,
         env: Optional[Mapping[str, str]] = None,
+        stdout_handle: Optional[int] = None,
+        stderr_handle: Optional[int] = None,
+        stdin_handle: Optional[int] = None,
     ) -> Optional[PROCESS_INFORMATION]:
         if creation_flags & CREATE_BREAKAWAY_FROM_JOB:
             raise ValueError("CREATE_BREAKAWAY_FROM_JOB is forbidden in creation_flags.")
 
-        startup_info = STARTUPINFOW()
-        startup_info.cb = ctypes.sizeof(STARTUPINFOW)
         proc_info = PROCESS_INFORMATION()
-
         cmd_buf = ctypes.create_unicode_buffer(command_line)
         flags = creation_flags | CREATE_SUSPENDED
         env_buf = None
@@ -361,21 +573,230 @@ class Win32Api:
             block = "\0".join(f"{k}={v}" for k, v in sorted_items) + "\0\0"
             env_buf = ctypes.create_unicode_buffer(block)
 
-        ok = self._kernel32.CreateProcessW(
-            None,
-            cmd_buf,
-            None,
-            None,
-            False,
-            flags,
-            env_buf,
-            working_dir,
-            ctypes.byref(startup_info),
-            ctypes.byref(proc_info),
-        )
-        if not ok:
-            return None
-        return proc_info
+        explicit_handles: List[int] = []
+        for h in (stdin_handle, stdout_handle, stderr_handle):
+            if h is not None and h not in explicit_handles:
+                explicit_handles.append(h)
+
+        if not explicit_handles:
+            startup_info = STARTUPINFOW()
+            startup_info.cb = ctypes.sizeof(STARTUPINFOW)
+            ok = self._kernel32.CreateProcessW(
+                None,
+                cmd_buf,
+                None,
+                None,
+                False,
+                flags,
+                env_buf,
+                working_dir,
+                ctypes.byref(startup_info),
+                ctypes.byref(proc_info),
+            )
+            return proc_info if ok else None
+
+        # Herança estritamente restrita via STARTUPINFOEXW + PROC_THREAD_ATTRIBUTE_HANDLE_LIST.
+        # Sincronizado para evitar race conditions em HANDLE_FLAG_INHERIT entre lançamentos concorrentes.
+        with _HANDLE_INHERITANCE_LOCK:
+            original_states: List[tuple[int, bool]] = []
+            attr_list_ptr: Optional[wintypes.LPVOID] = None
+            process_created = False
+            restore_failed = False
+            try:
+                for h in explicit_handles:
+                    ok_info, was_inheritable = self.get_handle_inheritable(h)
+                    if not ok_info:
+                        return None
+                    original_states.append((h, was_inheritable))
+                    if not was_inheritable:
+                        if not self.set_handle_inheritable(h, True):
+                            return None
+
+                attr_size = ctypes.c_size_t(0)
+                self._kernel32.InitializeProcThreadAttributeList(
+                    None, 1, 0, ctypes.byref(attr_size)
+                )
+                if attr_size.value == 0:
+                    return None
+
+                attr_buf = ctypes.create_string_buffer(attr_size.value)
+                attr_list_ptr = ctypes.cast(attr_buf, wintypes.LPVOID)
+                if not self._kernel32.InitializeProcThreadAttributeList(
+                    attr_list_ptr, 1, 0, ctypes.byref(attr_size)
+                ):
+                    attr_list_ptr = None
+                    return None
+
+                handles_array = (wintypes.HANDLE * len(explicit_handles))(
+                    *[wintypes.HANDLE(h) for h in explicit_handles]
+                )
+                if not self._kernel32.UpdateProcThreadAttribute(
+                    attr_list_ptr,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                    handles_array,
+                    ctypes.sizeof(handles_array),
+                    None,
+                    None,
+                ):
+                    return None
+
+                startup_info_ex = STARTUPINFOEXW()
+                startup_info_ex.StartupInfo.cb = ctypes.sizeof(STARTUPINFOEXW)
+                startup_info_ex.StartupInfo.dwFlags |= STARTF_USESTDHANDLES
+                startup_info_ex.StartupInfo.hStdInput = (
+                    wintypes.HANDLE(stdin_handle) if stdin_handle is not None else None
+                )
+                startup_info_ex.StartupInfo.hStdOutput = (
+                    wintypes.HANDLE(stdout_handle) if stdout_handle is not None else None
+                )
+                startup_info_ex.StartupInfo.hStdError = (
+                    wintypes.HANDLE(stderr_handle) if stderr_handle is not None else None
+                )
+                startup_info_ex.lpAttributeList = attr_list_ptr
+
+                flags |= EXTENDED_STARTUPINFO_PRESENT
+
+                ok = self._kernel32.CreateProcessW(
+                    None,
+                    cmd_buf,
+                    None,
+                    None,
+                    True,
+                    flags,
+                    env_buf,
+                    working_dir,
+                    ctypes.byref(startup_info_ex),
+                    ctypes.byref(proc_info),
+                )
+                process_created = bool(ok)
+            finally:
+                if attr_list_ptr is not None:
+                    self._kernel32.DeleteProcThreadAttributeList(attr_list_ptr)
+                for h, was_inheritable in reversed(original_states):
+                    # Não restaurar handles que tenham sido fechados ou invalidados;
+                    # isolar exceções por handle para não interromper os demais.
+                    try:
+                        still_valid, _ = self.get_handle_inheritable(h)
+                        if still_valid:
+                            if not self.set_handle_inheritable(h, was_inheritable):
+                                err = self.get_last_error()
+                                restore_failed = True
+                                logger.error(
+                                    "Falha ao restaurar HANDLE_FLAG_INHERIT para handle=%s (was_inheritable=%s, winerr=%s)",
+                                    h,
+                                    was_inheritable,
+                                    err,
+                                )
+                    except Exception as exc:
+                        err = self.get_last_error()
+                        restore_failed = True
+                        logger.error(
+                            "Exceção ao restaurar HANDLE_FLAG_INHERIT para handle=%s (was_inheritable=%s, winerr=%s, err=%s)",
+                            h,
+                            was_inheritable,
+                            err,
+                            exc,
+                        )
+
+                if restore_failed and process_created:
+                    p_handle = int(proc_info.hProcess)
+                    t_handle = int(proc_info.hThread)
+                    pid = int(proc_info.dwProcessId)
+                    term_ok = False
+                    wait_res: Optional[int] = None
+                    termination_confirmed = False
+
+                    if p_handle:
+                        try:
+                            term_ok = self.terminate_process(p_handle, 1)
+                            if not term_ok:
+                                err = self.get_last_error()
+                                logger.error(
+                                    "Falha ao encerrar processo suspenso após falha de restauração (pid=%s, hProcess=%s, winerr=%s)",
+                                    pid,
+                                    p_handle,
+                                    err,
+                                )
+                        except Exception as exc:
+                            err = self.get_last_error()
+                            logger.error(
+                                "Exceção ao encerrar processo suspenso após falha de restauração (pid=%s, hProcess=%s, winerr=%s, err=%s)",
+                                pid,
+                                p_handle,
+                                err,
+                                exc,
+                            )
+
+                        try:
+                            wait_res = self.wait_for_single_object(p_handle, 5000)
+                            if wait_res == WAIT_OBJECT_0:
+                                termination_confirmed = True
+                            elif wait_res == WAIT_TIMEOUT:
+                                logger.error(
+                                    "Timeout ao aguardar encerramento do processo suspenso após falha de restauração (pid=%s, hProcess=%s, wait_res=WAIT_TIMEOUT)",
+                                    pid,
+                                    p_handle,
+                                )
+                            else:
+                                err = self.get_last_error()
+                                logger.error(
+                                    "WaitForSingleObject retornou resultado inesperado após falha de restauração (pid=%s, hProcess=%s, wait_res=%s, winerr=%s)",
+                                    pid,
+                                    p_handle,
+                                    wait_res,
+                                    err,
+                                )
+                        except Exception as exc:
+                            err = self.get_last_error()
+                            logger.error(
+                                "Exceção ao aguardar encerramento do processo suspenso (pid=%s, hProcess=%s, winerr=%s, err=%s)",
+                                pid,
+                                p_handle,
+                                err,
+                                exc,
+                            )
+
+                    if termination_confirmed:
+                        p_closed, t_closed = self._close_process_and_thread_handles(p_handle, t_handle)
+                        if not (p_closed and t_closed):
+                            with self._unconfirmed_lock:
+                                self._unconfirmed_terminations[pid] = {
+                                    "pid": pid,
+                                    "hProcess": 0 if p_closed else p_handle,
+                                    "hThread": 0 if t_closed else t_handle,
+                                    "state": "handle_close_pending",
+                                    "process_terminated": True,
+                                    "terminate_ok": term_ok,
+                                    "wait_res": wait_res,
+                                }
+                            logger.error(
+                                "Terminação confirmada, mas fechamento de handles incompleto; pendência preservada (pid=%s, p_closed=%s, t_closed=%s)",
+                                pid,
+                                p_closed,
+                                t_closed,
+                            )
+                    else:
+                        with self._unconfirmed_lock:
+                            self._unconfirmed_terminations[pid] = {
+                                "pid": pid,
+                                "hProcess": p_handle,
+                                "hThread": t_handle,
+                                "state": "inconclusive_containment",
+                                "terminate_ok": term_ok,
+                                "wait_res": wait_res,
+                            }
+                        logger.error(
+                            "Contenção inconclusiva: terminação não confirmada; handles preservados para monitoramento posterior (pid=%s, hProcess=%s, hThread=%s, wait_res=%s)",
+                            pid,
+                            p_handle,
+                            t_handle,
+                            wait_res,
+                        )
+
+            if restore_failed or not process_created:
+                return None
+            return proc_info
 
     def assign_process_to_job_object(
         self, job_handle: int, process_handle: int
@@ -768,29 +1189,59 @@ class JobObjectProcessManager:
         job_handle: Optional[int],
         process_handle: Optional[int],
         thread_handle: Optional[int],
+        pid: Optional[int] = None,
     ) -> bool:
         """Terminate suspended process if created, confirm exit, and close all handles."""
         aborted_cleanly = True
+        termination_confirmed = True
+        wait_res = None
+        terminated = False
         try:
             if process_handle:
+                termination_confirmed = False
                 try:
                     terminated = self._api.terminate_process(process_handle, 1)
                     wait_timeout = 3000 if terminated else 0
                     wait_res = self._api.wait_for_single_object(
                         process_handle, wait_timeout
                     )
-                    if wait_res != WAIT_OBJECT_0:
+                    if wait_res == WAIT_OBJECT_0:
+                        termination_confirmed = True
+                    else:
                         aborted_cleanly = False
                 except Exception:
                     aborted_cleanly = False
         finally:
-            for h in (thread_handle, process_handle, job_handle):
-                if h:
+            if termination_confirmed:
+                for h in (thread_handle, process_handle, job_handle):
+                    if h:
+                        try:
+                            if not self._api.close_handle(h):
+                                aborted_cleanly = False
+                        except Exception:
+                            aborted_cleanly = False
+            else:
+                if job_handle:
                     try:
-                        if not self._api.close_handle(h):
+                        if not self._api.close_handle(job_handle):
                             aborted_cleanly = False
                     except Exception:
                         aborted_cleanly = False
+                if pid is not None and hasattr(self._api, "_unconfirmed_terminations"):
+                    lock = getattr(self._api, "_unconfirmed_lock", None)
+                    entry = {
+                        "pid": int(pid),
+                        "hProcess": int(process_handle) if process_handle else 0,
+                        "hThread": int(thread_handle) if thread_handle else 0,
+                        "state": "inconclusive_containment",
+                        "terminate_ok": terminated,
+                        "wait_res": wait_res,
+                    }
+                    if lock is not None:
+                        with lock:
+                            self._api._unconfirmed_terminations[int(pid)] = entry
+                    else:
+                        self._api._unconfirmed_terminations[int(pid)] = entry
         return aborted_cleanly
 
     def launch(
@@ -879,7 +1330,7 @@ class JobObjectProcessManager:
                 job_handle, process_handle
             ):
                 err = self._api.get_last_error()
-                clean = self._safe_abort(job_handle, process_handle, thread_handle)
+                clean = self._safe_abort(job_handle, process_handle, thread_handle, pid=pid)
                 return LaunchResult(
                     ok=False,
                     error=JobObjectError(
@@ -898,7 +1349,7 @@ class JobObjectProcessManager:
             )
             if not ok_check or not in_job:
                 err = self._api.get_last_error() if not ok_check else None
-                clean = self._safe_abort(job_handle, process_handle, thread_handle)
+                clean = self._safe_abort(job_handle, process_handle, thread_handle, pid=pid)
                 return LaunchResult(
                     ok=False,
                     error=JobObjectError(
@@ -915,7 +1366,7 @@ class JobObjectProcessManager:
             creation_time = self._api.get_process_creation_time(process_handle)
             if creation_time is None:
                 err = self._api.get_last_error()
-                clean = self._safe_abort(job_handle, process_handle, thread_handle)
+                clean = self._safe_abort(job_handle, process_handle, thread_handle, pid=pid)
                 return LaunchResult(
                     ok=False,
                     error=JobObjectError(
@@ -947,7 +1398,7 @@ class JobObjectProcessManager:
                 try:
                     pre_resume_hook(suspended_identity)
                 except Exception as exc:
-                    clean = self._safe_abort(job_handle, process_handle, thread_handle)
+                    clean = self._safe_abort(job_handle, process_handle, thread_handle, pid=pid)
                     return LaunchResult(
                         ok=False,
                         error=JobObjectError(
@@ -963,7 +1414,7 @@ class JobObjectProcessManager:
             suspend_count = self._api.resume_thread(thread_handle)
             if suspend_count == 0xFFFFFFFF or suspend_count < 0:
                 err = self._api.get_last_error()
-                clean = self._safe_abort(job_handle, process_handle, thread_handle)
+                clean = self._safe_abort(job_handle, process_handle, thread_handle, pid=pid)
                 return LaunchResult(
                     ok=False,
                     error=JobObjectError(

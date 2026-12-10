@@ -19,9 +19,9 @@ import urllib.parse
 import requests
 from datetime import datetime, timedelta
 from pathlib import Path
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Constantes

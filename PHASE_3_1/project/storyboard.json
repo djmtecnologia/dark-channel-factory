@@ -1,0 +1,133 @@
+{
+  "project_title": "Como a inteligência artificial está transformando o trabalho e quais profissões serão mais impactadas nos próximos anos?",
+  "scenes": [
+    {
+      "scene_id": "scene_01",
+      "visual_description": "Abertura editorial: a transformação silenciosa do trabalho",
+      "narration": "Imagine entrar em uma empresa hoje e perceber que metade das tarefas operacionais que antes exigiam equipes inteiras agora acontece em segundos, de forma silenciosa e automatizada.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "fade"
+    },
+    {
+      "scene_id": "scene_02",
+      "visual_description": "Dados globais sobre automação de tarefas e impacto no mercado",
+      "narration": "Estudos recentes indicam que até sessenta por cento das atividades repetitivas em escritórios já possuem tecnologia capaz de automatizá-las com alto grau de precisão e baixo custo.",
+      "template": "statistics_template",
+      "camera_motion": "pan_right",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_03",
+      "visual_description": "Fluxo de trabalho automatizado com inteligência artificial",
+      "narration": "Na prática, a inteligência artificial não apenas acelera comandos isolados. Ela conecta a entrada de dados, aplica regras de negócio, valida resultados e entrega relatórios prontos.",
+      "template": "flowchart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_04",
+      "visual_description": "Comparação entre operação tradicional e operação híbrida com IA",
+      "narration": "A diferença entre o modelo tradicional e a operação assistida por IA está na escala. Enquanto um analista levava dias para cruzar planilhas, sistemas inteligentes processam milhões de registros em minutos.",
+      "template": "comparison_template",
+      "camera_motion": "pan_left",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_05",
+      "visual_description": "Crescimento exponencial da produtividade corporativa",
+      "narration": "Esse salto de produtividade explica por que empresas de todos os portes estão reorganizando suas estruturas. Quem adota ferramentas de automação entrega mais rápido e com menos erros.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_06",
+      "visual_description": "Redes neurais e sistemas integrados de decisão",
+      "narration": "Por trás dessa mudança estão modelos de linguagem e redes neurais capazes de interpretar texto, áudio, código e imagens, funcionando como uma camada de inteligência transversal.",
+      "template": "network_template",
+      "camera_motion": "pan_up",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_07",
+      "visual_description": "Impacto direto em desenvolvimento de software e tecnologia",
+      "narration": "Na área de programação e tecnologia, desenvolvedores já utilizam copilotos para gerar testes, revisar código e estruturar arquiteturas complexas em uma fração do tempo anterior.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_08",
+      "visual_description": "Profissões administrativas e atendimento em transição",
+      "narration": "Profissões ligadas a atendimento ao cliente, triagem documental, contabilidade básica e suporte administrativo estão entre as mais impactadas já no curto prazo.",
+      "template": "statistics_template",
+      "camera_motion": "pan_right",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_09",
+      "visual_description": "Linha do tempo da transição profissional até 2030",
+      "narration": "Nos próximos cinco anos, a transição não será um evento único, mas uma curva contínua. Primeiro desaparecem tarefas mecânicas; depois, surgem funções híbridas de supervisão.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_10",
+      "visual_description": "Colaboração entre julgamento humano e velocidade da IA",
+      "narration": "Isso não significa o fim do trabalho humano. Significa que o valor profissional está migrando da execução repetitiva para a capacidade de formular boas perguntas e validar decisões.",
+      "template": "comparison_template",
+      "camera_motion": "pan_left",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_11",
+      "visual_description": "Crescimento da demanda por habilidades analíticas e estratégicas",
+      "narration": "Áreas como análise de dados, segurança cibernética, gestão de produtos digitais e engenharia de processos mostram crescimento consistente na demanda por especialistas.",
+      "template": "chart_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_12",
+      "visual_description": "Arquitetura de pipelines e automação inteligente",
+      "narration": "Profissionais que aprendem a orquestrar fluxos de trabalho com inteligência artificial multiplicam sua capacidade de entrega e se tornam peças centrais nas organizações.",
+      "template": "flowchart_template",
+      "camera_motion": "pan_up",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_13",
+      "visual_description": "Interfaces digitais e adaptação contínua de carreira",
+      "narration": "A alfabetização tecnológica deixou de ser exclusiva da área de computação. Saber estruturar prompts, auditar respostas e integrar ferramentas virou competência básica.",
+      "template": "technology_template",
+      "camera_motion": "slow_zoom_in",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_14",
+      "visual_description": "Conexão entre criatividade humana e ecossistemas de IA",
+      "narration": "Em profissões criativas, jurídicas e de saúde, a inteligência artificial atua como assistente de pesquisa e síntese, liberando tempo para empatia, estratégia e julgamento ético.",
+      "template": "network_template",
+      "camera_motion": "pan_right",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_15",
+      "visual_description": "Horizonte de requalificação nos próximos anos",
+      "narration": "O maior risco não é a tecnologia em si, mas a lentidão na atualização profissional. Quem se adapta continuamente transforma a automação em alavanca de carreira.",
+      "template": "timeline_template",
+      "camera_motion": "slow_zoom_out",
+      "transition": "crossfade"
+    },
+    {
+      "scene_id": "scene_16",
+      "visual_description": "Conclusão: o futuro pertence a quem combina método e adaptação",
+      "narration": "O futuro do trabalho não será uma disputa entre humanos e máquinas, mas a vantagem decisiva de profissionais que sabem usar a inteligência artificial com propósito e clareza.",
+      "template": "cinematic_typography_template",
+      "camera_motion": "static_subtle",
+      "transition": "fade"
+    }
+  ]
+}

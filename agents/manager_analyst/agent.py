@@ -10,8 +10,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
-from dotenv import load_dotenv
-
 from agents.manager_analyst.analytics_monitor import (
     analyze_and_act,
     fetch_video_analytics,
@@ -28,7 +26,6 @@ from orchestrator.config import get_channel, get_default_channel
 from shared.logger import get_logger
 from shared.models import PublishedVideo, ScriptData, ThumbnailData, VideoData, VideoStatus
 
-load_dotenv()
 logger = get_logger(__name__)
 
 

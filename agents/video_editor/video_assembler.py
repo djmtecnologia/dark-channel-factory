@@ -16,21 +16,161 @@ from shared.storage import job_audio_path, job_video_path
 
 logger = get_logger(__name__)
 
-# Configurações de vídeo
+# Configurações de vídeo (padrão longo 16:9)
 VIDEO_WIDTH = 1920
 VIDEO_HEIGHT = 1080
 VIDEO_FPS = 30
 VIDEO_BITRATE = "4000k"
 AUDIO_BITRATE = "192k"
 
-# Configurações de subtítulo (estilo Hormozi)
-SUBTITLE_FONT = "Arial-Bold"
-SUBTITLE_FONT_SIZE = 75
-SUBTITLE_PRIMARY_COLOR = "&H00FFFFFF"   # Branco
-SUBTITLE_OUTLINE_COLOR = "&H00000000"   # Preto
+# Perfis padronizados de formato audiovisual (Sprint P0.12)
+FORMAT_PROFILES = {
+    "long": {
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "aspect_ratio": "16:9",
+        "subtitle_band_height": 160,
+        "scene_height": 920,
+        "subtitle_font_size": 48,
+        "subtitle_margin_h": 192,
+        "subtitle_margin_v": 36,
+    },
+    "short": {
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "aspect_ratio": "9:16",
+        "subtitle_band_height": 280,
+        "scene_height": 1640,
+        "subtitle_font_size": 54,
+        "subtitle_margin_h": 90,
+        "subtitle_margin_v": 70,
+    },
+}
+
+# Configurações de subtítulo (amarelo, contorno preto, sombra discreta, área reservada)
+SUBTITLE_FONT = "Arial"
+SUBTITLE_FONT_SIZE = 48
+SUBTITLE_PRIMARY_COLOR = "&H0000FFFF"   # Amarelo (#FFFF00 em ASS BGR)
+SUBTITLE_OUTLINE_COLOR = "&H00000000"   # Preto (#000000)
 SUBTITLE_SHADOW_COLOR = "&H80000000"    # Sombra semi-transparente
 SUBTITLE_OUTLINE_WIDTH = 4
-SUBTITLE_MARGIN_V = 100                  # Margem vertical (posição)
+SUBTITLE_SHADOW_DEPTH = 1
+SUBTITLE_BORDER_STYLE = 1               # 1 = contorno + sombra (fundo transparente, sem caixa preta)
+SUBTITLE_ALIGNMENT = 2                  # 2 = inferior centralizado
+SUBTITLE_MARGIN_H = 192                 # ~80% largura máxima em 1920px (1920 - 2*192 = 1536px)
+SUBTITLE_MARGIN_V = 36                  # Centralizado na faixa inferior reservada
+SUBTITLE_BAND_BG_COLOR = "#0B0E14"      # Cor da faixa exclusiva para legendas
+
+
+def get_format_profile(video_format: str = "long") -> dict:
+    """Retorna o perfil de formato padronizado ('long' 16:9 ou 'short' 9:16)."""
+    fmt = (video_format or "long").lower().strip()
+    if fmt in ("short", "shorts", "9:16", "vertical"):
+        return dict(FORMAT_PROFILES["short"])
+    return dict(FORMAT_PROFILES["long"])
+
+
+def probe_media_dimensions(media_path: str) -> tuple[int, int]:
+    """Detecta largura e altura reais da mídia de origem via ffprobe ou PIL."""
+    if not media_path or not Path(media_path).exists():
+        return (0, 0)
+    lower = media_path.lower()
+    if lower.endswith((".jpg", ".jpeg", ".png", ".webp", ".bmp")):
+        try:
+            from PIL import Image
+            with Image.open(media_path) as img:
+                return img.size
+        except Exception:
+            pass
+    try:
+        res = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-select_streams", "v:0",
+                "-show_entries", "stream=width,height",
+                "-of", "csv=s=x:p=0",
+                media_path,
+            ],
+            capture_output=True, text=True, timeout=15,
+        )
+        if res.returncode == 0 and "x" in res.stdout:
+            parts = res.stdout.strip().splitlines()[0].split("x")
+            return (int(parts[0]), int(parts[1]))
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def classify_aspect_ratio(width: int, height: int) -> str:
+    """Classifica proporção de origem: '9:16', '16:9' ou 'other'."""
+    if width <= 0 or height <= 0:
+        return "unknown"
+    ratio = width / height
+    if ratio < 0.75:
+        return "9:16"
+    if ratio > 1.33:
+        return "16:9"
+    return "other"
+
+
+def build_framing_filter(
+    src_w: int,
+    src_h: int,
+    target_w: int,
+    target_h: int,
+    scene_h: int,
+    smart_focus_x: float | None = None,
+) -> str:
+    """
+    Constrói filtro FFmpeg para enquadrar a mídia na região visual [0..scene_h]
+    e reservar a faixa inferior [scene_h..target_h] exclusivamente para legendas.
+    - 9:16 -> Short: preenchimento integral da área visual.
+    - 16:9 -> Short: smart crop se smart_focus_x confiável, senão fit/contain com fundo desfocado.
+    - 9:16 -> Long: fit/contain com fundo desfocado lateral (nunca esticar).
+    - 16:9 -> Long: preenchimento integral da área visual.
+    """
+    src_ar = classify_aspect_ratio(src_w, src_h)
+    target_is_short = target_h > target_w
+    pad_filter = f"pad={target_w}:{target_h}:0:0:color={SUBTITLE_BAND_BG_COLOR},setsar=1"
+
+    if target_is_short:
+        if src_ar == "9:16":
+            return (
+                f"scale={target_w}:{scene_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{scene_h},"
+                f"{pad_filter}"
+            )
+        if src_ar == "16:9" and smart_focus_x is not None and 0.0 <= smart_focus_x <= 1.0:
+            return (
+                f"scale=-2:{scene_h},"
+                f"crop={target_w}:{scene_h}:'max(0,min(iw-{target_w},iw*{smart_focus_x:.3f}-{target_w}/2))':0,"
+                f"{pad_filter}"
+            )
+        # Fit/contain com fundo desfocado (preserva 100% da cena horizontal sem cortar rostos/textos)
+        return (
+            f"split[bg][fg];"
+            f"[bg]scale={target_w}:{scene_h}:force_original_aspect_ratio=increase,"
+            f"crop={target_w}:{scene_h},boxblur=20:5[bg_blur];"
+            f"[fg]scale={target_w}:{scene_h}:force_original_aspect_ratio=decrease[fg_fit];"
+            f"[bg_blur][fg_fit]overlay=(W-w)/2:(H-h)/2,{pad_filter}"
+        )
+    else:
+        if src_ar == "9:16":
+            # Nunca esticar vídeo vertical em 16:9: composição lateral com fundo desfocado
+            return (
+                f"split[bg][fg];"
+                f"[bg]scale={target_w}:{scene_h}:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{scene_h},boxblur=20:5[bg_blur];"
+                f"[fg]scale={target_w}:{scene_h}:force_original_aspect_ratio=decrease[fg_fit];"
+                f"[bg_blur][fg_fit]overlay=(W-w)/2:(H-h)/2,{pad_filter}"
+            )
+        return (
+            f"scale={target_w}:{scene_h}:force_original_aspect_ratio=increase,"
+            f"crop={target_w}:{scene_h},"
+            f"{pad_filter}"
+        )
 
 # Configurações de Áudio Profissional
 MUSIC_VOLUME = 0.15     # Volume da música de fundo (0.0 a 1.0)
@@ -75,6 +215,7 @@ def _create_background_color_video(
         "-f", "lavfi", "-i", f"nullsrc=size={VIDEO_WIDTH}x{VIDEO_HEIGHT}:rate={VIDEO_FPS}:duration={duration_s}",
         "-vf", f"geq=r='{geq_r}':g='{geq_g}':b='{geq_b}',format=yuv420p",
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "20",
         "-an",
@@ -99,38 +240,69 @@ def _create_background_color_video(
     return output_path
 
 
+def _zoompan_expr(camera_motion: str, frames: int) -> str:
+    """Retorna expressão FFmpeg zoompan variada conforme camera_motion da cena."""
+    f = max(1, frames)
+    motion = (camera_motion or "slow_zoom_in").lower()
+    if motion == "slow_zoom_out":
+        return f"zoompan=z='max(1.12-0.12*on/{f},1.0)':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    if motion == "pan_left":
+        return f"zoompan=z='1.08':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='max(0,(iw-iw/zoom)*(1-on/{f}))':y='ih/2-(ih/zoom/2)'"
+    if motion == "pan_right":
+        return f"zoompan=z='1.08':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='min(iw-iw/zoom,(iw-iw/zoom)*(on/{f}))':y='ih/2-(ih/zoom/2)'"
+    if motion == "pan_up":
+        return f"zoompan=z='1.08':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='iw/2-(iw/zoom/2)':y='max(0,(ih-ih/zoom)*(1-on/{f}))'"
+    if motion == "static_subtle":
+        return f"zoompan=z='min(1.0+0.03*on/{f},1.03)':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    return f"zoompan=z='min(1.0+0.10*on/{f},1.10)':d={f}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+
+
 def _prepare_broll_clip(
     input_path: str | None,
     output_path: str,
     duration_s: float,
     fallback_color: str = "0x1a1a2e",
+    camera_motion: str = "slow_zoom_in",
+    video_format: str = "long",
+    smart_focus_x: float | None = None,
 ) -> str:
-    """Prepara clipe B-roll: redimensiona para 1080p e corta para duração."""
+    """Prepara clipe B-roll com enquadramento inteligente e faixa reservada para legendas."""
     if not input_path or not Path(input_path).exists():
         return _create_background_color_video(duration_s, output_path, fallback_color)
 
-    is_image = input_path.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))
+    profile = get_format_profile(video_format)
+    target_w = profile["width"]
+    target_h = profile["height"]
+    scene_h = profile["scene_height"]
+    fps = profile["fps"]
 
-    # Aplica efeito Visual Profissional: Zoom Suave (Ken Burns)
-    # Isso faz o vídeo parecer mais dinâmico
-    vf_chain = [
-        f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase",
-        f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT}",
-        "setsar=1",
-        # Zoom suave: aumenta 10% durante a duração do clipe
-        f"zoompan=z='min(zoom+0.001,1.1)':d={int(duration_s * VIDEO_FPS)}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-    ]
+    is_image = input_path.lower().endswith(('.jpg', '.jpeg', '.png', '.webp'))
+    src_w, src_h = probe_media_dimensions(input_path)
+    framing_filter = build_framing_filter(
+        src_w=src_w,
+        src_h=src_h,
+        target_w=target_w,
+        target_h=target_h,
+        scene_h=scene_h,
+        smart_focus_x=smart_focus_x,
+    )
 
     cmd = ["ffmpeg", "-y"]
     if is_image:
-        cmd.extend(["-loop", "1", "-framerate", "30"])
+        cmd.extend(["-loop", "1", "-framerate", str(fps)])
+    else:
+        cmd.extend(["-stream_loop", "-1"])
+
+    cmd.extend(["-i", input_path, "-t", str(duration_s)])
+    if ";" in framing_filter:
+        cmd.extend(["-filter_complex", framing_filter])
+    else:
+        cmd.extend(["-vf", framing_filter])
 
     cmd.extend([
-        "-i", input_path,
-        "-t", str(duration_s),
-        "-vf", ",".join(vf_chain),
-        "-r", str(VIDEO_FPS),
+        "-r", str(fps),
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
         "-preset", "fast",
         "-crf", "20",  # Qualidade maior → bitrate mais alto → passa no QC de densidade
         "-an",  # Remove áudio do B-roll
@@ -148,8 +320,8 @@ def _build_concat_file(video_paths: list[str], concat_file_path: str) -> None:
     """Cria arquivo de concatenação para FFmpeg."""
     with open(concat_file_path, "w") as f:
         for path in video_paths:
-            # Normaliza paths para FFmpeg (barras forward)
-            normalized = path.replace("\\", "/")
+            # Normaliza paths absolutos para FFmpeg (barras forward)
+            normalized = str(Path(path).resolve()).replace("\\", "/")
             f.write(f"file '{normalized}'\n")
 
 
@@ -207,7 +379,12 @@ def assemble_video(
         broll_output = str(temp_dir / f"broll_{i:03d}.mp4")
 
         logger.debug(f"Preparing B-roll scene_{scene_id} | duration={duration_s:.1f}s")
-        _prepare_broll_clip(broll_input, broll_output, duration_s)
+        _prepare_broll_clip(
+            broll_input,
+            broll_output,
+            duration_s,
+            camera_motion=scene.get("camera_motion", "slow_zoom_in"),
+        )
         prepared_broll.append(broll_output)
 
     # ── Step 2: Concatenar B-rolls ────────────────────────────────
@@ -291,6 +468,8 @@ def assemble_video(
         "-map", "0:v:0",
         "-map", audio_map,
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
+        "-profile:v", "high",
         "-preset", "medium",
         "-crf", "18", # Qualidade um pouco melhor (Especialista)
         "-b:v", VIDEO_BITRATE,
@@ -316,8 +495,8 @@ def assemble_video(
     return final_output
 
 
-def _convert_srt_to_ass(srt_path: str, ass_path: str) -> None:
-    """Converte SRT para ASS com estilo Hormozi (maiúsculas, bold, centralizado)."""
+def _convert_srt_to_ass(srt_path: str, ass_path: str, video_format: str = "long") -> None:
+    """Converte SRT para ASS com estilo padrão (amarelo, contorno preto, área reservada)."""
     try:
         subprocess.run([
             "ffmpeg", "-y",
@@ -325,28 +504,58 @@ def _convert_srt_to_ass(srt_path: str, ass_path: str) -> None:
             ass_path,
         ], check=True, capture_output=True, timeout=30)
 
-        # Aplica estilo personalizado ao ASS
+        # Aplica estilo personalizado ao ASS conforme o formato
         if Path(ass_path).exists():
-            _apply_hormozi_style(ass_path)
+            profile = get_format_profile(video_format)
+            _apply_hormozi_style(
+                ass_path,
+                alignment=SUBTITLE_ALIGNMENT,
+                margin_v=profile["subtitle_margin_v"],
+                margin_h=profile["subtitle_margin_h"],
+                font_size=profile["subtitle_font_size"],
+                play_res_x=profile["width"],
+                play_res_y=profile["height"],
+            )
     except Exception as e:
         logger.warning(f"SRT→ASS conversion failed: {e}")
 
 
-def _apply_hormozi_style(ass_path: str) -> None:
-    """Modifica o arquivo ASS para aplicar estilo Hormozi."""
+def _apply_hormozi_style(
+    ass_path: str,
+    alignment: int = SUBTITLE_ALIGNMENT,
+    margin_v: int = SUBTITLE_MARGIN_V,
+    margin_h: int = SUBTITLE_MARGIN_H,
+    font_size: int = SUBTITLE_FONT_SIZE,
+    play_res_x: int = VIDEO_WIDTH,
+    play_res_y: int = VIDEO_HEIGHT,
+) -> None:
+    """Modifica o arquivo ASS para aplicar estilo amarelo com contorno preto na faixa inferior reservada."""
     try:
         with open(ass_path, "r", encoding="utf-8") as f:
             content = f.read()
 
-        # Substitui a linha de estilo padrão
+        # Substitui a linha de estilo padrão (BorderStyle=1 para fundo transparente)
         hormozi_style = (
-            f"Style: Default,{SUBTITLE_FONT},{SUBTITLE_FONT_SIZE},"
+            f"Style: Default,{SUBTITLE_FONT},{font_size},"
             f"{SUBTITLE_PRIMARY_COLOR},{SUBTITLE_PRIMARY_COLOR},"
             f"{SUBTITLE_OUTLINE_COLOR},{SUBTITLE_SHADOW_COLOR},"
-            f"1,0,0,0,100,100,0,0,3,{SUBTITLE_OUTLINE_WIDTH},1,2,10,10,{SUBTITLE_MARGIN_V},1"
+            f"1,0,0,0,100,100,0,0,{SUBTITLE_BORDER_STYLE},{SUBTITLE_OUTLINE_WIDTH},"
+            f"{SUBTITLE_SHADOW_DEPTH},{alignment},{margin_h},{margin_h},{margin_v},1"
         )
 
         import re
+        # Garante exatamente uma entrada PlayResX e PlayResY no cabeçalho [Script Info]
+        content = re.sub(r"(?m)^PlayResX:.*\r?\n?", "", content)
+        content = re.sub(r"(?m)^PlayResY:.*\r?\n?", "", content)
+        if "[Script Info]" in content:
+            content = content.replace(
+                "[Script Info]",
+                f"[Script Info]\nPlayResX: {play_res_x}\nPlayResY: {play_res_y}",
+                1,
+            )
+        else:
+            content = f"[Script Info]\nScriptType: v4.00+\nPlayResX: {play_res_x}\nPlayResY: {play_res_y}\n\n" + content
+
         content = re.sub(r"Style: Default,[^\n]+", hormozi_style, content)
 
         with open(ass_path, "w", encoding="utf-8") as f:

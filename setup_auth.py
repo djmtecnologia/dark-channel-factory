@@ -5,8 +5,8 @@ Script de setup único para autenticação OAuth do YouTube.
 Execute UMA VEZ antes de começar:
     python setup_auth.py
 
-Isso abrirá o navegador para você autorizar o app com derikmoretti@gmail.com
-e salvará o token em credentials/youtube_token.json
+Isso abrirá o navegador para você autorizar o app com a conta configurada
+e salvará o token no caminho definido em YOUTUBE_TOKEN_FILE (padrão: credentials/youtube_token.json).
 """
 from __future__ import annotations
 
@@ -14,32 +14,31 @@ import os
 import sys
 from pathlib import Path
 
-from dotenv import load_dotenv
 from rich.console import Console
 from rich.panel import Panel
 
-load_dotenv()
+from shared.env_loader import EnvironmentIsolationError, load_environment
+
 console = Console()
 
 
 def setup_youtube_auth() -> None:
     """Configura autenticação OAuth 2.0 para YouTube Data API."""
+    load_environment()
+    if os.getenv("FACTORY_ENV", "").strip().lower() in {"homologation", "homolog"}:
+        raise EnvironmentIsolationError(
+            "Autenticação OAuth real do YouTube é proibida quando FACTORY_ENV=homologation."
+        )
     console.print(Panel.fit(
         "[bold cyan]YouTube OAuth Setup[/bold cyan]\n"
         "[dim]Dark Channel Factory v1.0[/dim]",
         border_style="cyan"
     ))
 
-    # Busca o primeiro client_secret na raiz se não estiver no env
-    secrets_in_root = [f for f in os.listdir(".") if f.startswith("client_secret") and f.endswith(".json")]
-    default_secret = secrets_in_root[0] if secrets_in_root else "client_secrets.json"
-    
-    client_secrets = Path(os.getenv("YOUTUBE_CLIENT_SECRETS_FILE", default_secret))
-    token_file = Path(os.getenv("YOUTUBE_TOKEN_FILE", "youtube_token.json"))
+    client_secrets = Path(os.getenv("YOUTUBE_CLIENT_SECRETS_FILE", "credentials/client_secrets.json"))
+    token_file = Path(os.getenv("YOUTUBE_TOKEN_FILE", "credentials/youtube_token.json"))
 
-    new_email = "iabusinessus@gmail.com"
-    console.print(f"\n[bold]Account:[/bold] {new_email}")
-    console.print(f"[bold]Client secrets:[/bold] {client_secrets}")
+    console.print(f"\n[bold]Client secrets:[/bold] {client_secrets}")
     console.print(f"[bold]Token output:[/bold] {token_file}\n")
 
     # ── Verificar client_secrets.json ─────────────────────────
@@ -68,7 +67,7 @@ def setup_youtube_auth() -> None:
 
     # ── Iniciar fluxo OAuth ────────────────────────────────────
     console.print("[bold]🌐 Opening browser for OAuth consent...[/bold]")
-    console.print("[dim]Sign in with iabusinessus@gmail.com when prompted[/dim]\n")
+    console.print("[dim]Sign in with the target YouTube channel account when prompted[/dim]\n")
 
     try:
         from google_auth_oauthlib.flow import InstalledAppFlow  # type: ignore

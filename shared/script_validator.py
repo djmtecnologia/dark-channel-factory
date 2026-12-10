@@ -368,3 +368,261 @@ def validate_and_fix_script(script_data: dict, is_short: bool = False, profile: 
 
     logger.info(result.report())
     return script_data, result
+
+
+# ─────────────────────────────────────────────────
+# P0.13: NARRATIVE INTEGRITY & COMPLETENESS GATES
+# ─────────────────────────────────────────────────
+from dataclasses import dataclass, field as dc_field
+
+_DANGLING_END_WORDS = {
+    "a", "o", "as", "os", "um", "uma", "uns", "umas",
+    "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos",
+    "por", "para", "com", "sem", "sob", "sobre", "entre", "até",
+    "e", "ou", "mas", "que", "se", "como", "quando", "onde",
+    "the", "an", "in", "on", "at", "to", "of", "for", "with", "by",
+    "from", "and", "or", "but", "that", "which", "when", "where",
+}
+
+_CTA_MARKERS = (
+    "inscreva-se", "se inscreva", "deixe o seu like", "deixe seu like",
+    "curta", "comente", "compartilhe", "ative o sininho",
+    "subscribe", "like and subscribe", "leave a comment", "hit the bell",
+    "follow", "share this video",
+)
+
+_TRUNCATION_MARKERS = ("[truncated]", "[cortado]", "[incompleto]", "...")
+
+
+@dataclass
+class ScriptCompletenessReport:
+    passed: bool
+    reasons: List[str] = dc_field(default_factory=list)
+    script_word_count: int = 0
+    script_completeness: bool = False
+    script_ending_integrity: bool = False
+    script_duration_estimate: float = 0.0
+    has_intro: bool = False
+    has_development: bool = False
+    has_conclusion: bool = False
+    has_cta: bool = False
+    topic_coherence: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "passed": self.passed,
+            "reasons": list(self.reasons),
+            "script_word_count": self.script_word_count,
+            "script_completeness": self.script_completeness,
+            "script_ending_integrity": self.script_ending_integrity,
+            "script_duration_estimate": round(self.script_duration_estimate, 2),
+            "has_intro": self.has_intro,
+            "has_development": self.has_development,
+            "has_conclusion": self.has_conclusion,
+            "has_cta": self.has_cta,
+            "topic_coherence": self.topic_coherence,
+        }
+
+
+def check_ending_integrity(script_text: str) -> Tuple[bool, str]:
+    """Verifica se a última frase está completa e sem truncamento."""
+    text = (script_text or "").strip()
+    if not text:
+        return False, "Roteiro vazio."
+
+    lower_text = text.lower()
+    for marker in _TRUNCATION_MARKERS:
+        if lower_text.endswith(marker):
+            return False, f"Roteiro termina com marcador de truncamento ({marker})."
+
+    if text[-1] not in ".!?…":
+        return False, f"Última frase incompleta (termina sem pontuação final: '{text[-30:]}')."
+
+    # Verifica se a última palavra antes da pontuação é um artigo/preposição/conjunção solta
+    body_without_punct = text.rstrip(".!?… \t\n\r")
+    tokens = re.findall(r"[A-Za-zÀ-ÿ0-9_-]+", body_without_punct)
+    if not tokens:
+        return False, "Roteiro sem palavras válidas no final."
+    last_word = tokens[-1].lower()
+    if last_word in _DANGLING_END_WORDS:
+        return False, f"Última frase truncada em palavra de ligação ('{last_word}')."
+
+    return True, ""
+
+
+def validate_5min_script(
+    script_text: str,
+    topic: str = "",
+    lang: str = "pt-BR",
+    min_words: int = 600,
+    max_words: int = 850,
+    words_per_second: float = 2.4,
+    target_duration_s: float = 300.0,
+) -> ScriptCompletenessReport:
+    """
+    Validação obrigatória pré-TTS para roteiros de 5 minutos (P0.13).
+    Verifica contagem de palavras, integridade da frase final, estrutura
+    (introdução, desenvolvimento, conclusão, CTA) e coerência com o tema.
+    """
+    text = (script_text or "").strip()
+    words = text.split()
+    word_count = len(words)
+    wps = max(1.0, float(words_per_second))
+    duration_estimate = word_count / wps
+
+    reasons: List[str] = []
+
+    if word_count < min_words:
+        reasons.append(
+            f"Roteiro muito curto: {word_count} palavras (mínimo exigido: {min_words} para ~{target_duration_s:.0f}s)."
+        )
+    elif word_count > max_words:
+        reasons.append(
+            f"Roteiro muito longo: {word_count} palavras (máximo configurado: {max_words})."
+        )
+
+    ending_ok, ending_err = check_ending_integrity(text)
+    if not ending_ok:
+        reasons.append(ending_err)
+
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    if len(paragraphs) < 2:
+        # Fallback: split by single newline if double newline wasn't used
+        paragraphs = [p.strip() for p in text.splitlines() if p.strip()]
+
+    has_intro = len(paragraphs) >= 1 and len(paragraphs[0].split()) >= 20
+    if not has_intro:
+        reasons.append("Introdução ausente ou insuficiente (< 20 palavras no primeiro bloco).")
+
+    # Desenvolvimento: pelo menos 3 blocos ou corpo substancial (>= 350 palavras)
+    has_development = len(paragraphs) >= 3 and word_count >= max(350, int(min_words * 0.6))
+    if not has_development:
+        reasons.append("Desenvolvimento insuficiente: faltam seções narrativas coerentes.")
+
+    lower_text = text.lower()
+    has_cta = any(marker in lower_text for marker in _CTA_MARKERS)
+    if not has_cta:
+        reasons.append("CTA ausente no roteiro.")
+
+    # Conclusão: último bloco substantivo (ou penúltimo se o último for apenas CTA curto)
+    has_conclusion = False
+    if len(paragraphs) >= 2:
+        last_para_words = len(paragraphs[-1].split())
+        if last_para_words >= 15:
+            has_conclusion = True
+        elif len(paragraphs) >= 3 and len(paragraphs[-2].split()) >= 20:
+            has_conclusion = True
+    if not has_conclusion:
+        reasons.append("Conclusão ausente ou insuficiente.")
+
+    # Coerência temática: pelo menos 1 palavra-chave relevante do tópico no roteiro
+    topic_coherence = True
+    topic_tokens = [
+        t.lower() for t in re.findall(r"[A-Za-zÀ-ÿ0-9]{4,}", topic or "")
+        if t.lower() not in {"como", "para", "sobre", "porque", "what", "with", "that", "this", "from"}
+    ]
+    if topic_tokens:
+        hits = sum(1 for t in set(topic_tokens) if t in lower_text)
+        if hits == 0:
+            topic_coherence = False
+            reasons.append(f"Incoerência temática: nenhum termo-chave do tópico '{topic}' encontrado no roteiro.")
+
+    script_completeness = (
+        word_count >= min_words
+        and has_intro
+        and has_development
+        and has_conclusion
+        and has_cta
+        and topic_coherence
+    )
+    passed = script_completeness and ending_ok and (word_count <= max_words)
+
+    return ScriptCompletenessReport(
+        passed=passed,
+        reasons=reasons,
+        script_word_count=word_count,
+        script_completeness=script_completeness,
+        script_ending_integrity=ending_ok,
+        script_duration_estimate=duration_estimate,
+        has_intro=has_intro,
+        has_development=has_development,
+        has_conclusion=has_conclusion,
+        has_cta=has_cta,
+        topic_coherence=topic_coherence,
+    )
+
+
+def validate_narration_duration(
+    audio_duration_s: float,
+    script_duration_estimate_s: float,
+    target_duration_s: float = 300.0,
+    tolerance_ratio: float = 0.15,
+) -> Tuple[bool, float, List[str]]:
+    """
+    Valida duração real do áudio pós-TTS contra a duração solicitada e a estimativa do roteiro.
+    Retorna (passed, narration_script_coverage, reasons).
+    """
+    reasons: List[str] = []
+    min_dur = target_duration_s * (1.0 - tolerance_ratio)
+    max_dur = target_duration_s * (1.0 + tolerance_ratio)
+
+    if audio_duration_s <= 0:
+        return False, 0.0, ["Áudio TTS com duração zero ou inválido."]
+
+    if audio_duration_s < min_dur:
+        reasons.append(
+            f"Duração do TTS insuficiente: {audio_duration_s:.2f}s (mínimo aceitável: {min_dur:.2f}s para alvo {target_duration_s:.0f}s)."
+        )
+    elif audio_duration_s > max_dur:
+        reasons.append(
+            f"Duração do TTS acima da tolerância: {audio_duration_s:.2f}s (máximo: {max_dur:.2f}s)."
+        )
+
+    if script_duration_estimate_s > 0:
+        coverage = min(audio_duration_s, script_duration_estimate_s) / max(audio_duration_s, script_duration_estimate_s)
+    else:
+        coverage = 0.0
+
+    if coverage < 0.70:
+        reasons.append(
+            f"Cobertura áudio/roteiro baixa ({coverage:.2f}): áudio ({audio_duration_s:.1f}s) incompatível com estimativa do roteiro ({script_duration_estimate_s:.1f}s)."
+        )
+
+    return len(reasons) == 0, round(coverage, 4), reasons
+
+
+def validate_scene_narration_mapping(
+    segments: List[Dict[str, Any]],
+    expected_narration_count: Optional[int] = None,
+) -> Dict[str, Any]:
+    """
+    Valida que cada segmento de vídeo possui vínculo explícito com um trecho narrado,
+    entidade/conceito, origem de mídia, duração válida e score de relevância.
+    """
+    unmapped = 0
+    for seg in segments:
+        has_id = bool(seg.get("segment_id"))
+        has_narr = bool(str(seg.get("narration_text") or "").strip())
+        has_entity = bool(str(seg.get("entity_or_concept") or "").strip())
+        has_media = bool(str(seg.get("media_source") or "").strip())
+        has_dur = float(seg.get("duration") or 0.0) > 0.0
+        has_score = seg.get("relevance_score") is not None
+        if not (has_id and has_narr and has_entity and has_media and has_dur and has_score):
+            unmapped += 1
+
+    total = len(segments)
+    mapped = total - unmapped
+    coverage = (mapped / total) if total > 0 else 0.0
+
+    orphaned = 0
+    if expected_narration_count is not None and expected_narration_count > total:
+        orphaned = expected_narration_count - total
+
+    passed = total > 0 and unmapped == 0 and orphaned == 0 and coverage >= 1.0
+    return {
+        "passed": passed,
+        "scene_narration_coverage": round(coverage, 4),
+        "unmapped_scene_count": unmapped,
+        "orphaned_narration_count": orphaned,
+        "total_segments": total,
+    }

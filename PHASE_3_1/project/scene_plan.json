@@ -1,0 +1,1298 @@
+[
+  {
+    "scene_id": "scene_01",
+    "narration_text": "Imagine entrar em uma empresa hoje e perceber que metade das tarefas operacionais que antes exigiam equipes inteiras agora acontece em segundos, de forma silenciosa e automatizada.",
+    "narration_start": 0.0,
+    "narration_end": 10.25,
+    "visual_description": "Abertura editorial: a transformação silenciosa do trabalho",
+    "visual_prompt": "Abertura editorial: a transformação silenciosa do trabalho",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_01_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.25161,
+    "transition": "fade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Imagine entrar em uma empresa hoje e perceber que metade das tarefas operacionais que antes exigiam equipes inteiras agora acontece em segundos, de forma silenciosa e automatizada.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 1,
+    "narration": "Imagine entrar em uma empresa hoje e perceber que metade das tarefas operacionais que antes exigiam equipes inteiras agora acontece em segundos, de forma silenciosa e automatizada.",
+    "text": "Imagine entrar em uma empresa hoje e perceber que metade das tarefas operacionais que antes exigiam equipes inteiras agora acontece em segundos, de forma silenciosa e automatizada.",
+    "duration_s": 10.25161
+  },
+  {
+    "scene_id": "scene_02",
+    "narration_text": "Estudos recentes indicam que até sessenta por cento das atividades repetitivas em escritórios já possuem tecnologia capaz de automatizá-las com alto grau de precisão e baixo custo.",
+    "narration_start": 10.25,
+    "narration_end": 20.17,
+    "visual_description": "Dados globais sobre automação de tarefas e impacto no mercado",
+    "visual_prompt": "Dados globais sobre automação de tarefas e impacto no mercado",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_02_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.914921,
+    "transition": "crossfade",
+    "camera_motion": "pan_right",
+    "subtitle_text": "Estudos recentes indicam que até sessenta por cento das atividades repetitivas em escritórios já possuem tecnologia capaz de automatizá-las com alto grau de precisão e baixo custo.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 2,
+    "narration": "Estudos recentes indicam que até sessenta por cento das atividades repetitivas em escritórios já possuem tecnologia capaz de automatizá-las com alto grau de precisão e baixo custo.",
+    "text": "Estudos recentes indicam que até sessenta por cento das atividades repetitivas em escritórios já possuem tecnologia capaz de automatizá-las com alto grau de precisão e baixo custo.",
+    "duration_s": 9.914921
+  },
+  {
+    "scene_id": "scene_03",
+    "narration_text": "Na prática, a inteligência artificial não apenas acelera comandos isolados. Ela conecta a entrada de dados, aplica regras de negócio, valida resultados e entrega relatórios prontos.",
+    "narration_start": 20.17,
+    "narration_end": 31.0,
+    "visual_description": "Fluxo de trabalho automatizado com inteligência artificial",
+    "visual_prompt": "Fluxo de trabalho automatizado com inteligência artificial",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_03_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.832109,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Na prática, a inteligência artificial não apenas acelera comandos isolados. Ela conecta a entrada de dados, aplica regras de negócio, valida resultados e entrega relatórios prontos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 3,
+    "narration": "Na prática, a inteligência artificial não apenas acelera comandos isolados. Ela conecta a entrada de dados, aplica regras de negócio, valida resultados e entrega relatórios prontos.",
+    "text": "Na prática, a inteligência artificial não apenas acelera comandos isolados. Ela conecta a entrada de dados, aplica regras de negócio, valida resultados e entrega relatórios prontos.",
+    "duration_s": 10.832109
+  },
+  {
+    "scene_id": "scene_04",
+    "narration_text": "A diferença entre o modelo tradicional e a operação assistida por IA está na escala. Enquanto um analista levava dias para cruzar planilhas, sistemas inteligentes processam milhões de registros em minutos.",
+    "narration_start": 31.0,
+    "narration_end": 41.89,
+    "visual_description": "Comparação entre operação tradicional e operação híbrida com IA",
+    "visual_prompt": "Comparação entre operação tradicional e operação híbrida com IA",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_04_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.890159,
+    "transition": "crossfade",
+    "camera_motion": "pan_left",
+    "subtitle_text": "A diferença entre o modelo tradicional e a operação assistida por IA está na escala. Enquanto um analista levava dias para cruzar planilhas, sistemas inteligentes processam milhões de registros em minutos.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 4,
+    "narration": "A diferença entre o modelo tradicional e a operação assistida por IA está na escala. Enquanto um analista levava dias para cruzar planilhas, sistemas inteligentes processam milhões de registros em minutos.",
+    "text": "A diferença entre o modelo tradicional e a operação assistida por IA está na escala. Enquanto um analista levava dias para cruzar planilhas, sistemas inteligentes processam milhões de registros em minutos.",
+    "duration_s": 10.890159
+  },
+  {
+    "scene_id": "scene_05",
+    "narration_text": "Esse salto de produtividade explica por que empresas de todos os portes estão reorganizando suas estruturas. Quem adota ferramentas de automação entrega mais rápido e com menos erros.",
+    "narration_start": 41.89,
+    "narration_end": 52.66,
+    "visual_description": "Crescimento exponencial da produtividade corporativa",
+    "visual_prompt": "Crescimento exponencial da produtividade corporativa",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_05_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.774059,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Esse salto de produtividade explica por que empresas de todos os portes estão reorganizando suas estruturas. Quem adota ferramentas de automação entrega mais rápido e com menos erros.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 5,
+    "narration": "Esse salto de produtividade explica por que empresas de todos os portes estão reorganizando suas estruturas. Quem adota ferramentas de automação entrega mais rápido e com menos erros.",
+    "text": "Esse salto de produtividade explica por que empresas de todos os portes estão reorganizando suas estruturas. Quem adota ferramentas de automação entrega mais rápido e com menos erros.",
+    "duration_s": 10.774059
+  },
+  {
+    "scene_id": "scene_06",
+    "narration_text": "Por trás dessa mudança estão modelos de linguagem e redes neurais capazes de interpretar texto, áudio, código e imagens, funcionando como uma camada de inteligência transversal.",
+    "narration_start": 52.66,
+    "narration_end": 62.87,
+    "visual_description": "Redes neurais e sistemas integrados de decisão",
+    "visual_prompt": "Redes neurais e sistemas integrados de decisão",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_06_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.20517,
+    "transition": "crossfade",
+    "camera_motion": "pan_up",
+    "subtitle_text": "Por trás dessa mudança estão modelos de linguagem e redes neurais capazes de interpretar texto, áudio, código e imagens, funcionando como uma camada de inteligência transversal.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 6,
+    "narration": "Por trás dessa mudança estão modelos de linguagem e redes neurais capazes de interpretar texto, áudio, código e imagens, funcionando como uma camada de inteligência transversal.",
+    "text": "Por trás dessa mudança estão modelos de linguagem e redes neurais capazes de interpretar texto, áudio, código e imagens, funcionando como uma camada de inteligência transversal.",
+    "duration_s": 10.20517
+  },
+  {
+    "scene_id": "scene_07",
+    "narration_text": "Na área de programação e tecnologia, desenvolvedores já utilizam copilotos para gerar testes, revisar código e estruturar arquiteturas complexas em uma fração do tempo anterior.",
+    "narration_start": 62.87,
+    "narration_end": 73.18,
+    "visual_description": "Impacto direto em desenvolvimento de software e tecnologia",
+    "visual_prompt": "Impacto direto em desenvolvimento de software e tecnologia",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_07_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.30966,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Na área de programação e tecnologia, desenvolvedores já utilizam copilotos para gerar testes, revisar código e estruturar arquiteturas complexas em uma fração do tempo anterior.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 7,
+    "narration": "Na área de programação e tecnologia, desenvolvedores já utilizam copilotos para gerar testes, revisar código e estruturar arquiteturas complexas em uma fração do tempo anterior.",
+    "text": "Na área de programação e tecnologia, desenvolvedores já utilizam copilotos para gerar testes, revisar código e estruturar arquiteturas complexas em uma fração do tempo anterior.",
+    "duration_s": 10.30966
+  },
+  {
+    "scene_id": "scene_08",
+    "narration_text": "Profissões ligadas a atendimento ao cliente, triagem documental, contabilidade básica e suporte administrativo estão entre as mais impactadas já no curto prazo.",
+    "narration_start": 73.18,
+    "narration_end": 82.29,
+    "visual_description": "Profissões administrativas e atendimento em transição",
+    "visual_prompt": "Profissões administrativas e atendimento em transição",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "statistics_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_08_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.113832,
+    "transition": "crossfade",
+    "camera_motion": "pan_right",
+    "subtitle_text": "Profissões ligadas a atendimento ao cliente, triagem documental, contabilidade básica e suporte administrativo estão entre as mais impactadas já no curto prazo.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "statistics_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 8,
+    "narration": "Profissões ligadas a atendimento ao cliente, triagem documental, contabilidade básica e suporte administrativo estão entre as mais impactadas já no curto prazo.",
+    "text": "Profissões ligadas a atendimento ao cliente, triagem documental, contabilidade básica e suporte administrativo estão entre as mais impactadas já no curto prazo.",
+    "duration_s": 9.113832
+  },
+  {
+    "scene_id": "scene_09",
+    "narration_text": "Nos próximos cinco anos, a transição não será um evento único, mas uma curva contínua. Primeiro desaparecem tarefas mecânicas; depois, surgem funções híbridas de supervisão.",
+    "narration_start": 82.29,
+    "narration_end": 92.58,
+    "visual_description": "Linha do tempo da transição profissional até 2030",
+    "visual_prompt": "Linha do tempo da transição profissional até 2030",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_09_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.28644,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "Nos próximos cinco anos, a transição não será um evento único, mas uma curva contínua. Primeiro desaparecem tarefas mecânicas; depois, surgem funções híbridas de supervisão.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 9,
+    "narration": "Nos próximos cinco anos, a transição não será um evento único, mas uma curva contínua. Primeiro desaparecem tarefas mecânicas; depois, surgem funções híbridas de supervisão.",
+    "text": "Nos próximos cinco anos, a transição não será um evento único, mas uma curva contínua. Primeiro desaparecem tarefas mecânicas; depois, surgem funções híbridas de supervisão.",
+    "duration_s": 10.28644
+  },
+  {
+    "scene_id": "scene_10",
+    "narration_text": "Isso não significa o fim do trabalho humano. Significa que o valor profissional está migrando da execução repetitiva para a capacidade de formular boas perguntas e validar decisões.",
+    "narration_start": 92.58,
+    "narration_end": 102.81,
+    "visual_description": "Colaboração entre julgamento humano e velocidade da IA",
+    "visual_prompt": "Colaboração entre julgamento humano e velocidade da IA",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "comparison_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_10_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.22839,
+    "transition": "crossfade",
+    "camera_motion": "pan_left",
+    "subtitle_text": "Isso não significa o fim do trabalho humano. Significa que o valor profissional está migrando da execução repetitiva para a capacidade de formular boas perguntas e validar decisões.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "comparison_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 10,
+    "narration": "Isso não significa o fim do trabalho humano. Significa que o valor profissional está migrando da execução repetitiva para a capacidade de formular boas perguntas e validar decisões.",
+    "text": "Isso não significa o fim do trabalho humano. Significa que o valor profissional está migrando da execução repetitiva para a capacidade de formular boas perguntas e validar decisões.",
+    "duration_s": 10.22839
+  },
+  {
+    "scene_id": "scene_11",
+    "narration_text": "Áreas como análise de dados, segurança cibernética, gestão de produtos digitais e engenharia de processos mostram crescimento consistente na demanda por especialistas.",
+    "narration_start": 102.81,
+    "narration_end": 112.02,
+    "visual_description": "Crescimento da demanda por habilidades analíticas e estratégicas",
+    "visual_prompt": "Crescimento da demanda por habilidades analíticas e estratégicas",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "chart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_11_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.218322,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "Áreas como análise de dados, segurança cibernética, gestão de produtos digitais e engenharia de processos mostram crescimento consistente na demanda por especialistas.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "chart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 11,
+    "narration": "Áreas como análise de dados, segurança cibernética, gestão de produtos digitais e engenharia de processos mostram crescimento consistente na demanda por especialistas.",
+    "text": "Áreas como análise de dados, segurança cibernética, gestão de produtos digitais e engenharia de processos mostram crescimento consistente na demanda por especialistas.",
+    "duration_s": 9.218322
+  },
+  {
+    "scene_id": "scene_12",
+    "narration_text": "Profissionais que aprendem a orquestrar fluxos de trabalho com inteligência artificial multiplicam sua capacidade de entrega e se tornam peças centrais nas organizações.",
+    "narration_start": 112.02,
+    "narration_end": 121.23,
+    "visual_description": "Arquitetura de pipelines e automação inteligente",
+    "visual_prompt": "Arquitetura de pipelines e automação inteligente",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "flowchart_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_12_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.206712,
+    "transition": "crossfade",
+    "camera_motion": "pan_up",
+    "subtitle_text": "Profissionais que aprendem a orquestrar fluxos de trabalho com inteligência artificial multiplicam sua capacidade de entrega e se tornam peças centrais nas organizações.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "flowchart_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 12,
+    "narration": "Profissionais que aprendem a orquestrar fluxos de trabalho com inteligência artificial multiplicam sua capacidade de entrega e se tornam peças centrais nas organizações.",
+    "text": "Profissionais que aprendem a orquestrar fluxos de trabalho com inteligência artificial multiplicam sua capacidade de entrega e se tornam peças centrais nas organizações.",
+    "duration_s": 9.206712
+  },
+  {
+    "scene_id": "scene_13",
+    "narration_text": "A alfabetização tecnológica deixou de ser exclusiva da área de computação. Saber estruturar prompts, auditar respostas e integrar ferramentas virou competência básica.",
+    "narration_start": 121.23,
+    "narration_end": 131.07,
+    "visual_description": "Interfaces digitais e adaptação contínua de carreira",
+    "visual_prompt": "Interfaces digitais e adaptação contínua de carreira",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "technology_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_13_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.833651,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_in",
+    "subtitle_text": "A alfabetização tecnológica deixou de ser exclusiva da área de computação. Saber estruturar prompts, auditar respostas e integrar ferramentas virou competência básica.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "technology_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 13,
+    "narration": "A alfabetização tecnológica deixou de ser exclusiva da área de computação. Saber estruturar prompts, auditar respostas e integrar ferramentas virou competência básica.",
+    "text": "A alfabetização tecnológica deixou de ser exclusiva da área de computação. Saber estruturar prompts, auditar respostas e integrar ferramentas virou competência básica.",
+    "duration_s": 9.833651
+  },
+  {
+    "scene_id": "scene_14",
+    "narration_text": "Em profissões criativas, jurídicas e de saúde, a inteligência artificial atua como assistente de pesquisa e síntese, liberando tempo para empatia, estratégia e julgamento ético.",
+    "narration_start": 131.07,
+    "narration_end": 142.06,
+    "visual_description": "Conexão entre criatividade humana e ecossistemas de IA",
+    "visual_prompt": "Conexão entre criatividade humana e ecossistemas de IA",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "network_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_14_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 10.994649,
+    "transition": "crossfade",
+    "camera_motion": "pan_right",
+    "subtitle_text": "Em profissões criativas, jurídicas e de saúde, a inteligência artificial atua como assistente de pesquisa e síntese, liberando tempo para empatia, estratégia e julgamento ético.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "network_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 14,
+    "narration": "Em profissões criativas, jurídicas e de saúde, a inteligência artificial atua como assistente de pesquisa e síntese, liberando tempo para empatia, estratégia e julgamento ético.",
+    "text": "Em profissões criativas, jurídicas e de saúde, a inteligência artificial atua como assistente de pesquisa e síntese, liberando tempo para empatia, estratégia e julgamento ético.",
+    "duration_s": 10.994649
+  },
+  {
+    "scene_id": "scene_15",
+    "narration_text": "O maior risco não é a tecnologia em si, mas a lentidão na atualização profissional. Quem se adapta continuamente transforma a automação em alavanca de carreira.",
+    "narration_start": 142.06,
+    "narration_end": 151.14,
+    "visual_description": "Horizonte de requalificação nos próximos anos",
+    "visual_prompt": "Horizonte de requalificação nos próximos anos",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "timeline_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_15_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.079002,
+    "transition": "crossfade",
+    "camera_motion": "slow_zoom_out",
+    "subtitle_text": "O maior risco não é a tecnologia em si, mas a lentidão na atualização profissional. Quem se adapta continuamente transforma a automação em alavanca de carreira.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "timeline_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 15,
+    "narration": "O maior risco não é a tecnologia em si, mas a lentidão na atualização profissional. Quem se adapta continuamente transforma a automação em alavanca de carreira.",
+    "text": "O maior risco não é a tecnologia em si, mas a lentidão na atualização profissional. Quem se adapta continuamente transforma a automação em alavanca de carreira.",
+    "duration_s": 9.079002
+  },
+  {
+    "scene_id": "scene_16",
+    "narration_text": "O futuro do trabalho não será uma disputa entre humanos e máquinas, mas a vantagem decisiva de profissionais que sabem usar a inteligência artificial com propósito e clareza.",
+    "narration_start": 151.14,
+    "narration_end": 160.6,
+    "visual_description": "Conclusão: o futuro pertence a quem combina método e adaptação",
+    "visual_prompt": "Conclusão: o futuro pertence a quem combina método e adaptação",
+    "visual_category": "ai_workplace",
+    "required_visual_elements": [
+      "cinematic_typography_template"
+    ],
+    "forbidden_visual_elements": [
+      "formula_1",
+      "f1",
+      "monaco",
+      "racing",
+      "quiz"
+    ],
+    "asset_path": "PHASE_3_1\\project\\composed_assets\\scene_16_composed.png",
+    "asset_source": "local_visual_composer_fallback",
+    "asset_match_score": 88.0,
+    "duration_seconds": 9.462132,
+    "transition": "fade",
+    "camera_motion": "static_subtle",
+    "subtitle_text": "O futuro do trabalho não será uma disputa entre humanos e máquinas, mas a vantagem decisiva de profissionais que sabem usar a inteligência artificial com propósito e clareza.",
+    "visual_style": "modern_editorial_dark",
+    "visual_template": "cinematic_typography_template",
+    "safe_area": [
+      80,
+      60,
+      1840,
+      1020
+    ],
+    "subtitle_region": [
+      192,
+      890,
+      1728,
+      1020
+    ],
+    "primary_visual_region": [
+      100,
+      120,
+      1820,
+      740
+    ],
+    "text_region": [
+      100,
+      760,
+      1820,
+      880
+    ],
+    "reserved_regions": {
+      "subtitle": [
+        192,
+        890,
+        1728,
+        1020
+      ],
+      "text": [
+        100,
+        760,
+        1820,
+        880
+      ],
+      "primary_visual": [
+        100,
+        120,
+        1820,
+        740
+      ]
+    },
+    "composition_constraints": {
+      "subtitle_position": "bottom",
+      "no_overlap": true,
+      "no_truncation": true
+    },
+    "id": 16,
+    "narration": "O futuro do trabalho não será uma disputa entre humanos e máquinas, mas a vantagem decisiva de profissionais que sabem usar a inteligência artificial com propósito e clareza.",
+    "text": "O futuro do trabalho não será uma disputa entre humanos e máquinas, mas a vantagem decisiva de profissionais que sabem usar a inteligência artificial com propósito e clareza.",
+    "duration_s": 9.462132
+  }
+]

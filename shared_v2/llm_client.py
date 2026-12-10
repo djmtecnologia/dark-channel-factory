@@ -1,9 +1,6 @@
 import os
 import google.generativeai as genai
 from openai import OpenAI
-from dotenv import load_dotenv
-
-load_dotenv()
 
 def get_completion(prompt: str, system_instruction: str = "", model_choice: str = "gemini") -> str:
     """

@@ -4,10 +4,11 @@ import asyncio
 import json
 from uuid import uuid4
 from datetime import datetime, timezone
-from sqlmodel import Session, create_engine, SQLModel
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
+
+from sqlmodel import Session, create_engine, SQLModel
 
 # Forçar ambiente UTF-8 no Windows para evitar UnicodeEncodeError
 sys.stdout.reconfigure(encoding='utf-8')

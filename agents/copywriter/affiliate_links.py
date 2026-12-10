@@ -7,10 +7,6 @@ from __future__ import annotations
 
 import os
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
 AMAZON_TAG = os.getenv("AMAZON_AFFILIATE_TAG", "yourtag-20")
 CLICKBANK_ID = os.getenv("CLICKBANK_AFFILIATE_ID", "your_id")
 

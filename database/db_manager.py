@@ -12,11 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Generator
 
-from dotenv import load_dotenv
-
 from shared.logger import get_logger
 
-load_dotenv()
 logger = get_logger(__name__)
 
 def _get_db_url() -> str:

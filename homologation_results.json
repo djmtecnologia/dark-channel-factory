@@ -1,0 +1,61 @@
+{
+  "timestamp": "2026-12-01T23:59:07.996153+00:00",
+  "mode": "offline",
+  "country": "BR",
+  "term": "inteligencia artificial",
+  "source": "mock_provider",
+  "youtube_api_key_configured": true,
+  "requests": {
+    "real_requests": 0,
+    "simulated_requests": 4,
+    "requests_avoided_by_cache": 2
+  },
+  "cache": {
+    "hits": 2,
+    "misses": 1,
+    "expired": 1,
+    "persistence_after_restart": true
+  },
+  "duration_seconds": 4.237,
+  "circuit_breaker": {
+    "open": true,
+    "remaining_seconds": 119.98,
+    "last_error_status": "RATE_LIMITED"
+  },
+  "result": {
+    "status": "PASSED",
+    "tests": {
+      "cache_same_process": {
+        "passed": true
+      },
+      "cache_expired": {
+        "passed": true
+      },
+      "cache_persistence_restart": {
+        "passed": true,
+        "writer_rc": 0,
+        "reader_rc": 0,
+        "reader_stdout": "CACHE_HIT_AFTER_RESTART",
+        "reader_stderr": "C:\\Users\\User\\AppData\\Local\\Programs\\Python\\Python313\\Lib\\site-packages\\requests\\__init__.py:113: RequestsDependencyWarning: urllib3 (2.6.3) or chardet (7.4.3)/charset_normalizer (3.4.4) doesn't match a supported version!\n  warnings.warn("
+      },
+      "circuit_breaker": {
+        "passed": true,
+        "provider_calls": 1,
+        "circuit_open": true,
+        "remaining_seconds": 119.98
+      },
+      "engine_integration_available": {
+        "passed": true,
+        "chosen_topic": "Inteligência Artificial na Prática 3",
+        "candidates_count": 1
+      },
+      "engine_unavailable_trends_blocks_selection": {
+        "passed": true,
+        "chosen_topic": null,
+        "youtube_calls": 1,
+        "blocked_reason": "Simulated HTTP 429 Too Many Requests"
+      }
+    }
+  },
+  "errors": []
+}

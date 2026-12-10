@@ -1,3 +1,4 @@
+import re
 import time
 import os
 import sys
@@ -10,6 +11,10 @@ try:
     from requests.packages.urllib3.exceptions import DependencyWarning
     warnings.filterwarnings("ignore", category=DependencyWarning)
 except: pass
+
+from shared.env_loader import load_environment
+
+load_environment()
 
 class Tee(object):
     def __init__(self, *files):
@@ -26,10 +31,7 @@ log_file = open("factory_console.log", "a", encoding="utf-8")
 sys.stdout = Tee(sys.stdout, log_file)
 sys.stderr = Tee(sys.stderr, log_file)
 from sqlmodel import Session, create_engine, SQLModel
-from agents.orchestrator.global_scheduler import GlobalScheduler
-from dotenv import load_dotenv
-
-load_dotenv()
+from agents.orchestrator.global_scheduler import GlobalScheduler, configure_engine_for_scheduler
 
 # --- CONFIGURAÇÃO DE LOGS COM ROTAÇÃO (Evita disco cheio) ---
 LOG_FILE = os.path.join(os.path.abspath("."), "factory_errors.log")
@@ -53,16 +55,40 @@ if not DATABASE_URL:
     logging.error("❌ CRÍTICO: DATABASE_URL não configurada no .env! O serviço não pode iniciar.")
     sys.exit(1)
 engine = create_engine(DATABASE_URL)
+configure_engine_for_scheduler(engine)
+
+_SECRET_URL_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@]+:)([^/\s@]+)(@)")
+_SECRET_KEY_TOKENS = ("PASSWORD", "SECRET", "TOKEN", "API_KEY", "PRIVATE_KEY", "AUTH")
+
+
+def _sanitize_secrets(text: str) -> str:
+    """Remove credenciais de URLs e valores de variáveis sensíveis antes de registrar logs."""
+    if not text:
+        return text
+    sanitized = _SECRET_URL_RE.sub(r"\1***\3", text)
+    for key, val in os.environ.items():
+        if not val or len(val) < 6:
+            continue
+        upper_key = key.upper()
+        if any(tok in upper_key for tok in _SECRET_KEY_TOKENS):
+            sanitized = sanitized.replace(val, "***REDACTED***")
+    return sanitized
+
 
 def run_service_loop():
-    # Sincroniza tabelas novas e aplica migrações de colunas faltantes
-    print("🗄️ Sincronizando banco de dados...")
+    # Executa migrations obrigatórias (create_all não é usado como substituto de migration)
+    logging.info("🗄️ Sincronizando banco de dados e executando migrations...")
     try:
         from migrate_db import migrate
-        migrate()
-    except Exception as e:
-        print(f"⚠️ Erro ao tentar migrar automaticamente: {e}")
-        SQLModel.metadata.create_all(engine)
+        migrate(engine)
+    except Exception:
+        sanitized_tb = _sanitize_secrets(traceback.format_exc())
+        logging.error(
+            "❌ CRÍTICO: Falha ao executar migration do banco de dados. "
+            "Inicialização bloqueada (nenhum fallback será aplicado).\n%s",
+            sanitized_tb,
+        )
+        sys.exit(1)
     
     scheduler = GlobalScheduler(engine)
     
@@ -93,8 +119,14 @@ def run_service_loop():
                 scheduler.check_viral_and_replicate()
                 last_creation_check = now_ts
             
-            # 2. Processamento de IA (A cada 30 segundos - Leve)
-            #logging.info("🧠 [IA] Processando jobs pendentes...")
+            # 2. Recuperação de jobs abandonados + Processamento de IA (A cada 30 segundos - Leve)
+            try:
+                from cloud_hub.core.job_lifecycle import recover_abandoned_jobs
+                with Session(engine) as rec_session:
+                    recover_abandoned_jobs(rec_session)
+            except Exception as rec_err:
+                logging.warning(f"⚠️ Alerta na recuperação de jobs abandonados: {rec_err}")
+
             scheduler.process_pending_jobs()
             
             # Intervalo curto para o loop de IA ser ágil

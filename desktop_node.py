@@ -1,5 +1,6 @@
 import sys
 import os
+from typing import Optional
 from datetime import datetime, timedelta, timezone, date
 import json
 import subprocess
@@ -8,19 +9,21 @@ import hashlib
 import warnings
 warnings.filterwarnings("ignore", module="urllib3")
 
-# ══════════════════════════════════════════════════════════════
-# BOOTSTRAPPER — Primeira coisa a rodar!
-# ══════════════════════════════════════════════════════════════
-import dependency_manager as _dm
-_DEPS = _dm.check_and_download_dependencies()
+from shared.env_loader import load_environment
+
+# Carrega chaves de API e URLs (isolamento de ambiente explícito) ANTES de qualquer import de runtime
+load_environment()
+os.environ["COQUI_TOS_AGREED"] = "1"
+os.environ["PYTHONIOENCODING"] = "utf-8"
 
 # ══════════════════════════════════════════════════════════════
-# SAAS & LICENCIAMENTO
+# BOOTSTRAPPER & SAAS — Inicializados sob demanda em runtime
 # ══════════════════════════════════════════════════════════════
+import dependency_manager as _dm
 import saas_manager
-_authorized, _msg = saas_manager.check_access()
-if not _authorized:
-    saas_manager.block_screen(_msg)
+
+_DEPS = {}
+_RUNTIME_INITIALIZED = False
 
 class Tee(object):
     def __init__(self, *files):
@@ -33,160 +36,412 @@ class Tee(object):
         for f in self.files:
             f.flush()
 
-# Captura todos os prints e erros
-log_file = open("factory_console.log", "a", encoding="utf-8")
-sys.stdout = Tee(sys.stdout, log_file)
-sys.stderr = Tee(sys.stderr, log_file)
-
 import requests
 import random
-from bs4 import BeautifulSoup
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
 import urllib.parse
 import concurrent.futures
-import whisper
 import threading
 import asyncio
-import edge_tts
 import re
 import hashlib
 from queue import Queue
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
-from dotenv import load_dotenv
-from yt_dlp import YoutubeDL
-from pysubs2 import SSAFile, SSAEvent
 
-# Carrega chaves de API e URLs
-load_dotenv()
-os.environ["COQUI_TOS_AGREED"] = "1"
-os.environ["PYTHONIOENCODING"] = "utf-8"
+try:
+    import whisper
+except ImportError:
+    whisper = None
+try:
+    import edge_tts
+except ImportError:
+    edge_tts = None
+try:
+    from PIL import Image, ImageDraw, ImageFont, ImageFilter
+except ImportError:
+    Image = ImageDraw = ImageFont = ImageFilter = None
+try:
+    from yt_dlp import YoutubeDL
+except ImportError:
+    YoutubeDL = None
+try:
+    from pysubs2 import SSAFile, SSAEvent
+except ImportError:
+    SSAFile = SSAEvent = None
 
 # ==========================================
 # 0. INICIALIZAÇÃO DE MODELOS E FILAS
 # ==========================================
-# Carrega Whisper usando o Bootstrapper para garantir download_root = app_data/models
-model_whisper = _dm.load_whisper_model()
-
+model_whisper = None
 upload_queue = Queue()
 
+# Flag de segurança (Prompt 3): fila automática de upload DESABILITADA até homologação do Prompt 4
+UPLOAD_QUEUE_DISABLED_UNTIL_PROMPT_4 = True
+
+
+def _ensure_runtime_initialized():
+    """Inicializa dependências, licença, log Tee e Whisper quando executado como worker operacional."""
+    global _DEPS, _RUNTIME_INITIALIZED, model_whisper
+    if _RUNTIME_INITIALIZED:
+        return
+    _DEPS = _dm.check_and_download_dependencies()
+    authorized, msg = saas_manager.check_access()
+    if not authorized:
+        saas_manager.block_screen(msg)
+    log_file = open("factory_console.log", "a", encoding="utf-8")
+    sys.stdout = Tee(sys.stdout, log_file)
+    sys.stderr = Tee(sys.stderr, log_file)
+    model_whisper = _dm.load_whisper_model()
+    _RUNTIME_INITIALIZED = True
+
 # ==========================================
-# 1. MOTOR DE UPLOAD (THREAD DEDICADA)
+# 1. MOTOR DE UPLOAD (DESABILITADO ATÉ PROMPT 4)
 # ==========================================
 def upload_worker_loop():
-    while True:
-        task = upload_queue.get()
-        if task is None: break
-        
-        video_path = task['path']
-        title = task['title']
-        job_id = task['id']
-        tipo = task.get('type', 'LONG')
-        
-        print(f"📤 [UPLOAD QUEUE] Iniciando subida do vídeo ({tipo}): {title}")
-        
-        try:
-            # ===============================================
-            # 🔥 MOTOR DE UPLOAD INVISÍVEL (PLAYWRIGHT)
-            # ===============================================
-            from agents.publisher.playwright_uploader import publish_video_to_youtube
-            
-            language = task.get('language', 'en-US')
-            affiliate_link = task.get('injected_url')
-            pinned_comment = task.get('pinned_comment')
-            
-            # BUG FIX: Prioritize the full AI-generated description. Only build a minimal
-            # fallback if NOTHING was provided (avoids the hardcoded 'Automated AI Story' bug).
-            desc = task.get('description', '').strip()
-            if not desc or len(desc) < 50:
-                desc = f"{title}\n\nDiscover the secrets behind AI automation and financial freedom.\n\n"
-            
-            tags = task.get('tags') or [t for t in title.replace("#Shorts", "").split() if len(t) > 3][:15]
-            
-            if affiliate_link and affiliate_link not in desc:
-                desc += f"\n\n👉 Get started here: {affiliate_link}"
-            
-            disclaimers = {
-                "en-US": "⚠️ DISCLAIMER: This video presents a high-tech speculative and predictive scenario based on AI analysis and industrial foresight. The scenarios described are speculative concepts for educational and analytical purposes.",
-                "pt-BR": "⚠️ AVISO: Este vídeo apresenta um cenário especulativo e preditivo de alta tecnologia baseado em análise de IA e visão industrial. Os cenários descritos são conceitos especulativos para fins educacionais e analíticos.",
-                "es-ES": "⚠️ DESCARGO DE RESPONSABILIDAD: Este video presenta un escenario especulativo y predictivo de alta tecnología basado en análisis de IA y previsión industrial. Los escenarios descritos son conceptos especulativos con fines educativos y analíticos.",
-                "fr-FR": "⚠️ AVERTISSEMENT : Cette vidéo présente un scénario spéculatif et prédictif de haute technologie basé sur l'analyse de l'IA et la prospective industrielle. Les scénarios décrits sont des concepts spéculatifs à des fins éducatives et analytiques.",
-                "de-DE": "⚠️ HINWEIS: Dieses Video zeigt ein spekulatives und prädiktives Hightech-Szenario, das auf KI-Analysen und industrieller Vorausschau basiert. Die beschriebenen Szenarien sind spekulative Konzepte für bildende und analytische Zwecke."
-            }
-            lang_key = language if language in disclaimers else "en-US"
-            desc += f"\n\n{disclaimers[lang_key]}"
-            
-            video_url = publish_video_to_youtube(
-                video_path=video_path,
-                thumbnail_path=task.get('thumb_path'),
-                title=title,
-                description=desc,
-                tags=tags,
-                channel_identifier=language,
-                privacy_status="public",
-                pinned_comment=pinned_comment,
-                is_short=(tipo == 'SHORT'),
-                scheduled_at=task.get('scheduled_at'),
-                srt_path=task.get('srt_path'),
-                quiz_data=task.get('quiz_data')
-            )
-            print(f"✅ [UPLOAD CONCLUÍDO] {job_id} -> {video_url}")
-        except Exception as e:
-            error_msg = str(e)
-            print(f"❌ [ERRO UPLOAD] {title}: {error_msg}")
-            
-            status_to_send = "FAILED"
-            if "uploadLimitExceeded" in error_msg or "quotaExceeded" in error_msg or "Todas as chaves" in error_msg:
-                print("\n⚠️ [COTA DE API ESGOTADA] O limite diário do YouTube foi atingido. O vídeo ficará na fila para amanhã.")
-                status_to_send = "PENDING_UPLOAD"
-            
-            try:
-                requests.post(f"{CLOUD_HUB_URL}/worker/job-status", json={
-                    "job_id": job_id, "status": status_to_send, "error": error_msg, "type": tipo, "local_path": video_path
-                }, timeout=10)
-            except: pass
-        
-        upload_queue.task_done()
+    """
+    DESABILITADO até implementação e homologação do Prompt 4 (aprovação humana).
+    Nenhuma chamada a publish_video_to_youtube é permitida no fluxo de renderização.
+    """
+    print("🛑 [UPLOAD QUEUE] Fila de upload automático DESABILITADA (política de aprovação humana — Prompt 3).")
+    return
 
-threading.Thread(target=upload_worker_loop, daemon=True).start()
+
+# ==========================================
+# 1.2 CANCELAMENTO CENTRALIZADO E SUBPROCESSOS MONITORADOS (WATCHDOG + JOB OBJECT)
+# ==========================================
+class RenderCancelledError(RuntimeError):
+    """Levantada quando a propriedade do job é perdida (lease/fencing/heartbeat) durante o render."""
+
+    def __init__(self, message: str, *, stage: str = "unknown") -> None:
+        super().__init__(message)
+        self.stage = stage
+
+
+_SECRET_PATTERNS = [
+    re.compile(r"(Bearer\s+)[A-Za-z0-9\-._~+/]+=*", re.IGNORECASE),
+    re.compile(r"(token|api[_-]?key|secret|password)\s*[=:]\s*([^\s'\"&]+)", re.IGNORECASE),
+]
+
+
+def _redact_subprocess_output(text: Optional[str]) -> str:
+    """Remove possíveis segredos/tokens de stdout/stderr capturados de subprocessos."""
+    if not text:
+        return ""
+    out = str(text)
+    out = _SECRET_PATTERNS[0].sub(r"\1[REDACTED]", out)
+    out = _SECRET_PATTERNS[1].sub(r"\1=[REDACTED]", out)
+    return out
+
+
+def check_render_cancellation(job_data: Optional[dict], *, stage: str = "render") -> None:
+    """
+    Função centralizada de verificação de cancelamento para todos os checkpoints de render_video().
+    Se ownership_lost_event estiver sinalizado (ou heartbeat_manager.ownership_lost == True):
+    - Aciona o encerramento seguro do JobHeartbeatManager / RenderAttemptJobGuard (Windows Job Object).
+    - Levanta RenderCancelledError para impedir novas operações e evitar report-status indevido.
+    """
+    if not isinstance(job_data, dict):
+        return
+    abort_ev = job_data.get("_abort_event")
+    hb = job_data.get("_heartbeat_manager")
+    job_guard = job_data.get("_job_guard")
+
+    lost = bool(
+        (abort_ev is not None and abort_ev.is_set())
+        or (hb is not None and getattr(hb, "ownership_lost", False))
+    )
+    if not lost:
+        return
+
+    reason = getattr(hb, "loss_reason", None) or "ownership_lost_event sinalizado"
+    if job_guard is not None and not getattr(job_guard, "is_terminated", False):
+        try:
+            job_guard.terminate(
+                exit_code=1,
+                expected_attempt_id=str(job_data.get("attempt_id", "")) or None,
+                expected_fencing_token=int(job_data["fencing_token"]) if job_data.get("fencing_token") is not None else None,
+            )
+        except Exception:
+            pass
+    raise RenderCancelledError(
+        f"Renderização interrompida com segurança na etapa '{stage}': {reason}",
+        stage=stage,
+    )
+
+
+def run_monitored_subprocess(
+    cmd,
+    *,
+    job_data: Optional[dict] = None,
+    timeout: Optional[float] = None,
+    cwd: Optional[str] = None,
+    env: Optional[dict] = None,
+    capture_output: bool = True,
+    text: bool = True,
+    stage: str = "subprocess",
+    pre_resume_hook=None,
+) -> subprocess.CompletedProcess:
+    """
+    Executa um subprocesso real vinculado à identidade canônica da tentativa:
+    - Verifica cancelamento antes de iniciar.
+    - Quando RenderAttemptJobGuard está presente (Windows):
+      1. Cria o processo com CREATE_SUSPENDED (sem CREATE_BREAKAWAY_FROM_JOB).
+      2. Obtém handle e identidade canônica (PID + FILETIME).
+      3. Associa ao Windows Job Object da tentativa e confirma IsProcessInJob.
+      4. Valida PID, FILETIME, attempt_id e fencing_token.
+      5. Somente então executa ResumeThread.
+      Se qualquer etapa falhar, o processo suspenso é encerrado sem executar e um
+      RenderCancelledError controlado é retornado ao renderizador.
+    - Monitora término, cancelamento (abort_event) e timeout em loop contínuo.
+    - Em caso de perda de lease/fencing, encerra toda a árvore do Job Object e levanta RenderCancelledError.
+    - Captura stdout/stderr com redação de segredos.
+    """
+    check_render_cancellation(job_data, stage=stage)
+
+    job_guard = job_data.get("_job_guard") if isinstance(job_data, dict) else None
+    hb = job_data.get("_heartbeat_manager") if isinstance(job_data, dict) else None
+    abort_ev = job_data.get("_abort_event") if isinstance(job_data, dict) else None
+
+    expected_attempt_id = str(job_data.get("attempt_id", "")) or None if isinstance(job_data, dict) else None
+    expected_fencing_token = (
+        int(job_data["fencing_token"])
+        if isinstance(job_data, dict) and job_data.get("fencing_token") is not None
+        else None
+    )
+
+    if job_guard is not None:
+        try:
+            proc = job_guard.launch_process_suspended(
+                cmd,
+                cwd=cwd,
+                env=env,
+                capture_output=capture_output,
+                pre_resume_hook=pre_resume_hook,
+                expected_attempt_id=expected_attempt_id,
+                expected_fencing_token=expected_fencing_token,
+            )
+        except Exception as exc:
+            raise RenderCancelledError(
+                f"Falha ao iniciar subprocesso suspenso no Windows Job Object na etapa '{stage}': {exc}",
+                stage=stage,
+            ) from exc
+    else:
+        stdout_pipe = subprocess.PIPE if capture_output else None
+        stderr_pipe = subprocess.PIPE if capture_output else None
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdout=stdout_pipe,
+            stderr=stderr_pipe,
+            shell=False,
+        )
+
+    if hb is not None:
+        hb.register_process(proc)
+
+    stdout_chunks: list[bytes] = []
+    stderr_chunks: list[bytes] = []
+
+    def _drain(stream, bucket: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            data = stream.read()
+            if data:
+                bucket.append(data)
+        except Exception:
+            pass
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, stdout_chunks), daemon=True) if capture_output else None
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, stderr_chunks), daemon=True) if capture_output else None
+    if t_out:
+        t_out.start()
+    if t_err:
+        t_err.start()
+
+    try:
+        start_mono = time.monotonic()
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                break
+
+            if (abort_ev is not None and abort_ev.is_set()) or (hb is not None and getattr(hb, "ownership_lost", False)):
+                if job_guard is not None:
+                    try:
+                        job_guard.terminate(
+                            exit_code=1,
+                            expected_attempt_id=expected_attempt_id,
+                            expected_fencing_token=expected_fencing_token,
+                        )
+                    except Exception:
+                        pass
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                if t_out:
+                    t_out.join(timeout=1.0)
+                if t_err:
+                    t_err.join(timeout=1.0)
+                check_render_cancellation(job_data, stage=stage)
+                raise RenderCancelledError(f"Subprocesso cancelado na etapa '{stage}'", stage=stage)
+
+            if timeout is not None and (time.monotonic() - start_mono) > float(timeout):
+                if job_guard is not None:
+                    try:
+                        job_guard.terminate(
+                            exit_code=1,
+                            expected_attempt_id=expected_attempt_id,
+                            expected_fencing_token=expected_fencing_token,
+                        )
+                    except Exception:
+                        pass
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait(timeout=2.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
+                    except Exception:
+                        pass
+                if t_out:
+                    t_out.join(timeout=1.0)
+                if t_err:
+                    t_err.join(timeout=1.0)
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout)
+
+            time.sleep(0.05)
+
+        if t_out:
+            t_out.join(timeout=2.0)
+        if t_err:
+            t_err.join(timeout=2.0)
+    finally:
+        if hasattr(proc, "close"):
+            try:
+                proc.close()
+            except Exception:
+                pass
+
+    # Mesmo que o Windows Job Object tenha encerrado o processo antes da próxima iteração do poll(),
+    # garante que o cancelamento seja propagado como RenderCancelledError.
+    check_render_cancellation(job_data, stage=stage)
+
+    raw_out = b"".join(stdout_chunks)
+    raw_err = b"".join(stderr_chunks)
+    if text:
+        out_val = _redact_subprocess_output(raw_out.decode("utf-8", errors="replace"))
+        err_val = _redact_subprocess_output(raw_err.decode("utf-8", errors="replace"))
+    else:
+        out_val = raw_out
+        err_val = raw_err
+
+    return subprocess.CompletedProcess(args=cmd, returncode=rc, stdout=out_val, stderr=err_val)
 
 # ==========================================
 # 1.5 MOTOR DE NARRAÇÃO AUTÔNOMO
 # ==========================================
 VOICE_DEFAULT = "en-US-GuyNeural" 
 
-async def generate_voice_audio(text, output_path, voice=VOICE_DEFAULT):
+async def generate_voice_audio(text, output_path, voice=VOICE_DEFAULT, timeout: float = 120.0):
     print(f"🎙️ [EDGE-TTS] Gerando narração dinâmica (+10% speed) com a voz: {voice}")
     # Rate +10% garante o ritmo dinâmico nível 10/10
     communicate = edge_tts.Communicate(text, voice, rate="+10%")
-    await communicate.save(output_path)
+    await asyncio.wait_for(communicate.save(output_path), timeout=float(timeout))
     return output_path
 
-def run_voice_gen(text, output_path, voice=VOICE_DEFAULT):
-    # Detecta se já existe um event loop rodando (evita RuntimeWarning de corrotina não aguardada)
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        loop = None
+def run_voice_gen(text, output_path, voice=VOICE_DEFAULT, *, job_data=None, timeout: float = 120.0):
+    check_render_cancellation(job_data, stage="narration")
+    # Executa em thread isolada com timeout explícito, arquivo temporário (.part),
+    # cancelamento cooperativo de task asyncio e verificação de ownership antes da persistência final.
+    err_holder: list[BaseException] = []
+    loop_holder: list[asyncio.AbstractEventLoop] = []
+    task_holder: list[asyncio.Task] = []
+    tmp_path = f"{output_path}.part"
 
-    if loop and loop.is_running():
-        # Se houver um loop rodando (ex: staging_test.py), usamos uma thread isolada
-        import threading
-        def run_in_thread():
-            new_loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(new_loop)
+    def run_in_thread():
+        new_loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(new_loop)
+        loop_holder.append(new_loop)
+        try:
+            task = new_loop.create_task(generate_voice_audio(text, tmp_path, voice, timeout=timeout))
+            task_holder.append(task)
+            new_loop.run_until_complete(task)
+        except asyncio.CancelledError:
+            pass
+        except BaseException as exc:
+            err_holder.append(exc)
+        finally:
             try:
-                new_loop.run_until_complete(generate_voice_audio(text, output_path, voice))
-            finally:
-                new_loop.close()
-        t = threading.Thread(target=run_in_thread)
-        t.start()
-        t.join()
-    else:
-        # Se não houver loop, usamos o padrão síncrono do asyncio
-        asyncio.run(generate_voice_audio(text, output_path, voice))
+                pending = asyncio.all_tasks(new_loop)
+                for ptask in pending:
+                    ptask.cancel()
+                if pending:
+                    new_loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            except Exception:
+                pass
+            new_loop.close()
+
+    def _cancel_async_task():
+        if loop_holder and task_holder:
+            try:
+                loop_holder[0].call_soon_threadsafe(task_holder[0].cancel)
+            except Exception:
+                pass
+        elif loop_holder:
+            try:
+                loop_holder[0].call_soon_threadsafe(loop_holder[0].stop)
+            except Exception:
+                pass
+
+    t = threading.Thread(target=run_in_thread, name="edge-tts-voice-gen", daemon=True)
+    t.start()
+    deadline = time.monotonic() + float(timeout)
+    try:
+        while t.is_alive():
+            t.join(timeout=0.1)
+            if not t.is_alive():
+                break
+            try:
+                check_render_cancellation(job_data, stage="narration")
+            except RenderCancelledError:
+                _cancel_async_task()
+                t.join(timeout=2.0)
+                raise
+            if time.monotonic() >= deadline:
+                _cancel_async_task()
+                t.join(timeout=2.0)
+                raise TimeoutError(f"Timeout ({timeout}s) na geração de narração Edge-TTS")
+
+        # Verifica ownership novamente antes de aceitar ou persistir o artefato final
+        check_render_cancellation(job_data, stage="narration")
+        if err_holder:
+            raise err_holder[0]
+        if os.path.exists(tmp_path):
+            os.replace(tmp_path, output_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 def generate_voice_master(text, output_path, voice=VOICE_DEFAULT, language="en-US", job_data=None):
     """Orquestrador de TTS: Respeita o TTS_ENGINE do .env, escolhendo o motor configurado."""
     import re
+    check_render_cancellation(job_data, stage="narration")
     # Remove qualquer marcador de pausa ou locução entre colchetes (ex: [PAUSA], [PAUSA_LONGA], [excited], etc.)
     text = re.sub(r'\[.*?\]', ' ', text)
     # Remove espaços em branco consecutivos/duplos criados pela remoção
@@ -195,19 +450,38 @@ def generate_voice_master(text, output_path, voice=VOICE_DEFAULT, language="en-U
     engine = os.getenv("TTS_ENGINE", "edge").lower()
     print(f"🎙️ [TTS] Iniciando síntese de áudio. Motor configurado: '{engine}'")
 
+    abort_ev = job_data.get("_abort_event") if isinstance(job_data, dict) else None
+    hb = job_data.get("_heartbeat_manager") if isinstance(job_data, dict) else None
+
+    def _still_owns_attempt() -> bool:
+        if abort_ev is not None and abort_ev.is_set():
+            return False
+        if hb is not None and getattr(hb, "ownership_lost", False):
+            return False
+        return True
+
     # ── 1. MOTOR ELEVENLABS (Pago, via API) ──
     if engine == "elevenlabs":
         try:
             print("👑 [ELEVENLABS] Gerando áudio via API ElevenLabs...")
             from agents.video_editor.elevenlabs_tts import generate_audio_elevenlabs
             voice_id = os.getenv("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJcg")
-            success = generate_audio_elevenlabs(text, output_path, voice_id=voice_id)
+            success = generate_audio_elevenlabs(
+                text,
+                output_path,
+                voice_id=voice_id,
+                cancel_event=abort_ev,
+                ownership_check=_still_owns_attempt,
+            )
+            check_render_cancellation(job_data, stage="narration")
             if success and os.path.exists(output_path):
                 print("✅ [ELEVENLABS] Áudio gerado com sucesso!")
                 return output_path
             print("⚠️ [ELEVENLABS] Falha na geração. Caindo para Edge-TTS.")
+        except RenderCancelledError:
+            raise
         except Exception as e:
-            print(f"❌ [ELEVENLABS] Erro: {e}. Caindo para Edge-TTS.")
+            print(f"❌ [ELEVENLABS] Erro: {_redact_subprocess_output(str(e))}. Caindo para Edge-TTS.")
 
     # ── 2. MOTOR XTTS (Clonagem Local XTTSv2 - Cid Moreira) ──
     elif engine == "xtts":
@@ -290,7 +564,14 @@ def generate_voice_master(text, output_path, voice=VOICE_DEFAULT, language="en-U
                         clean_env = os.environ.copy()
                         if "PYTHONPATH" in clean_env:
                             del clean_env["PYTHONPATH"]
-                        result = subprocess.run(cmd, env=clean_env, stdout=None, stderr=None)
+                        result = run_monitored_subprocess(
+                            cmd,
+                            job_data=job_data,
+                            env=clean_env,
+                            capture_output=False,
+                            timeout=600.0,
+                            stage="narration",
+                        )
                         
                         if temp_txt_path and os.path.exists(temp_txt_path):
                             try: os.remove(temp_txt_path)
@@ -340,8 +621,9 @@ def generate_voice_master(text, output_path, voice=VOICE_DEFAULT, language="en-U
 
     # ── 4. MOTOR PADRÃO (EDGE-TTS - Microsoft Neural Voices) ──
     # Rápido, gratuito, vozes cinematográficas nativas com SSML supercharged
+    check_render_cancellation(job_data, stage="narration")
     print(f"🎙️ [EDGE-TTS] Executando geração instantânea com a voz: {voice}")
-    run_voice_gen(text, output_path, voice)
+    run_voice_gen(text, output_path, voice, job_data=job_data)
     return output_path
 
 # ==========================================
@@ -1828,7 +2110,8 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     ])
     
     print(f"🎬 [FFMPEG] Renderizando com CINEMATIC FX e ÁUDIO DINÂMICO ({best_enc['encoder']} - {best_enc['preset']})...")
-    res_long = subprocess.run(to_relative_args(args_long), capture_output=True, text=True)
+    check_render_cancellation(job_data, stage="ffmpeg_execution")
+    res_long = run_monitored_subprocess(to_relative_args(args_long), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
     
     if res_long.returncode != 0:
         print(f"⚠️ [RENDER FAIL] Falha na aceleração {best_enc['encoder']}. Tentando fallback universal de CPU (libx264 ultrafast)...")
@@ -1865,7 +2148,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         except Exception as e:
             print(f"⚠️ [Fallback Cmd Builder] Erro ao reajustar argumentos: {e}")
             
-        res_long = subprocess.run(to_relative_args(args_long_cpu), capture_output=True, text=True)
+        res_long = run_monitored_subprocess(to_relative_args(args_long_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
         if res_long.returncode != 0:
             print(f"❌ [FFMPEG CRITICAL ERROR]\n{res_long.stderr}")
             cleanup(); return False
@@ -1938,7 +2221,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 ]
             
             try:
-                res_shorts = subprocess.run(to_relative_args(args_shorts), shell=False, timeout=120)
+                res_shorts = run_monitored_subprocess(to_relative_args(args_shorts), job_data=job_data, timeout=120, capture_output=True, text=True, stage="ffmpeg_execution")
                 failed = res_shorts.returncode != 0
             except subprocess.TimeoutExpired:
                 print(f"⏳ [TIMEOUT] Shorts {i} render timed out (QSV hang). Forcing CPU fallback...")
@@ -1972,7 +2255,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                         print(f"⚠️ [Short Fallback Index Error] {e}")
                         
                     try:
-                        res_shorts = subprocess.run(to_relative_args(args_shorts_cpu), shell=False, timeout=120)
+                        res_shorts = run_monitored_subprocess(to_relative_args(args_shorts_cpu), job_data=job_data, timeout=120, capture_output=True, text=True, stage="ffmpeg_execution")
                         if res_shorts.returncode == 0:
                             print(f"✅ Short {i} recuperado via software fallback!")
                             continue
@@ -1993,7 +2276,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             args_burn.extend(best_enc["args"])
         args_burn.extend(["-c:a", "copy", output_long, "-y"])
         
-        res_burn = subprocess.run(to_relative_args(args_burn), capture_output=True, text=True)
+        res_burn = run_monitored_subprocess(to_relative_args(args_burn), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
         if res_burn.returncode != 0:
             print("⚠️ Falha na gravação de legendas por hardware. Usando fallback CPU...")
             args_burn_cpu = [
@@ -2002,7 +2285,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-c:a", "copy", output_long, "-y"
             ]
-            subprocess.run(to_relative_args(args_burn_cpu), shell=False)
+            run_monitored_subprocess(to_relative_args(args_burn_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
             
         # Deletar o arquivo temporário limpo do vídeo longo para liberar espaço
         try:
@@ -2071,13 +2354,18 @@ def render_video(job_data):
     print(f"\n🚀 [PRODUÇÃO] Job: {topic}")
     
     try:
+        final_video_path = None
+        temp_long = None
+        check_render_cancellation(job_data, stage="narration")
         audio_path = os.path.join(OUTPUT_DIR, f"audio_{job_id}.mp3")
         VOICE_MAP = {"en-US": "en-US-GuyNeural", "pt-BR": "pt-BR-AntonioNeural", "es-ES": "es-ES-AlvaroNeural", "fr-FR": "fr-FR-HenriNeural", "de-DE": "de-DE-ConradNeural"}
         voice_id = VOICE_MAP.get(job_data.get("language", "en-US"), VOICE_DEFAULT)
         generate_voice_master(script_text, audio_path, voice=voice_id, language=job_data.get("language", "en-US"), job_data=job_data)
 
+        check_render_cancellation(job_data, stage="subtitles")
         srt_path = generate_subtitles_locally(audio_path, job_id)
         if not srt_path: return False
+        check_render_cancellation(job_data, stage="media_download")
 
         cenas = []
         clip_durations = []
@@ -2111,7 +2399,7 @@ def render_video(job_data):
             import subprocess
             import re
             try:
-                res = subprocess.run([ffmpeg_exe, "-i", path], capture_output=True, text=True)
+                res = run_monitored_subprocess([ffmpeg_exe, "-i", path], job_data=job_data, capture_output=True, text=True, stage="media_download")
                 match = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", res.stderr)
                 if match:
                     hours, minutes, seconds = match.groups()
@@ -2135,6 +2423,7 @@ def render_video(job_data):
         used_assets = set()
         
         def download_assets(scene, scene_index=0):
+            check_render_cancellation(job_data, stage="media_download")
             # Prioridade de B-roll: 1. b_roll_visual, 2. b_roll_query, 3. fallback topic. Nunca 'AI technology' silencioso.
             visual_kw = (
                 scene.get("b_roll_visual")
@@ -2334,7 +2623,7 @@ def render_video(job_data):
                     "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", fb_path
                 ]
                 try:
-                    res = subprocess.run(cmd, capture_output=True, timeout=120)
+                    res = run_monitored_subprocess(cmd, job_data=job_data, capture_output=True, text=True, timeout=120, stage="scene_processing")
                     if res.returncode == 0:
                         return fb_path
                 except Exception:
@@ -2348,7 +2637,7 @@ def render_video(job_data):
                     "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-an", fb_path
                 ]
                 try:
-                    subprocess.run(cmd2, capture_output=True, timeout=120)
+                    run_monitored_subprocess(cmd2, job_data=job_data, capture_output=True, text=True, timeout=120, stage="scene_processing")
                     return fb_path
                 except Exception:
                     return None
@@ -2453,6 +2742,7 @@ def render_video(job_data):
         sfx_paths = new_sfx
 
         # 1. RENDERIZAÇÃO
+        check_render_cancellation(job_data, stage="scene_processing")
         mood = script_obj.get("music_mood", "suspense")
         
         # Para SHORT principal: gera a thumb ANTES para injeta-la nos primeiros 0.5s
@@ -2493,6 +2783,7 @@ def render_video(job_data):
 
 
         # 2. DEFINIÇÃO DA ESTRUTURA DE PASTAS (DATA / PAÍS)
+        check_render_cancellation(job_data, stage="final_assembly")
         # Pega a data do agendamento ou por padrão: AMANHÃ
         # (O usuário solicitou para gerar os errados hoje e deixar o agendamento pra amanhã)
         pub_date = datetime.now() + timedelta(days=1)
@@ -2568,6 +2859,7 @@ def render_video(job_data):
             print("⚠️ [AVISO] Nenhum link de afiliado encontrado para este trabalho.")
 
         # 3.5 CONTROLE DE QUALIDADE (QC LOCAL)
+        check_render_cancellation(job_data, stage="qc")
         from agents.validator.qc_agent import ValidatorAgent
         print("🔍 [Worker] Executando Agente Validador Local antes do Upload...")
         
@@ -2588,27 +2880,37 @@ def render_video(job_data):
         if not validator.execute_quality_control():
             print("❌ [Worker] Vídeo REPROVADO no controle de qualidade. Abortando upload.")
             try:
-                requests.post(f"{CLOUD_HUB_URL}/worker/job-status", json={
-                    "job_id": job_id, "status": "FAILED_QC", "error": "Reprovado pelo Validator local."
-                }, timeout=10)
+                worker_id_env = os.getenv("WORKER_ID") or os.getenv("COMPUTERNAME", "local-worker-01")
+                worker_tok_env = os.getenv("WORKER_AUTH_TOKEN", "")
+                headers = {"X-Worker-ID": worker_id_env}
+                if worker_tok_env:
+                    headers["Authorization"] = f"Bearer {worker_tok_env}"
+                requests.post(
+                    f"{CLOUD_HUB_URL}/worker/report-status/{job_id}",
+                    json={
+                        "job_id": str(job_id),
+                        "attempt_id": str(job_data.get("attempt_id", "")),
+                        "fencing_token": int(job_data.get("fencing_token", 0)),
+                        "status": "FAILED",
+                        "error": "Reprovado pelo Validator local.",
+                    },
+                    headers=headers,
+                    timeout=10,
+                )
             except: pass
             return "FAILED_QC"
 
-        # 4. FILA DE UPLOAD
-        common_data = {
-            'title': topic, 'description': script_obj.get("description", ""),
-            'tags': script_obj.get("tags", []), 'id': job_id, 
-            'thumb_path': thumb_path, 'language': job_data.get("language", "en-US"),
-            'injected_url': injected_url, 'pinned_comment': pinned_comment,
-            'scheduled_at': scheduled_at, 'srt_path': final_srt_path,
-            'quiz_data': script_obj.get("quiz")
-        }
+        # 4. FILA DE UPLOAD DESABILITADA ATÉ HOMOLOGAÇÃO DO PROMPT 4
+        # ALLOW_CONTROLLED_UPLOAD_QUEUE sozinho NÃO autoriza upload.
+        # Nenhuma chamada a publish_video_to_youtube ocorre no fluxo de renderização.
+        # O material final permanece disponível em final_dest_dir para revisão humana (AWAITING_APPROVAL).
+        if os.getenv("ALLOW_CONTROLLED_UPLOAD_QUEUE", "").strip().lower() in {"1", "true"}:
+            print(
+                f"🛑 [UPLOAD BLOQUEADO] ALLOW_CONTROLLED_UPLOAD_QUEUE ignorado para job {job_id}: "
+                "upload automático desabilitado até aprovação humana explícita (Prompt 4)."
+            )
         
-        upload_queue.put({**common_data, 'path': final_video_path, 'type': 'SHORT' if is_short_job else 'LONG'})
-        for idx, spath in shorts_paths:
-            upload_queue.put({**common_data, 'path': spath, 'type': 'SHORT', 'title': f"{topic} #Shorts Part {idx}"})
-        
-        # [NOVO] Escreve um arquivo de metadata para upload manual
+        # [NOVO] Escreve um arquivo de metadata para revisão/upload humano
         meta_path = os.path.join(final_dest_dir, f"metadata_{job_id}.txt")
         try:
             with open(meta_path, "w", encoding="utf-8") as f:
@@ -2629,8 +2931,20 @@ def render_video(job_data):
             # Mas podemos limpar arquivos de filtro extras se sobraram
         except: pass
         
+        check_render_cancellation(job_data, stage="qc_post")
         return True
-            
+
+    except RenderCancelledError as cancel_err:
+        print(f"🛑 [RENDER CANCELADO] {cancel_err}")
+        # Garante ausência de artefato final válido após cancelamento
+        for partial_path in (final_video_path, temp_long):
+            try:
+                if partial_path and os.path.exists(partial_path):
+                    os.remove(partial_path)
+            except Exception:
+                pass
+        return "ABORTED_OWNERSHIP_LOST"
+
     except Exception as e:
         print(f"❌ [ERRO NO RENDER] {e}")
     return False
@@ -2660,7 +2974,174 @@ def increment_daily_quota():
         json.dump({"date": today, "count": count}, f)
     return count
 
+def execute_claimed_job(
+    job: dict,
+    *,
+    cloud_hub_url: Optional[str] = None,
+    worker_headers: Optional[dict] = None,
+    heartbeat_interval_seconds: Optional[float] = None,
+    render_fn=None,
+    http_post=None,
+    watchdog_job_object=None,
+    on_ownership_lost=None,
+) -> dict:
+    """
+    Executa um job reivindicado com heartbeat real em thread dedicada (JobHeartbeatManager),
+    proteção de fencing_token, interrupção segura integrada ao Watchdog em caso de perda
+    de lease/fencing, e encerramento obrigatório em AWAITING_APPROVAL (sem upload).
+    """
+    from desktop_worker.heartbeat_manager import JobHeartbeatManager
+    from desktop_worker.render_job_guard import RenderAttemptJobGuard
+
+    hub_url = (cloud_hub_url or CLOUD_HUB_URL).rstrip("/")
+    headers = dict(worker_headers or {})
+    post_fn = http_post or requests.post
+    renderer = render_fn or render_video
+
+    jid = str(job["job_id"])
+    aid = str(job["attempt_id"])
+    ftok = int(job["fencing_token"])
+    wid = str(job.get("worker_id") or headers.get("X-Worker-ID") or os.getenv("WORKER_ID") or "local-worker-01")
+    tid = str(job.get("tenant_id") or "")
+    cid = str(job.get("channel_id") or "")
+
+    # Cria um Windows Job Object real vinculado à identidade canônica da tentativa
+    # quando nenhum watchdog_job_object externo for injetado.
+    owns_job_guard = False
+    active_job_guard = watchdog_job_object
+    if active_job_guard is None and os.name == "nt":
+        active_job_guard = RenderAttemptJobGuard(
+            job_id=jid,
+            attempt_id=aid,
+            fencing_token=ftok,
+            worker_id=wid,
+            tenant_id=tid,
+            channel_id=cid,
+        )
+        owns_job_guard = True
+
+    def _report(status_name: str, error: Optional[str] = None) -> tuple[bool, int]:
+        if hb.ownership_lost:
+            return False, 409
+        payload = {
+            "job_id": jid,
+            "attempt_id": aid,
+            "fencing_token": ftok,
+            "status": status_name,
+        }
+        if error is not None:
+            payload["error"] = error
+        res = post_fn(
+            f"{hub_url}/worker/report-status/{jid}",
+            json=payload,
+            headers=headers,
+            timeout=15,
+        )
+        code = getattr(res, "status_code", 500)
+        if code in {401, 403, 404, 409}:
+            hb._trigger_ownership_loss(
+                reason=f"report-status({status_name}) rejeitado (HTTP {code})",
+                status_code=code,
+            )
+            return False, code
+        return (code == 200), code
+
+    hb = JobHeartbeatManager(
+        cloud_hub_url=hub_url,
+        job_id=jid,
+        attempt_id=aid,
+        fencing_token=ftok,
+        headers=headers,
+        interval_seconds=heartbeat_interval_seconds,
+        http_post=post_fn,
+        watchdog_job_object=active_job_guard,
+        on_ownership_lost=on_ownership_lost,
+    )
+
+    reported_states = []
+    hb.start()
+    try:
+        ok_proc, _ = _report("PROCESSING")
+        if not ok_proc or hb.ownership_lost:
+            return {
+                "outcome": "OWNERSHIP_LOST",
+                "heartbeat_count": hb.heartbeat_count,
+                "ownership_lost": True,
+                "loss_reason": hb.loss_reason,
+                "watchdog_terminated": hb.watchdog_terminated,
+                "reported_states": reported_states,
+            }
+        reported_states.append("PROCESSING")
+
+        # Injeta sinais de aborto, heartbeat e Windows Job Object real no job para cancelamento seguro
+        job_ctx = dict(job)
+        job_ctx["_abort_event"] = hb.ownership_lost_event
+        job_ctx["_heartbeat_manager"] = hb
+        if isinstance(active_job_guard, RenderAttemptJobGuard):
+            job_ctx["_job_guard"] = active_job_guard
+
+        success = renderer(job_ctx)
+
+        if hb.ownership_lost:
+            print(
+                f"🛑 [Worker] Propriedade do job {jid} perdida durante render ({hb.loss_reason}). "
+                "Interrompendo sem reportar novos estados."
+            )
+            return {
+                "outcome": "OWNERSHIP_LOST",
+                "heartbeat_count": hb.heartbeat_count,
+                "ownership_lost": True,
+                "loss_reason": hb.loss_reason,
+                "watchdog_terminated": hb.watchdog_terminated,
+                "reported_states": reported_states,
+            }
+
+        if success is True:
+            for next_st in ("RENDERED", "QC_PENDING", "QC_APPROVED", "AWAITING_APPROVAL"):
+                ok_st, _ = _report(next_st)
+                if not ok_st or hb.ownership_lost:
+                    return {
+                        "outcome": "OWNERSHIP_LOST",
+                        "heartbeat_count": hb.heartbeat_count,
+                        "ownership_lost": True,
+                        "loss_reason": hb.loss_reason,
+                        "watchdog_terminated": hb.watchdog_terminated,
+                        "reported_states": reported_states,
+                    }
+                reported_states.append(next_st)
+            print(f"📤 [Worker] Job {jid} concluído localmente e em AWAITING_APPROVAL (publicação controlada)")
+            return {
+                "outcome": "AWAITING_APPROVAL",
+                "heartbeat_count": hb.heartbeat_count,
+                "ownership_lost": False,
+                "loss_reason": None,
+                "watchdog_terminated": hb.watchdog_terminated,
+                "reported_states": reported_states,
+            }
+
+        if success != "FAILED_QC" and not hb.ownership_lost:
+            ok_fail, _ = _report("FAILED", error="Render failed")
+            if ok_fail:
+                reported_states.append("FAILED")
+        return {
+            "outcome": "FAILED",
+            "heartbeat_count": hb.heartbeat_count,
+            "ownership_lost": hb.ownership_lost,
+            "loss_reason": hb.loss_reason,
+            "watchdog_terminated": hb.watchdog_terminated,
+            "reported_states": reported_states,
+        }
+    finally:
+        hb.stop()
+        if owns_job_guard and active_job_guard is not None:
+            try:
+                active_job_guard.close()
+            except Exception:
+                pass
+
+
 def start_worker():
+    _ensure_runtime_initialized()
     print("=============================================")
     print("=============================================")
     
@@ -2712,18 +3193,29 @@ def start_worker():
                         session.commit()
                         print(f"✅ [AUTO-SEED] {needed} novos jobs de elite injetados na fila.")
 
-            response = requests.get(f"{CLOUD_HUB_URL}/worker/next-job/{WORKER_REGION}", timeout=30)
+            worker_id_env = os.getenv("WORKER_ID") or os.getenv("COMPUTERNAME", "local-worker-01")
+            worker_tok_env = os.getenv("WORKER_AUTH_TOKEN", "")
+            worker_headers = {"X-Worker-ID": worker_id_env}
+            if worker_tok_env:
+                worker_headers["Authorization"] = f"Bearer {worker_tok_env}"
+
+            response = requests.post(
+                f"{CLOUD_HUB_URL}/worker/next-job/{WORKER_REGION}",
+                headers=worker_headers,
+                timeout=30,
+            )
             if response.status_code == 200:
                 job = response.json()
-                if job and "job_id" in job:
-                    success = render_video(job)
-                    print(f"📤 [Worker] Reportando status: {'PUBLISHED' if success else 'FAILED'}")
-                    requests.post(f"{CLOUD_HUB_URL}/worker/report-status/{job['job_id']}", params={"status": "PUBLISHED" if success else "FAILED"}, timeout=15)
-                    
-                    if success:
+                if job and "job_id" in job and "attempt_id" in job:
+                    result = execute_claimed_job(
+                        job,
+                        cloud_hub_url=CLOUD_HUB_URL,
+                        worker_headers=worker_headers,
+                    )
+                    if result.get("outcome") == "AWAITING_APPROVAL":
                         increment_daily_quota()
                         cooldown = random.randint(600, 900)
-                        print(f"⏳ [THROTTLING] Resfriando CPU por {cooldown // 60} minutos para evitar superaquecimento e banimentos no YouTube...")
+                        print(f"⏳ [THROTTLING] Resfriando CPU por {cooldown // 60} minutos...")
                         time.sleep(cooldown)
 
             elif response.status_code == 404:
@@ -2732,6 +3224,39 @@ def start_worker():
             print(f"⚠️ Erro: {e}")
         time.sleep(20)
 
+WORKER_OPERATIONAL_STATE = {
+    "operational_failure": False,
+    "last_shutdown": None,
+}
+
+
+def shutdown_worker_reconciler(reconciler=None, timeout: float = 5.0) -> dict:
+    """Executa o shutdown do reconciliador mantendo estado de falha operacional explícito."""
+    if reconciler is None:
+        from desktop_worker.render_job_guard import get_unconfirmed_termination_reconciler
+        reconciler = get_unconfirmed_termination_reconciler()
+    shutdown_res = reconciler.shutdown(timeout=timeout)
+    clean = bool(shutdown_res.get("clean", False))
+    WORKER_OPERATIONAL_STATE["operational_failure"] = not clean
+    WORKER_OPERATIONAL_STATE["last_shutdown"] = shutdown_res
+    if not clean:
+        print(
+            f"❌ [FALHA OPERACIONAL] Encerramento do worker com pendências de reconciliação: "
+            f"status={shutdown_res.get('containment_status')} "
+            f"remaining_pids={shutdown_res.get('remaining_pids')} "
+            f"thread_alive={shutdown_res.get('thread_alive')}"
+        )
+    return shutdown_res
+
+
 if __name__ == "__main__":
-    try: start_worker()
-    except KeyboardInterrupt: sys.exit(0)
+    try:
+        start_worker()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            shutdown_worker_reconciler(timeout=5.0)
+        except Exception as exc:
+            WORKER_OPERATIONAL_STATE["operational_failure"] = True
+            print(f"❌ [FALHA OPERACIONAL] Erro no shutdown do reconciliador: {exc}")

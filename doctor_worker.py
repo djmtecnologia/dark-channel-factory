@@ -4,7 +4,7 @@ import subprocess
 import requests
 import asyncio
 from pathlib import Path
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
 # Cores para terminal
 class Colors:
@@ -21,7 +21,7 @@ def check_step(name, success, info=""):
 
 async def run_diagnostics():
     print(f"\n{Colors.BOLD}🩺 YouTube Dark Factory — Worker Diagnostic{Colors.ENDC}\n")
-    load_dotenv()
+    load_environment()
     
     overall_success = True
     

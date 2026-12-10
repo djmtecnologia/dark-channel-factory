@@ -3,9 +3,6 @@ from typing import Optional
 from sqlmodel import Session, select
 from cloud_hub.models import AffiliateProduct
 from shared.llm_client import get_completion
-from dotenv import load_dotenv
-
-load_dotenv()
 
 AMAZON_AFFILIATE_TAG = os.getenv("AMAZON_AFFILIATE_TAG", "canaldarkdjm-20")
 

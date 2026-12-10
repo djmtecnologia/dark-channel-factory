@@ -4,7 +4,7 @@ import time
 import asyncio
 import warnings
 from datetime import datetime, timezone, timedelta
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
 # Configura o ambiente
 os.environ["DISABLE_XTTS"] = "1"
@@ -16,7 +16,7 @@ try:
     warnings.filterwarnings("ignore", category=DependencyWarning)
 except: pass
 
-load_dotenv()
+load_environment()
 
 # Conecta ao banco de dados SQLModel
 from sqlmodel import Session, create_engine, select

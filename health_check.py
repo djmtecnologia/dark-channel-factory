@@ -79,8 +79,8 @@ def check_external_tools() -> List[Tuple[str, bool, str]]:
 
 def check_env_variables() -> List[Tuple[str, bool, str]]:
     """Verifica variáveis de ambiente críticas"""
-    from dotenv import load_dotenv
-    load_dotenv()
+    from shared.env_loader import load_environment
+    load_environment()
     
     required_vars = [
         ("DATABASE_URL", True),
@@ -111,10 +111,10 @@ def check_env_variables() -> List[Tuple[str, bool, str]]:
 def check_database_connection() -> Tuple[bool, str]:
     """Testa conexão com banco de dados"""
     try:
-        from dotenv import load_dotenv
+        from shared.env_loader import load_environment
         from sqlmodel import create_engine, text
         
-        load_dotenv()
+        load_environment()
         DATABASE_URL = os.getenv("DATABASE_URL")
         
         if not DATABASE_URL:
@@ -132,9 +132,9 @@ def check_redis_connection() -> Tuple[bool, str]:
     """Testa conexão com Redis"""
     try:
         import redis
-        from dotenv import load_dotenv
+        from shared.env_loader import load_environment
         
-        load_dotenv()
+        load_environment()
         REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
         
         r = redis.from_url(REDIS_URL)

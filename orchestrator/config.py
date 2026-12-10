@@ -7,10 +7,6 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
 
 @dataclass
 class ChannelConfig:
@@ -48,7 +44,7 @@ CHANNELS: list[ChannelConfig] = [
         voice="en-US-AriaNeural",          # Voz neural feminina (alta retenção)
         niche="ai_tools",
         niche_category_id="28",            # Science & Technology
-        youtube_token_file="credentials/youtube_token.json",
+        youtube_token_file=os.getenv("YOUTUBE_TOKEN_FILE", "credentials/youtube_token.json"),
         amazon_affiliate_tag=os.getenv("AMAZON_AFFILIATE_TAG", "yourtag-20"),
         clickbank_affiliate_id=os.getenv("CLICKBANK_AFFILIATE_ID", "your_id"),
         publish_days=os.getenv("PUBLISH_DAYS", "tuesday,thursday,saturday").split(","),
@@ -61,7 +57,7 @@ CHANNELS: list[ChannelConfig] = [
         voice="de-DE-KillianNeural",
         niche="ai_tools",
         niche_category_id="28",
-        youtube_token_file="credentials/youtube_token_de.json",
+        youtube_token_file=os.getenv("YOUTUBE_TOKEN_FILE_DE", "credentials/youtube_token_de.json"),
         amazon_affiliate_tag=os.getenv("AMAZON_AFFILIATE_TAG_DE", "yourtag-de-21"),
         clickbank_affiliate_id=os.getenv("CLICKBANK_AFFILIATE_ID_DE", "your_id"),
         publish_days=["monday", "wednesday", "friday"],
@@ -74,7 +70,7 @@ CHANNELS: list[ChannelConfig] = [
         voice="es-ES-AlvaroNeural",
         niche="ai_tools",
         niche_category_id="28",
-        youtube_token_file="credentials/youtube_token_es.json",
+        youtube_token_file=os.getenv("YOUTUBE_TOKEN_FILE_ES", "credentials/youtube_token_es.json"),
         amazon_affiliate_tag=os.getenv("AMAZON_AFFILIATE_TAG_ES", "yourtag-es-21"),
         clickbank_affiliate_id=os.getenv("CLICKBANK_AFFILIATE_ID_ES", "your_id"),
         publish_days=["monday", "wednesday", "friday"],
@@ -87,7 +83,7 @@ CHANNELS: list[ChannelConfig] = [
         voice="fr-FR-HenriNeural",
         niche="ai_tools",
         niche_category_id="28",
-        youtube_token_file="credentials/youtube_token_fr.json",
+        youtube_token_file=os.getenv("YOUTUBE_TOKEN_FILE_FR", "credentials/youtube_token_fr.json"),
         amazon_affiliate_tag=os.getenv("AMAZON_AFFILIATE_TAG_FR", "yourtag-fr-21"),
         clickbank_affiliate_id=os.getenv("CLICKBANK_AFFILIATE_ID_FR", "your_id"),
         publish_days=["monday", "wednesday", "friday"],

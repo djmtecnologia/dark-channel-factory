@@ -526,3 +526,161 @@ def test_postgres_homonymous_constraint_in_other_schema_does_not_block_migration
                 conn.execute(text(f'DROP SCHEMA IF EXISTS "{other_schema}" CASCADE;'))
         finally:
             admin_engine.dispose()
+
+
+def test_factory_service_blocks_startup_on_migration_009_failure(tmp_path):
+    """
+    Item 1 (Complemento de Homologação):
+    - Simula falha na Migration 009 durante inicialização do factory_service.py.
+    - Confirma que Factory Service NÃO inicia (exit code != 0).
+    - Confirma que GlobalScheduler não é iniciado e nenhum job novo é criado.
+    - Confirma preservação de dados existentes e sanitização de segredos no traceback.
+    """
+    import subprocess
+    import sys
+    from sqlmodel import SQLModel, Session, select
+    from cloud_hub.models import Channel, Tenant, VideoJob
+
+    db_path = tmp_path / "factory_mig_fail.db"
+    db_url = f"sqlite:///{db_path.as_posix()}"
+
+    # Prepara banco com 1 canal ativo e 1 job histórico que deve permanecer intacto
+    seed_engine = create_engine(db_url)
+    SQLModel.metadata.create_all(seed_engine)
+    with Session(seed_engine) as s:
+        tenant = Tenant(name="FailMig Tenant", email="failmig@test.local")
+        s.add(tenant)
+        s.commit()
+        s.refresh(tenant)
+        ch = Channel(
+            tenant_id=tenant.id,
+            name="FailMig Channel",
+            market_region="US",
+            language="en-US",
+            niche="Tech",
+            active=True,
+        )
+        s.add(ch)
+        s.commit()
+        s.refresh(ch)
+        hist_job = VideoJob(
+            channel_id=ch.id,
+            topic="Historical Job Before Migration Failure",
+            status="PUBLISHED",
+            video_type="LONG",
+            target_language="en-US",
+        )
+        s.add(hist_job)
+        s.commit()
+        hist_job_id = hist_job.id
+    seed_engine.dispose()
+
+    runner = tmp_path / "run_factory_fail.py"
+    runner.write_text(
+        "import os, sys\n"
+        "sys.path.insert(0, os.getcwd())\n"
+        "import migrate_db\n"
+        "def _boom(target_engine=None):\n"
+        "    raise RuntimeError('Migration 009 failed on postgresql://admin:TOP_SECRET_PASS_999@10.0.0.5/db')\n"
+        "migrate_db.migrate = _boom\n"
+        "import factory_service\n"
+        "factory_service.run_service_loop()\n",
+        encoding="utf-8",
+    )
+
+    env = os.environ.copy()
+    env["DATABASE_URL"] = db_url
+    env["MOCK_LLM"] = "true"
+    env["DRY_RUN"] = "true"
+    env["FAKE_API_SECRET"] = "MY_SUPER_SECRET_TOKEN_12345"
+
+    proc = subprocess.run(
+        [sys.executable, str(runner)],
+        cwd=os.getcwd(),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    combined_output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    assert proc.returncode != 0, f"Esperado exit code != 0, obtido {proc.returncode}"
+    assert "MODO SERVIÇO 24/7" not in combined_output
+    assert "Inicialização bloqueada" in combined_output
+    assert "TOP_SECRET_PASS_999" not in combined_output
+    assert (
+        "postgresql://admin:***@10.0.0.5/db" in combined_output
+        or "postgresql://admin:[REDACTED]@10.0.0.5/db" in combined_output
+    )
+
+    # Confirma que nenhum job novo foi criado e o histórico permanece intacto
+    verify_engine = create_engine(db_url)
+    with Session(verify_engine) as s:
+        jobs = s.exec(select(VideoJob)).all()
+        assert len(jobs) == 1
+        assert jobs[0].id == hist_job_id
+        assert jobs[0].topic == "Historical Job Before Migration Failure"
+    verify_engine.dispose()
+
+
+def test_migration_010_job_lifecycle_upgrade_idempotency_and_downgrade(tmp_path):
+    """
+    Valida Migration 010 (Prompt 3):
+    - Upgrade idempotente sobre banco legado com jobs históricos.
+    - Criação de worker_nodes e video_job_attempts + colunas em video_jobs.
+    - Índice único parcial uq_video_job_attempts_one_active impede duas tentativas ativas para o mesmo job.
+    - Downgrade limpa objetos da Migration 010 preservando jobs históricos.
+    """
+    db_path = tmp_path / "mig010.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE tenants (id CHAR(32) PRIMARY KEY, name TEXT);"))
+        conn.execute(text("CREATE TABLE channels (id CHAR(32) PRIMARY KEY, tenant_id CHAR(32), name TEXT, market_region TEXT);"))
+        conn.execute(text("CREATE TABLE video_jobs (id CHAR(32) PRIMARY KEY, channel_id CHAR(32), topic TEXT, status TEXT);"))
+        conn.execute(text("INSERT INTO tenants (id, name) VALUES ('t1', 'Legacy Tenant');"))
+        conn.execute(text("INSERT INTO channels (id, tenant_id, name, market_region) VALUES ('c1', 't1', 'Legacy Ch', 'US');"))
+        conn.execute(text("INSERT INTO video_jobs (id, channel_id, topic, status) VALUES ('j1', 'c1', 'Historical Job', 'PUBLISHED');"))
+
+    # Executa 2x para provar idempotência
+    migrate_db.migrate(engine)
+    migrate_db.migrate(engine)
+
+    with engine.begin() as conn:
+        # Preservação do job histórico
+        row = conn.execute(text("SELECT id, topic, fencing_token, attempt_count FROM video_jobs WHERE id = 'j1';")).fetchone()
+        assert row == ("j1", "Historical Job", 0, 0)
+
+        # Insere primeira tentativa ativa
+        conn.execute(
+            text(
+                "INSERT INTO video_job_attempts "
+                "(attempt_id, job_id, worker_id, tenant_id, channel_id, attempt_number, fencing_token, status, is_active, claimed_at, heartbeat_at, lease_expires_at) "
+                "VALUES ('a1', 'j1', 'w1', 't1', 'c1', 1, 1, 'CLAIMED', 1, '2026-07-01 00:00:00', '2026-07-01 00:00:00', '2026-07-01 00:15:00');"
+            )
+        )
+
+    # Segunda tentativa ativa simultânea para o mesmo job deve ser bloqueada pelo índice parcial UNIQUE
+    with pytest.raises(IntegrityError):
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO video_job_attempts "
+                    "(attempt_id, job_id, worker_id, tenant_id, channel_id, attempt_number, fencing_token, status, is_active, claimed_at, heartbeat_at, lease_expires_at) "
+                    "VALUES ('a2', 'j1', 'w2', 't1', 'c1', 2, 2, 'CLAIMED', 1, '2026-07-01 00:00:00', '2026-07-01 00:00:00', '2026-07-01 00:15:00');"
+                )
+            )
+
+    # Downgrade remove tabelas/colunas da Migration 010 preservando o job histórico
+    migrate_db.downgrade(engine)
+    with engine.begin() as conn:
+        tables = {r[0] for r in conn.execute(text("SELECT name FROM sqlite_master WHERE type='table';")).fetchall()}
+        assert "video_job_attempts" not in tables
+        assert "worker_nodes" not in tables
+        cols = [r[1] for r in conn.execute(text("PRAGMA table_info(video_jobs);")).fetchall()]
+        assert "fencing_token" not in cols
+        assert "active_attempt_id" not in cols
+        hist = conn.execute(text("SELECT id, topic FROM video_jobs;")).fetchall()
+        assert hist == [("j1", "Historical Job")]
+    engine.dispose()
+

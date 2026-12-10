@@ -1,11 +1,12 @@
 import os
 import uuid
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import Session, create_engine, SQLModel
 from agents.monetization.clickbank_scout import ClickBankScout
 from agents.monetization.digistore_scout import DigistoreScout
-from dotenv import load_dotenv
-
-load_dotenv()
 
 def test_affiliate_mining():
     print("💰 [TESTE] Validando Motores de Monetização...")

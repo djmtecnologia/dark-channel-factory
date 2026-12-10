@@ -1,9 +1,10 @@
 import os
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import Session, create_engine, select
 from cloud_hub.models import Tenant, Channel
-from dotenv import load_dotenv
-
-load_dotenv()
 
 def update_to_new_channel():
     print("🔄 [DB] Atualizando para o novo canal AI Business US...")

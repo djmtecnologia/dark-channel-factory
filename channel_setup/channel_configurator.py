@@ -12,10 +12,6 @@ import os
 import time
 from pathlib import Path
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
 
 async def configure_channel(
     channel_name: str = "AIToolsUnlocked",
@@ -204,4 +200,6 @@ def run_channel_setup(
 
 
 if __name__ == "__main__":
+    from shared.env_loader import load_environment
+    load_environment()
     run_channel_setup()

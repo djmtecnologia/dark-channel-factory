@@ -10,9 +10,9 @@ Modos:
 """
 import os
 import sys
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:

@@ -1,10 +1,11 @@
 import os
 import subprocess
 import requests
-from sqlmodel import Session, create_engine, select
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
+
+from sqlmodel import Session, create_engine, select
 
 def run_test(name, func):
     print(f"🧪 [TESTE] {name}...", end=" ", flush=True)

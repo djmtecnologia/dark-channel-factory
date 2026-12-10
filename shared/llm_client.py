@@ -8,7 +8,6 @@ import os
 import time
 from typing import Any
 
-from dotenv import load_dotenv
 from tenacity import (
     retry,
     retry_if_exception_type,
@@ -18,7 +17,6 @@ from tenacity import (
 
 from shared.logger import get_logger
 
-load_dotenv()
 logger = get_logger(__name__)
 
 # ── Constantes ────────────────────────────────────────────────
@@ -26,6 +24,10 @@ GEMINI_PRIMARY = os.getenv("LLM_PRIMARY_MODEL", "gemini-3.5-flash").strip()
 GEMINI_FALLBACK = os.getenv("LLM_FALLBACK_MODEL", "gemini-2.5-flash").strip()
 OPENAI_FALLBACK = os.getenv("LLM_FINAL_FALLBACK", "gpt-4o-mini").strip()
 MOCK_LLM = os.getenv("MOCK_LLM", "false").lower() == "true"
+
+
+def _is_mock_llm() -> bool:
+    return MOCK_LLM or os.getenv("MOCK_LLM", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 
 class LLMResponse(object):
@@ -100,7 +102,7 @@ class LLMClient:
         Quando ``timeout`` é informado, impõe um deadline global (``time.monotonic() + timeout``)
         sobre toda a cascata e retries, propagando o tempo restante a cada chamada.
         """
-        if MOCK_LLM:
+        if _is_mock_llm():
             return self._mock_response(user_prompt)
 
         deadline = (time.monotonic() + timeout) if timeout is not None else None

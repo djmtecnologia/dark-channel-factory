@@ -408,9 +408,12 @@ def test_20_llm_client_deadline_stops_retries_and_propagates_remaining_time():
     client._call_gemini = _slow_gemini
     client._call_openai = _slow_openai
 
+    from unittest.mock import patch
+
     start = time.monotonic()
-    with pytest.raises(TimeoutError):
-        client.complete("sys", "usr", timeout=0.25)
+    with patch("shared.llm_client._is_mock_llm", return_value=False):
+        with pytest.raises(TimeoutError):
+            client.complete("sys", "usr", timeout=0.25)
     elapsed = time.monotonic() - start
 
     # Deve ter parado pelo deadline sem dormir os 2s de backoff do retry
@@ -934,9 +937,12 @@ def test_20_llm_client_deadline_stops_retries_and_propagates_remaining_time():
     client._call_gemini = _slow_gemini
     client._call_openai = _slow_openai
 
+    from unittest.mock import patch
+
     start = time.monotonic()
-    with pytest.raises(TimeoutError):
-        client.complete("sys", "usr", timeout=0.25)
+    with patch("shared.llm_client._is_mock_llm", return_value=False):
+        with pytest.raises(TimeoutError):
+            client.complete("sys", "usr", timeout=0.25)
     elapsed = time.monotonic() - start
 
     # Deve ter parado pelo deadline sem dormir os 2s de backoff do retry

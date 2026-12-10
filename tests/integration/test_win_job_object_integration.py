@@ -55,6 +55,90 @@ def test_windows_job_object_lifecycle_integration():
         assert proc.is_closed is True
 
 
+def test_windows_real_suspended_process_inconclusive_termination_and_auto_recovery_integration():
+    """Real Windows suspended process: simulate TerminateProcess failure + WAIT_TIMEOUT,
+    verify handle preservation, restore API, and prove automatic recovery without manual reconcile_once().
+    """
+    import time
+    from desktop_worker.render_job_guard import UnconfirmedTerminationReconciler
+    from desktop_worker.watchdog.job_object import JobObjectProcessManager, WAIT_TIMEOUT, Win32Api
+
+    api = Win32Api()
+    real_create = api.create_process_suspended
+    real_terminate = api.terminate_process
+    real_wait = api.wait_for_single_object
+    real_close = api.close_handle
+    real_resume = api.resume_thread
+
+    captured = {}
+    closed_handles = []
+    resume_calls = []
+
+    def spy_create(*args, **kwargs):
+        info = real_create(*args, **kwargs)
+        if info is not None:
+            captured["hProcess"] = int(info.hProcess)
+            captured["hThread"] = int(info.hThread)
+            captured["pid"] = int(info.dwProcessId)
+        return info
+
+    def spy_close(handle):
+        closed_handles.append(int(handle))
+        return real_close(handle)
+
+    def spy_resume(handle):
+        resume_calls.append(int(handle))
+        return real_resume(handle)
+
+    api.create_process_suspended = spy_create
+    api.close_handle = spy_close
+    api.resume_thread = spy_resume
+    api.assign_process_to_job_object = lambda _j, _p: False
+    api.terminate_process = lambda _h, _code=1: False
+    api.wait_for_single_object = lambda _h, _ms=0: WAIT_TIMEOUT
+
+    reconciler = UnconfirmedTerminationReconciler(
+        retry_interval_seconds=0.1,
+        reconcile_timeout_ms=500,
+    )
+    try:
+        mgr = JobObjectProcessManager(api=api)
+        cmd = f'"{sys.executable}" -c "import time; time.sleep(30)"'
+        res = mgr.launch(cmd)
+        assert res.ok is False, "Launch should fail when AssignProcessToJobObject fails"
+
+        h_process = captured["hProcess"]
+        h_thread = captured["hThread"]
+        pid = captured["pid"]
+        assert h_process > 0
+        assert h_thread > 0
+        assert pid > 0
+
+        assert h_process not in closed_handles, "hProcess must be preserved on inconclusive termination"
+        assert h_thread not in closed_handles, "hThread must be preserved on inconclusive termination"
+        assert pid in api.get_unconfirmed_terminations()
+
+        # Transfer ownership to reconciler and restore real Win32 APIs
+        assert reconciler.adopt(api) is True
+        api.terminate_process = real_terminate
+        api.wait_for_single_object = real_wait
+
+        # Wait for automatic background recovery without calling reconcile_once() manually
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if not api.get_unconfirmed_terminations() and not reconciler.get_pending_pids():
+                break
+            time.sleep(0.05)
+
+        assert api.get_unconfirmed_terminations() == {}
+        assert reconciler.get_pending_pids() == []
+        assert closed_handles.count(h_process) == 1
+        assert closed_handles.count(h_thread) == 1
+        assert resume_calls == []
+    finally:
+        reconciler.shutdown(timeout=2.0)
+
+
 def test_windows_job_object_process_tree_termination_integration(tmp_path):
     """Verify TerminateJobObject terminates both parent and child processes."""
     import ctypes
@@ -136,3 +220,4 @@ def test_windows_job_object_process_tree_termination_integration(tmp_path):
     finally:
         proc.close()
         assert proc.is_closed is True
+

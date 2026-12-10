@@ -4,12 +4,13 @@ import asyncio
 import json
 from uuid import uuid4
 from datetime import datetime, timezone, timedelta
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import Session, create_engine, select
 from cloud_hub.models import Channel, VideoJob, ViralTheme, Tenant
 from cloud_hub.core.copywriter import run_copywriter_phase
-from dotenv import load_dotenv
-
-load_dotenv()
 
 # Configuração do Banco de Dados com Resiliência (Evita OperationalError e SSL drops)
 DATABASE_URL = os.getenv("DATABASE_URL")

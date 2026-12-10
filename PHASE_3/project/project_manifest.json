@@ -1,0 +1,373 @@
+{
+  "project_id": "dcf-phase3-pilot-ai-work",
+  "topic": "Como a Inteligência Artificial Está Transformando o Trabalho",
+  "language": "pt-BR",
+  "tts_engine": "sapi5_pt_br",
+  "used_real_tts": false,
+  "used_fallback_tts": true,
+  "video_path": "PHASE_3\\output\\dark_channel_factory_pilot.mp4",
+  "subtitle_path": "output\\audio\\573f3b6e-9485-536a-9a1b-22dfc61c69d3\\subtitles.srt",
+  "ffprobe_info": {
+    "valid": true,
+    "duration_s": 299.7,
+    "size_bytes": 27386013,
+    "video_codec": "h264",
+    "pix_fmt": "yuv420p",
+    "width": 1920,
+    "height": 1080,
+    "fps": "30/1",
+    "audio_codec": "aac",
+    "has_audio": true
+  },
+  "quality_gate": {
+    "approved": true,
+    "overall_score": 89.4,
+    "min_required_score": 80.0,
+    "blocking_issues": [],
+    "warnings": [
+      "rendered_visual_overlap: NOT_VERIFIED (somente geometria do SceneContract foi verificada)"
+    ],
+    "scene_scores": [
+      {
+        "scene_id": "scene_01",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_02",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_03",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_04",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_05",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_06",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_07",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_08",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_09",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_10",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_11",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_12",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_13",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_14",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      },
+      {
+        "scene_id": "scene_15",
+        "narrative_visual_match": 26.4,
+        "composition_quality": 20.0,
+        "aesthetic_continuity": 8.0,
+        "text_legibility": 15.0,
+        "av_sync": 15.0,
+        "technical_integrity": 5.0,
+        "total_score": 89.4,
+        "issues": [
+          "Estilo visual divergente (modern_editorial_dark != clean_modern_editorial_16_9)"
+        ],
+        "blocking_issues": [],
+        "justification": "Narrativa=26.4/30, Composição=20.0/20, Continuidade=8.0/15, Legibilidade=15.0/15, Sync=15.0/15, Técnica=5.0/5"
+      }
+    ],
+    "ffprobe_info": {
+      "valid": true,
+      "duration_s": 299.7,
+      "size_bytes": 27386013,
+      "video_codec": "h264",
+      "pix_fmt": "yuv420p",
+      "width": 1920,
+      "height": 1080,
+      "fps": "30/1",
+      "audio_codec": "aac",
+      "has_audio": true
+    },
+    "contract_geometry_verified": true,
+    "rendered_visual_overlap": "NOT_VERIFIED"
+  },
+  "asset_sources": [
+    {
+      "scene_id": "scene_01",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_01_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_02",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_02_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_03",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_03_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_04",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_04_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_05",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_05_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_06",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_06_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_07",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_07_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_08",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_08_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_09",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_09_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_10",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_10_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_11",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_11_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_12",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_12_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_13",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_13_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_14",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_14_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    },
+    {
+      "scene_id": "scene_15",
+      "asset_path": "PHASE_3\\project\\composed_assets\\scene_15_composed.png",
+      "source": "local_visual_composer_fallback",
+      "score": 88.0
+    }
+  ],
+  "timings_s": {
+    "script_and_intelligence": 0.0,
+    "tts_narration": 28.31,
+    "visual_matching_and_composition": 2.95,
+    "subtitles": 0.0,
+    "render_and_assembly": 581.15,
+    "total": 613.6
+  },
+  "external_cost_usd": 0.0
+}

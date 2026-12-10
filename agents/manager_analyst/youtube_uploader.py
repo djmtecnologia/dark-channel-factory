@@ -9,12 +9,10 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from shared.logger import get_logger
 
-load_dotenv()
 logger = get_logger(__name__)
 
 YOUTUBE_TOKEN_FILE = os.getenv("YOUTUBE_TOKEN_FILE", "credentials/youtube_token.json")

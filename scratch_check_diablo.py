@@ -1,9 +1,9 @@
 import os
 import json
 import psycopg2
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
 
-load_dotenv()
+load_environment()
 db_url = os.getenv("DATABASE_URL")
 conn = psycopg2.connect(db_url)
 cursor = conn.cursor()

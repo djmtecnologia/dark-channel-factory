@@ -12,13 +12,11 @@ from pathlib import Path
 from uuid import UUID
 
 import requests
-from dotenv import load_dotenv
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from shared.logger import get_logger
 from shared.storage import job_video_path
 
-load_dotenv()
 logger = get_logger(__name__)
 
 PEXELS_API_KEY = os.getenv("PEXELS_API_KEY", "")

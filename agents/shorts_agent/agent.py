@@ -14,14 +14,11 @@ import time
 from pathlib import Path
 from uuid import UUID
 
-from dotenv import load_dotenv
-
 from shared.logger import get_logger
 from shared.models import VideoData, ScriptData
 from shared.models_v2 import ShortClip, ShortData, ShortPlatform
 from shared.storage import job_video_path
 
-load_dotenv()
 logger = get_logger(__name__)
 
 SKIP_UPLOAD = os.getenv("SKIP_UPLOAD", "false").lower() == "true"
@@ -29,7 +26,9 @@ TIKTOK_COOKIES_FILE = os.getenv("TIKTOK_COOKIES_FILE", "credentials/tiktok_cooki
 INSTAGRAM_COOKIES_FILE = os.getenv("INSTAGRAM_COOKIES_FILE", "credentials/instagram_cookies.json")
 
 # Configurações de clipes
-SHORTS_DURATION_S = 55          # Máximo 60s, usamos 55 para segurança
+SHORTS_DURATION_S = 60          # Meta: 60s (tolerância 58s a 62s)
+SHORTS_MIN_DURATION_S = 58
+SHORTS_MAX_DURATION_S = 62
 SHORTS_COUNT = 3                 # Número de clipes por vídeo
 SHORTS_WIDTH = 1080
 SHORTS_HEIGHT = 1920
@@ -160,55 +159,49 @@ def _extract_and_process_clip(
     cta_text: str,
 ) -> bool:
     """
-    Extrai e processa um clipe para formato 9:16 com FFmpeg.
-    Adiciona:
-    - Crop vertical centralizado
-    - Texto de hook (primeiros 3s)
-    - Legenda dinâmica centralizada
-    - CTA overlay final (últimos 3s)
+    Extrai e processa um clipe para formato 9:16 (1080x1920, 30fps) com FFmpeg.
+    Usa o mesmo padrão de enquadramento do video_assembler (fit/contain com fundo
+    desfocado para 16:9->9:16 ou preenchimento para 9:16->9:16) e faixa inferior
+    reservada para legendas.
     """
-    # Sanitiza textos para FFmpeg drawtext
-    hook_safe = hook_text.replace("'", "").replace(":", "")[:40]
-    cta_safe = cta_text.replace("'", "").replace(":", "")[:40]
+    from agents.video_editor.video_assembler import (
+        build_framing_filter,
+        get_format_profile,
+        probe_media_dimensions,
+    )
 
-    # Filtros FFmpeg
-    vf_filters = [
-        # 1. Corta para 9:16 centralizado
-        f"crop=ih*9/16:ih:(iw-ih*9/16)/2:0",
-        # 2. Redimensiona para 1080x1920
-        f"scale={SHORTS_WIDTH}:{SHORTS_HEIGHT}",
-        # 3. Hook text (primeiros 3 segundos)
-        (
-            f"drawtext=text='{hook_safe}'"
-            f":fontsize=60:fontcolor=white:borderw=3:bordercolor=black"
-            f":x=(w-text_w)/2:y=h*0.15"
-            f":enable='lt(t,3)'"
-        ),
-        # 4. CTA text (últimos 3 segundos)
-        (
-            f"drawtext=text='{cta_safe}'"
-            f":fontsize=50:fontcolor=yellow:borderw=3:bordercolor=black"
-            f":x=(w-text_w)/2:y=h*0.85"
-            f":enable='gte(t,{duration_s - 3})'"
-        ),
-        # 5. Overlays decorativos (barra colorida no topo)
-        "drawbox=x=0:y=0:w=iw:h=8:color=#FF6B35@0.9:t=fill",
-    ]
+    profile = get_format_profile("short")
+    src_w, src_h = probe_media_dimensions(source_path)
+    framing_filter = build_framing_filter(
+        src_w=src_w,
+        src_h=src_h,
+        target_w=profile["width"],
+        target_h=profile["height"],
+        scene_h=profile["scene_height"],
+    )
 
     cmd = [
         "ffmpeg", "-y",
         "-ss", str(start_s),
         "-i", source_path,
         "-t", str(duration_s),
-        "-vf", ",".join(vf_filters),
+    ]
+    if ";" in framing_filter:
+        cmd.extend(["-filter_complex", framing_filter])
+    else:
+        cmd.extend(["-vf", framing_filter])
+
+    cmd.extend([
+        "-r", str(profile["fps"]),
         "-c:v", "libx264",
+        "-pix_fmt", "yuv420p",
         "-preset", "fast",
-        "-crf", "23",
+        "-crf", "20",
         "-c:a", "aac",
         "-b:a", "128k",
         "-movflags", "+faststart",
         output_path,
-    ]
+    ])
 
     try:
         subprocess.run(cmd, check=True, capture_output=True, timeout=300)

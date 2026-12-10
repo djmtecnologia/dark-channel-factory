@@ -1,14 +1,60 @@
-# Environments
+# ============================================================
+# Dark Channel Factory — .gitignore (Hardened v2.7.6)
+# ============================================================
+
+# Environments & Secrets (NEVER commit real credentials)
 .env
-.env.local
-.env.*.local
-.venv
+.env.*
+!.env.example
+!.env.homolog.example
+credentials/
+credentials/*.json
+client_secret*.json
+token_*.json
+*_token.json
+youtube_token.json
+*credentials*.json
+*service_account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+*.der
+*.jks
+*.keystore
+*.cookie
+*.cookies
+*.session
+*.session-journal
+quota_tracker.json
+
+# Virtual environments
+.venv/
+.venv_homolog/
 env/
 venv/
 ENV/
+venv_clonagem/
+
+# Logs, Backups & Local Databases
 *.log
-output/logs/
+*.log.*
+*.bak
+*.backup
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+app_data/
+homolog_data/
 output/
+output/logs/
 bin/
 
 # Python
@@ -32,27 +78,36 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
+.pytest_cache/
 
 # Vercel
 .vercel
 
-# Local Worker temp/output
-output/
+# Local Worker temp/output & Browser Profiles
 temp/
-credentials/*.json
+tmp/
+*.tmp
 *.mp4
 *.mp3
+*.wav
 videos_finais/
 assets_cache/
 chrome_profiles/
+bot_profile/
+browser_profiles/
+sessions/
+user_data/
 playwright_error_*.png
+debug_editor_*.png
 
 # IDEs
 .vscode/
 .idea/
+.cursor/
 *.swp
 *.swo
 
+# Archives & Model Weights
 *.zip
 *.pt
 *.pth

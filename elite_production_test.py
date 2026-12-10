@@ -7,12 +7,8 @@ import json
 import warnings
 from uuid import uuid4
 from datetime import datetime, timezone, timedelta
-from sqlmodel import Session, create_engine, select, SQLModel
-from cloud_hub.models import Channel, VideoJob, ViralTheme, Tenant
-from cloud_hub.core.copywriter import run_copywriter_phase
-from viral_scout import ViralScout
-from dotenv import load_dotenv
-import desktop_node  # Importado no topo para acesso global (upload_queue)
+
+from shared.env_loader import load_environment
 
 # 1. SUPRESSÃO DE AVISOS (Limpeza de Log)
 try:
@@ -20,7 +16,13 @@ try:
     warnings.filterwarnings("ignore", category=DependencyWarning)
 except: pass
 
-load_dotenv()
+load_environment()
+
+from sqlmodel import Session, create_engine, select, SQLModel
+from cloud_hub.models import Channel, VideoJob, ViralTheme, Tenant
+from cloud_hub.core.copywriter import run_copywriter_phase
+from viral_scout import ViralScout
+import desktop_node  # Importado no topo para acesso global (upload_queue)
 
 # 2. CONFIGURAÇÃO DE BANCO DE DADOS (Resiliência com Fallback SQLite)
 def get_resilient_engine():

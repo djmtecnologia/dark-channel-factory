@@ -10,12 +10,10 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from shared.logger import get_logger
 
-load_dotenv()
 logger = get_logger(__name__)
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "")

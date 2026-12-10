@@ -333,7 +333,7 @@ def test_10_terminate_process_failure_during_abort():
 
     assert res.ok is False
     assert res.error.aborted_cleanly is False
-    assert sorted(api.closed_handles) == [1001, 2001, 3001]
+    assert sorted(api.closed_handles) == [1001]
 
 
 def test_11_terminate_job_object_failure():
@@ -485,7 +485,7 @@ def test_audit_abort_wait_timeout_returns_aborted_cleanly_false():
     assert res.ok is False
     assert res.error is not None
     assert res.error.aborted_cleanly is False
-    assert sorted(api.closed_handles) == [1001, 2001, 3001]
+    assert sorted(api.closed_handles) == [1001]
 
 
 def test_audit_abort_wait_failed_returns_aborted_cleanly_false():
@@ -498,7 +498,7 @@ def test_audit_abort_wait_failed_returns_aborted_cleanly_false():
     assert res.ok is False
     assert res.error is not None
     assert res.error.aborted_cleanly is False
-    assert sorted(api.closed_handles) == [1001, 2001, 3001]
+    assert sorted(api.closed_handles) == [1001]
 
 
 def test_audit_abort_terminate_fails_and_process_still_alive():

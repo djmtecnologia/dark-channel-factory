@@ -7,8 +7,6 @@ from __future__ import annotations
 import json
 from uuid import UUID, uuid4
 
-from dotenv import load_dotenv
-
 from agents.scout_miner.prompts import (
     DEEP_DIVE_ADDENDUM,
     SCOUT_SYSTEM_PROMPT,
@@ -21,7 +19,6 @@ from shared.logger import get_logger
 from shared.llm_client import get_llm_client
 from shared.models import NicheData, Niche
 
-load_dotenv()
 logger = get_logger(__name__)
 
 

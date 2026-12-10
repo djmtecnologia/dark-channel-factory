@@ -1,9 +1,6 @@
 import os
 import json
 import requests
-from dotenv import load_dotenv
-
-load_dotenv()
 
 MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY")
 
@@ -61,6 +58,8 @@ class ViralScriptFactory:
             return None
 
 if __name__ == "__main__":
+    from shared.env_loader import load_environment
+    load_environment()
     # Teste rapido para o canal dos EUA
     with open("viral_briefing.json", "r", encoding="utf-8") as f:
         brief = json.load(f)

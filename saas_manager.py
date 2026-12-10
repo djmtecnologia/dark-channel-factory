@@ -16,9 +16,6 @@ import sys
 import time
 import requests
 from datetime import datetime, timedelta
-from dotenv import load_dotenv
-
-load_dotenv()
 
 # Configurações do SaaS
 CLIENT_ID = os.getenv("CLIENT_ID", "anonymous_tenant")
@@ -118,6 +115,8 @@ def block_screen(message):
     sys.exit(1)
 
 if __name__ == "__main__":
+    from shared.env_loader import load_environment
+    load_environment()
     # Teste de execução
     status, msg = check_access()
     if not status:

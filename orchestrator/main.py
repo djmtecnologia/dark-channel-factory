@@ -16,9 +16,12 @@ import time
 from datetime import datetime
 from uuid import uuid4
 
+from shared.env_loader import load_environment
+
+load_environment()
+
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
-from dotenv import load_dotenv
 from rich.panel import Panel
 from rich.table import Table
 
@@ -30,7 +33,6 @@ from orchestrator.queue_manager import (
 )
 from shared.logger import console, get_logger, setup_logging
 
-load_dotenv()
 setup_logging()
 logger = get_logger(__name__)
 

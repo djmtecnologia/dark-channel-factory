@@ -4,9 +4,7 @@ import requests
 from typing import List, Dict, Any, Optional
 from openai import OpenAI
 from shared.logger import get_logger
-from dotenv import load_dotenv
 
-load_dotenv()
 logger = get_logger(__name__)
 
 class LLMResponse:

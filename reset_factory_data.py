@@ -1,9 +1,10 @@
 import os
+from shared.env_loader import load_environment
+
+load_environment()
+
 from sqlmodel import Session, create_engine, select, delete
 from cloud_hub.models import VideoJob, PerformanceLog, ViralTheme
-from dotenv import load_dotenv
-
-load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL")
 engine = create_engine(DATABASE_URL)
 

@@ -8,13 +8,10 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from dotenv import load_dotenv
-
 from shared.llm_client import get_llm_client
 from shared.logger import get_logger
 from shared.models_v2 import LearningInsight, WinningPattern
 
-load_dotenv()
 logger = get_logger(__name__)
 
 SYSTEM_PROMPT = """You are a data scientist specialized in YouTube channel growth analytics.

@@ -1,23 +1,37 @@
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import os
 import secrets
-from uuid import UUID, uuid4
 from typing import List, Optional
-from datetime import datetime, timezone
+from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, Request, Form, Response
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
-from sqlmodel import Session, create_engine, select, SQLModel
-from dotenv import load_dotenv
+from shared.env_loader import load_environment
+
+load_environment()
+
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from fastapi import FastAPI, Depends, HTTPException, BackgroundTasks, Request, Form, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.templating import Jinja2Templates
+from sqlmodel import Session, create_engine, select, SQLModel
 
-from cloud_hub.models import Tenant, Channel, VideoJob, AffiliateProduct, PerformanceLog
+from cloud_hub.models import Tenant, Channel, VideoJob, VideoJobAttempt, WorkerNode, AffiliateProduct, PerformanceLog
 from cloud_hub.core.intelligence import run_scout_phase, run_viral_score_phase
 from cloud_hub.core.copywriter import run_copywriter_phase
-
-from contextlib import asynccontextmanager
+from cloud_hub.core.job_lifecycle import (
+    JobLifecycleError,
+    JobState,
+    approve_job_for_publish,
+    authenticate_worker,
+    cancel_job_atomic,
+    claim_next_job_atomic,
+    recover_abandoned_jobs,
+    renew_attempt_heartbeat,
+    resolve_upload_unknown_with_watchdog_and_reconciliation,
+    transition_job_state_fenced,
+)
 
 # =============================================================================
 # 1. HASHING DE SENHAS (ARGON2ID) E BOOTSTRAP ADMINISTRATIVO CONTROLADO
@@ -139,27 +153,42 @@ app = FastAPI(
 # =============================================================================
 # 1. CONFIGURAÇÕES INICIAIS E BANCO DE DADOS
 # =============================================================================
-load_dotenv()
-
 DATABASE_URL = os.getenv("DATABASE_URL")
-if DATABASE_URL and "sslmode=" not in DATABASE_URL:
+if (
+    DATABASE_URL
+    and DATABASE_URL.startswith(("postgres://", "postgresql://"))
+    and "sslmode=" not in DATABASE_URL
+):
     separator = "&" if "?" in DATABASE_URL else "?"
     DATABASE_URL += f"{separator}sslmode=require"
 
 def create_resilient_engine():
+    is_homolog = os.getenv("FACTORY_ENV", "").strip().lower() in {"homologation", "homolog"}
     if DATABASE_URL:
         try:
             eng = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=300)
             with eng.connect() as conn:
                 pass
+            from migrate_db import migrate
+            migrate(eng)
             return eng
         except Exception as exc:
+            if is_homolog:
+                raise
             print(f"⚠️ [CloudHub] Banco de dados remoto indisponível ({exc}). Ativando fallback para SQLite local...")
-    
-    sqlite_path = os.path.abspath("output/logs/factory.db")
+
+    if is_homolog:
+        raise RuntimeError("DATABASE_URL obrigatória e válida em modo homologation (fallback silencioso proibido).")
+
+    if os.getenv("VERCEL"):
+        sqlite_path = "/tmp/factory.db"
+    else:
+        sqlite_path = os.path.abspath(os.getenv("SQLITE_PATH", "output/logs/factory.db"))
     os.makedirs(os.path.dirname(sqlite_path), exist_ok=True)
     eng = create_engine(f"sqlite:///{sqlite_path}", connect_args={"check_same_thread": False})
     SQLModel.metadata.create_all(eng)
+    from migrate_db import migrate
+    migrate(eng)
     return eng
 
 engine = create_resilient_engine()
@@ -327,28 +356,21 @@ def health_check():
 # =============================================================================
 
 @app.post("/admin/init-super-admin", tags=["Admin"])
-def init_super_admin(session: Session = Depends(get_session)):
-    """Cria o Super Admin (Derik) se não existir."""
-    existing = session.exec(select(Tenant).where(Tenant.email == "derikmoretti@gmail.com")).first()
-    if existing:
-        return {"msg": "Super Admin already exists", "tenant_id": existing.id}
-    
-    super_admin = Tenant(
-        name="Derik Moretti (Super Admin)",
-        email="derikmoretti@gmail.com",
-        plan_type="enterprise",
-        credits_balance=999999,
-        auto_approve_content=True
-    )
-    session.add(super_admin)
-    session.commit()
-    session.refresh(super_admin)
-    return {"msg": "Super Admin created", "tenant_id": super_admin.id}
+def init_super_admin(
+    _admin_user: str = Depends(authenticate_admin),
+    session: Session = Depends(get_session),
+):
+    """Executa bootstrap administrativo controlado (sem e-mail fixo hardcoded)."""
+    created = _run_admin_bootstrap(session)
+    return {"status": "ok", "bootstrapped": created}
 
 
 @app.get("/admin/all-jobs", tags=["Admin"])
-def get_all_jobs(session: Session = Depends(get_session)):
-    """Acesso total: Super Admin visualiza TODOS os jobs de todos os tenants."""
+def get_all_jobs(
+    _admin_user: str = Depends(authenticate_admin),
+    session: Session = Depends(get_session),
+):
+    """Acesso administrativo autenticado aos jobs."""
     jobs = session.exec(select(VideoJob)).all()
     return jobs
 
@@ -505,8 +527,7 @@ def create_video_job(
     if not channel:
         raise HTTPException(status_code=404, detail="Canal não encontrado")
 
-    is_super_admin = (tenant.email == "derikmoretti@gmail.com")
-    if channel.tenant_id != tenant.id and not is_super_admin:
+    if channel.tenant_id != tenant.id:
         raise HTTPException(
             status_code=403,
             detail="Não autorizado: o canal especificado não pertence à sua organização"
@@ -671,61 +692,320 @@ def validate_and_clone_video(job_id: UUID, session: Session = Depends(get_sessio
 
 
 # =============================================================================
-# 8. INTERFACE COM O WORKER LOCAL E CRONS
+# 8. INTERFACE COM O WORKER LOCAL, LIFECYCLE, ATOMIC CLAIM, LEASE & FENCING
 # =============================================================================
 
-@app.get("/worker/next-job/{market_region}", tags=["Worker"])
-def get_next_job(market_region: str, session: Session = Depends(get_session)):
-    # ✅ A SOLUÇÃO (Join explícito)
-    statement = (
-    select(VideoJob)
-    .join(Channel, VideoJob.channel_id == Channel.id)
-    .join(Tenant, Channel.tenant_id == Tenant.id)
-    .where(
-        Tenant.region == market_region,
-        VideoJob.status.in_(["DRAFTED", "APPROVED", "READY_FOR_EDIT"])
-       )
-    )
-    
-    job = session.exec(statement).first()
-    
-    if not job:
-        statement = select(VideoJob).where(
-            VideoJob.status.in_(["DRAFTED", "APPROVED", "READY_FOR_EDIT"])
-        ).join(Tenant).where(Tenant.email == "derikmoretti@gmail.com").limit(1)
-        job = session.exec(statement).first()
+def _extract_worker_token(request: Request) -> Optional[str]:
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return (request.headers.get("X-Worker-Token") or "").strip() or None
 
-    if not job:
-        return {"status": "idle", "msg": "No jobs ready for rendering"}
-    
-    return {
-        "job_id": job.id,
-        "niche": job.channel.niche,
-        "language": job.channel.language,
-        "script_data": job.script_data,
-        "thumbnail_data": job.thumbnail_data,
-        "injected_url": job.injected_affiliate_url,
-        "scheduled_at": job.scheduled_at.isoformat() if job.scheduled_at else None,
-        "video_type": job.video_type,
-        "production_profile": getattr(job, "production_profile", None),
-    }
+
+def get_current_worker(request: Request, session: Session = Depends(get_session)) -> WorkerNode:
+    """
+    Autentica o worker a partir dos headers X-Worker-ID e Authorization: Bearer <token> (ou X-Worker-Token).
+    A autorização de tenant e canal deriva exclusivamente da identidade autenticada no servidor.
+    """
+    worker_id = (request.headers.get("X-Worker-ID") or "").strip() or None
+    raw_token = _extract_worker_token(request)
+    try:
+        return authenticate_worker(session, worker_id=worker_id, raw_token=raw_token)
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+class WorkerHeartbeatRequest(BaseModel):
+    job_id: UUID
+    attempt_id: UUID
+    fencing_token: int
+    tenant_id: Optional[UUID] = None
+    channel_id: Optional[UUID] = None
+
+
+class WorkerStatusUpdateRequest(BaseModel):
+    job_id: Optional[UUID] = None
+    attempt_id: UUID
+    fencing_token: int
+    status: str
+    error: Optional[str] = None
+    published_url: Optional[str] = None
+    execution_id: Optional[str] = None
+    tenant_id: Optional[UUID] = None
+    channel_id: Optional[UUID] = None
+
+
+class JobCancelRequest(BaseModel):
+    reason: Optional[str] = "Cancelled by operator"
+
+
+class UploadUnknownResolutionRequest(BaseModel):
+    attempt_id: UUID
+    fencing_token: int
+    termination_verification: str
+    reconciliation_status: str
+    published_url: Optional[str] = None
+    execution_id: Optional[str] = None
+
+
+def _is_worker_multi_region_authorized(worker: WorkerNode) -> bool:
+    """
+    Verifica no servidor se um worker sem vínculo de canal único (channel_id is None)
+    está explicitamente autorizado para escopo multi-região via MULTI_REGION_WORKER_IDS.
+    """
+    if worker.channel_id is not None:
+        return False
+    raw = (os.getenv("MULTI_REGION_WORKER_IDS") or "").strip()
+    if not raw:
+        return False
+    allowed_ids = {item.strip() for item in raw.split(",") if item.strip()}
+    return worker.worker_id in allowed_ids or "*" in allowed_ids
+
+
+def _execute_worker_claim(
+    *,
+    worker: WorkerNode,
+    session: Session,
+    channel_id: Optional[UUID] = None,
+    tenant_id: Optional[UUID] = None,
+    market_region: Optional[str] = None,
+    phase: str = "RENDER",
+):
+    try:
+        claimed = claim_next_job_atomic(
+            session,
+            worker=worker,
+            requested_channel_id=channel_id,
+            requested_tenant_id=tenant_id,
+            requested_market_region=market_region,
+            allow_multi_region=_is_worker_multi_region_authorized(worker),
+            claim_phase=phase,
+        )
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    if not claimed:
+        return {"status": "idle", "msg": "No jobs ready for processing"}
+    return claimed.to_api_dict()
+
+
+@app.post("/worker/next-job", tags=["Worker"])
+@app.get("/worker/next-job", tags=["Worker"])
+def get_next_job_root(
+    channel_id: Optional[UUID] = None,
+    tenant_id: Optional[UUID] = None,
+    market_region: Optional[str] = None,
+    phase: str = "RENDER",
+    worker: WorkerNode = Depends(get_current_worker),
+    session: Session = Depends(get_session),
+):
+    """
+    Aquisição atômica de job com autenticação obrigatória de worker.
+    Nunca confia em tenant_id/channel_id/market_region do cliente sem validar contra o WorkerNode autenticado.
+    Nunca utiliza fallback de e-mail fixo.
+    """
+    return _execute_worker_claim(
+        worker=worker,
+        session=session,
+        channel_id=channel_id,
+        tenant_id=tenant_id,
+        market_region=market_region,
+        phase=phase,
+    )
+
+
+@app.post("/worker/next-job/{market_region}", tags=["Worker"])
+@app.get("/worker/next-job/{market_region}", tags=["Worker"])
+def get_next_job(
+    market_region: str,
+    channel_id: Optional[UUID] = None,
+    tenant_id: Optional[UUID] = None,
+    phase: str = "RENDER",
+    worker: WorkerNode = Depends(get_current_worker),
+    session: Session = Depends(get_session),
+):
+    """
+    Endpoint compatível com rota regionalizada `/worker/next-job/{market_region}`,
+    exigindo worker autenticado, normalização e validação de market_region no servidor,
+    claim atômico e sem qualquer fallback global de tenant.
+    """
+    return _execute_worker_claim(
+        worker=worker,
+        session=session,
+        channel_id=channel_id,
+        tenant_id=tenant_id,
+        market_region=market_region,
+        phase=phase,
+    )
+
+
+@app.post("/worker/heartbeat/{job_id}", tags=["Worker"])
+@app.post("/worker/heartbeat", tags=["Worker"])
+def worker_heartbeat(
+    payload: WorkerHeartbeatRequest,
+    job_id: Optional[UUID] = None,
+    worker: WorkerNode = Depends(get_current_worker),
+    session: Session = Depends(get_session),
+):
+    target_job_id = job_id or payload.job_id
+    if job_id is not None and payload.job_id != job_id:
+        raise HTTPException(status_code=400, detail="Divergência de job_id entre rota e payload")
+    if payload.tenant_id is not None and payload.tenant_id != worker.tenant_id:
+        raise HTTPException(status_code=403, detail="Não autorizado: tenant_id divergente do worker autenticado")
+    if payload.channel_id is not None and worker.channel_id is not None and payload.channel_id != worker.channel_id:
+        raise HTTPException(status_code=403, detail="Não autorizado: channel_id fora do escopo do worker")
+
+    try:
+        return renew_attempt_heartbeat(
+            session,
+            worker=worker,
+            job_id=target_job_id,
+            attempt_id=payload.attempt_id,
+            fencing_token=payload.fencing_token,
+        )
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
 
 @app.post("/worker/report-status/{job_id}", tags=["Worker"])
-def report_status(job_id: UUID, status: str, error: Optional[str] = None, session: Session = Depends(get_session)):
+def report_status(
+    job_id: UUID,
+    status: Optional[str] = None,
+    attempt_id: Optional[UUID] = None,
+    fencing_token: Optional[int] = None,
+    error: Optional[str] = None,
+    published_url: Optional[str] = None,
+    tenant_id: Optional[UUID] = None,
+    channel_id: Optional[UUID] = None,
+    payload: Optional[WorkerStatusUpdateRequest] = None,
+    worker: WorkerNode = Depends(get_current_worker),
+    session: Session = Depends(get_session),
+):
+    eff_status = (payload.status if payload else status) or ""
+    eff_attempt_id = (payload.attempt_id if payload else attempt_id)
+    eff_fencing = (payload.fencing_token if payload else fencing_token)
+    eff_error = (payload.error if (payload and payload.error is not None) else error)
+    eff_pub_url = (payload.published_url if (payload and payload.published_url is not None) else published_url)
+    eff_exec_id = payload.execution_id if payload else None
+    eff_tenant_id = payload.tenant_id if (payload and payload.tenant_id is not None) else tenant_id
+    eff_channel_id = payload.channel_id if (payload and payload.channel_id is not None) else channel_id
+
+    if payload and payload.job_id is not None and payload.job_id != job_id:
+        raise HTTPException(status_code=400, detail="Divergência de job_id entre rota e payload")
+    if eff_tenant_id is not None and eff_tenant_id != worker.tenant_id:
+        raise HTTPException(status_code=403, detail="Não autorizado: tenant_id divergente do worker autenticado")
+    if eff_channel_id is not None and worker.channel_id is not None and eff_channel_id != worker.channel_id:
+        raise HTTPException(status_code=403, detail="Não autorizado: channel_id fora do escopo do worker")
+    if eff_attempt_id is None or eff_fencing is None:
+        raise HTTPException(status_code=409, detail="attempt_id e fencing_token são obrigatórios para atualizar status")
+
+    try:
+        job_check = session.get(VideoJob, job_id)
+        if job_check and eff_channel_id is not None and job_check.channel_id != eff_channel_id:
+            raise HTTPException(status_code=403, detail="Não autorizado: channel_id não corresponde ao job")
+
+        return transition_job_state_fenced(
+            session,
+            worker=worker,
+            job_id=job_id,
+            attempt_id=eff_attempt_id,
+            fencing_token=eff_fencing,
+            target_status=eff_status,
+            error_message=eff_error,
+            published_url=eff_pub_url,
+            execution_id=eff_exec_id,
+        )
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.post("/worker/job-status", tags=["Worker"])
+def report_job_status_body(
+    payload: WorkerStatusUpdateRequest,
+    worker: WorkerNode = Depends(get_current_worker),
+    session: Session = Depends(get_session),
+):
+    if payload.job_id is None:
+        raise HTTPException(status_code=400, detail="job_id é obrigatório em /worker/job-status")
+    return report_status(
+        job_id=payload.job_id,
+        payload=payload,
+        worker=worker,
+        session=session,
+    )
+
+
+@app.post("/jobs/{job_id}/approve-publish", tags=["Jobs"])
+def approve_publish_endpoint(
+    job_id: UUID,
+    tenant: Tenant = Depends(get_current_tenant),
+    session: Session = Depends(get_session),
+):
+    try:
+        return approve_job_for_publish(session, job_id=job_id, tenant_id=tenant.id)
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.post("/jobs/{job_id}/cancel", tags=["Jobs"])
+def cancel_job_endpoint(
+    job_id: UUID,
+    payload: Optional[JobCancelRequest] = None,
+    tenant: Tenant = Depends(get_current_tenant),
+    session: Session = Depends(get_session),
+):
+    try:
+        return cancel_job_atomic(
+            session,
+            job_id=job_id,
+            tenant_id=tenant.id,
+            reason=(payload.reason if payload else "Cancelled by user"),
+        )
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.post("/admin/recover-abandoned-jobs", tags=["Admin"])
+def trigger_recover_abandoned_jobs(
+    _admin_user: str = Depends(authenticate_admin),
+    session: Session = Depends(get_session),
+):
+    return recover_abandoned_jobs(session)
+
+
+@app.post("/jobs/{job_id}/resolve-upload-unknown", tags=["Jobs"])
+def resolve_upload_unknown_endpoint(
+    job_id: UUID,
+    payload: UploadUnknownResolutionRequest,
+    tenant: Tenant = Depends(get_current_tenant),
+    session: Session = Depends(get_session),
+):
     job = session.get(VideoJob, job_id)
     if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    
-    job.status = status
-    if error:
-        job.error_message = error
-    job.updated_at = datetime.now(timezone.utc)
-    
-    session.commit()
-    return {"status": "ok"}
+        raise HTTPException(status_code=404, detail="Job não encontrado")
+    channel = session.get(Channel, job.channel_id)
+    if not channel or channel.tenant_id != tenant.id:
+        raise HTTPException(status_code=403, detail="Não autorizado: job pertence a outro tenant")
+    try:
+        return resolve_upload_unknown_with_watchdog_and_reconciliation(
+            session,
+            job_id=job_id,
+            attempt_id=payload.attempt_id,
+            fencing_token=payload.fencing_token,
+            termination_verification=payload.termination_verification,
+            reconciliation_status=payload.reconciliation_status,
+            published_url=payload.published_url,
+            execution_id=payload.execution_id,
+        )
+    except JobLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
 
 @app.get("/api/cron/trigger-master", tags=["Cron"])
-def cron_trigger_master(session: Session = Depends(get_session)):
+def cron_trigger_master(
+    _admin_user: str = Depends(authenticate_admin),
+    session: Session = Depends(get_session),
+):
     master_channel = session.exec(
         select(Channel).where(
             Channel.niche == "AI + Money + Stories",
@@ -738,9 +1018,8 @@ def cron_trigger_master(session: Session = Depends(get_session)):
         return {"status": "error", "message": "Canal Master (Inglês) não encontrado."}
 
     new_job = VideoJob(
-        tenant_id=master_channel.tenant_id,
         channel_id=master_channel.id,
-        status="DRAFTED",
+        status=JobState.QUEUED.value,
         is_master=True,
         target_language="en-US",
         topic="AI Money automation ideas"

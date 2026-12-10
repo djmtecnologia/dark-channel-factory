@@ -1,0 +1,28 @@
+{
+  "video_path": "PHASE_3_FULL/output/dcf_ia_trabalho_12min.mp4",
+  "file_size_bytes": 377052906,
+  "duration_s": 617.0,
+  "duration_formatted": "00:10:17.00",
+  "video_stream": {
+    "codec": "h264",
+    "profile": "High",
+    "resolution": "1920x1080",
+    "aspect_ratio": "16:9",
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "30/1",
+    "avg_frame_rate": "30/1",
+    "bitrate_bps": 4771511,
+    "duration_s": 617.0
+  },
+  "audio_stream": {
+    "codec": "aac",
+    "profile": "LC",
+    "sample_rate_hz": 22050,
+    "channels": 1,
+    "bitrate_bps": 110786,
+    "duration_s": 616.954014
+  },
+  "av_sync_delta_s": 0.046,
+  "ffmpeg_full_decode_errors_bytes": 0,
+  "container_integrity": "PASS"
+}

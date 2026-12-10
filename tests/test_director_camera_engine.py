@@ -164,6 +164,7 @@ def test_desktop_node_assemble_production_applies_director_camera_and_preserves_
         return Res()
 
     with patch.object(desktop_node, "OUTPUT_DIR", str(tmp_path)), \
+         patch.object(desktop_node, "run_monitored_subprocess", side_effect=fake_run), \
          patch("subprocess.run", side_effect=fake_run):
         job_data_dir = {"_scene_directions": directions, "_scene_visual_cues": [[], []]}
         desktop_node.assemble_production(

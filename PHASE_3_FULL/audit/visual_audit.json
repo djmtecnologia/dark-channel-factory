@@ -1,0 +1,23 @@
+{
+  "frames_extracted": 60,
+  "frames_inspected_individually": [
+    "frame_01.jpg",
+    "frame_30.jpg",
+    "frame_60.jpg",
+    "contact_sheet_60_frames.jpg"
+  ],
+  "total_scenes": 90,
+  "distinct_assets": 90,
+  "repeated_urls": 0,
+  "procedural_cards": 0,
+  "black_bars_detected": false,
+  "subtitles": {
+    "color": "#FFFF00",
+    "font": "Arial Bold",
+    "size_px": 52,
+    "outline_px": 4,
+    "margin_v_px": 80,
+    "legibility": "Alta em fundos claros e escuros",
+    "cut_words_observed": false
+  }
+}

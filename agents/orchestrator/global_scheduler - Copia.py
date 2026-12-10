@@ -3,9 +3,6 @@ from datetime import datetime, time, timedelta, timezone
 from typing import List
 from sqlmodel import Session, create_engine, select
 from cloud_hub.models import Channel, VideoJob, ViralTheme
-from dotenv import load_dotenv
-
-load_dotenv()
 
 # Janelas de Postagem (3 Longos + 9 Shorts por Canal)
 POST_WINDOWS = {

@@ -10,10 +10,6 @@ import shutil
 from pathlib import Path
 from uuid import UUID
 
-from dotenv import load_dotenv
-
-load_dotenv()
-
 VIDEOS_DIR = Path(os.getenv("VIDEOS_DIR", "output/videos"))
 THUMBNAILS_DIR = Path(os.getenv("THUMBNAILS_DIR", "output/thumbnails"))
 AUDIO_DIR = Path(os.getenv("AUDIO_DIR", "output/audio"))

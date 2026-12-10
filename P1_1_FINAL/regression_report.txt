@@ -1,0 +1,8 @@
+DARK CHANNEL FACTORY — REGRESSION REPORT (P1.1)
+Command: python -m pytest tests/unit/test_personal_mode_p1.py tests/unit/test_personal_mode_p11.py tests/unit/test_personal_mode_p12.py tests/unit/test_audiovisual_p1.py tests/unit/test_visual_p11.py tests/unit/test_p11_homologation_fixes.py -q
+Python: 3.13.7
+Result: 52 passed in 41.44s
+Collected: 52
+Passed: 52
+Failed: 0
+Skipped: 0
