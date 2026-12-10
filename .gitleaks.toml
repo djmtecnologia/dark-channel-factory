@@ -1,0 +1,8 @@
+title = "Dark Channel Factory gitleaks"
+[extend]
+useDefault = true
+[[rules]]
+id = "dcf-oauth-client-secret-file"
+description = "OAuth client_secret / token JSON must never be committed"
+regex = '''(?i)(client_secret|refresh_token|youtube_token)'''
+path = '''(?i)(client_secret.*\.json|token_.*\.json|.*_token\.json|bot_profile/)'''

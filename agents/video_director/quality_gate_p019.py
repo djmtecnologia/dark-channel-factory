@@ -87,6 +87,9 @@ def evaluate_p019_quality_gate(
     max_static_scene_duration_s: Optional[float] = None,
     actual_rendered_frame_match: bool = True,
     actual_asset_content_verified: bool = True,
+    scene_integrity_report: Optional[Dict[str, Any]] = None,
+    require_scene_integrity: bool = False,
+    final_mp4_audio_report: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Avalia o piloto P0.19.1 com inspeção real do MP4 e bloqueio rigoroso."""
     blocking_issues: List[str] = []
@@ -149,6 +152,19 @@ def evaluate_p019_quality_gate(
         blocking_issues.append("actual_rendered_frame_match=False: frames renderizados divergem do planejamento.")
     if not actual_asset_content_verified:
         blocking_issues.append("actual_asset_content_verified=False: conteúdo real dos ativos não verificado.")
+    # P0.19.6: veto por cena do pós-render (roteiro x frames do MP4 final)
+    if require_scene_integrity and scene_integrity_report is None:
+        blocking_issues.append("scene_integrity_report ausente: integridade visual pós-render não verificada.")
+    if scene_integrity_report is not None and not scene_integrity_report.get("approved", False):
+        vetoed = scene_integrity_report.get("vetoed_scenes", [])
+        blocking_issues.append(f"scene_integrity_veto: cenas bloqueadas {vetoed} (veto por cena, sem média).")
+    # P0.19.6: áudio oficial só do MP4 final; intermediário não aprova nem bloqueia
+    if final_mp4_audio_report is not None:
+        if final_mp4_audio_report.get("source") != "final_mp4":
+            blocking_issues.append("audio_report_source_invalida: relatório de áudio deve medir o MP4 final.")
+        final_tp = final_mp4_audio_report.get("true_peak_dbtp")
+        if final_tp is not None and float(final_tp) > -1.0:
+            blocking_issues.append(f"final_mp4_true_peak_dbtp={final_tp} acima do limite seguro (-1.0 dBTP).")
     if transition_sfx_audibility != "VERIFIED":
         blocking_issues.append(f"transition_sfx_audibility={transition_sfx_audibility}")
     if transition_sfx_alignment != "VERIFIED":
@@ -208,6 +224,8 @@ def evaluate_p019_quality_gate(
             "estimated_editorial_quality": estimated_editorial_quality,
             "real_retention": "NOT_PUBLISHED_YET",
         },
+        "scene_integrity_report": scene_integrity_report,
+        "final_mp4_audio_report": final_mp4_audio_report,
         "mandatory_metrics": {
             **numeric_checks,
             "actual_video_resolution": res,
@@ -227,4 +245,144 @@ def evaluate_p019_quality_gate(
             "asset_visual_identity_verified": asset_visual_identity_verified,
             "historical_context_verified": historical_context_verified,
         },
+    }
+
+
+# ---------------------------------------------------------------------------
+# Sprint P0.19.6 — Quality Gate pós-render: roteiro x frames do MP4 final,
+# veto por cena (não média) com evidência visual, e áudio medido SÓ no MP4.
+# ---------------------------------------------------------------------------
+import re as _re
+
+
+def extract_scene_frames(mp4_path: Path, scenes: List[Dict[str, Any]],
+                         out_dir: Path) -> Dict[str, List[Path]]:
+    """Extrai frames início/meio/fim de cada cena do MP4 FINAL renderizado."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    result: Dict[str, List[Path]] = {}
+    for scene in scenes:
+        scene_id = str(scene.get("scene_id", "scene"))
+        start = float(scene.get("start_s", 0.0)); end = float(scene.get("end_s", start))
+        stamps = [start + 0.05, (start + end) / 2.0, max(start, end - 0.05)]
+        frames: List[Path] = []
+        for idx, ts in enumerate(stamps):
+            out = out_dir / f"{scene_id}_final_{idx}.jpg"
+            proc = subprocess.run(
+                ["ffmpeg", "-y", "-v", "quiet", "-ss", f"{ts:.2f}", "-i", str(mp4_path),
+                 "-frames:v", "1", "-q:v", "3", str(out)],
+                capture_output=True, text=True, check=False)
+            if proc.returncode == 0 and out.exists():
+                frames.append(out)
+        result[scene_id] = frames
+    return result
+
+
+def evaluate_post_render_scene_integrity(
+    *,
+    mp4_path: Path,
+    scenes: List[Dict[str, Any]],
+    frame_classifier: Optional[Any] = None,
+    evidence_dir: Optional[Path] = None,
+    allow_illustrative: bool = False,
+) -> Dict[str, Any]:
+    """Compara roteiro/plano com os frames reais do MP4, cena a cena.
+
+    Veto por cena: uma cena incompatível bloqueia o vídeo mesmo com nota
+    geral alta. Sem classificador visual, cena histórica não é aprovada
+    como comprovada (fail-closed via asset_validator_p0193).
+    """
+    from agents.video_director.asset_validator_p0193 import (
+        detect_anachronisms, extract_narration_action_profile, score_action_match,
+    )
+    evidence_dir = evidence_dir or (mp4_path.parent / "p0196_evidence")
+    frames_by_scene = extract_scene_frames(mp4_path, scenes, evidence_dir)
+    scene_reports: List[Dict[str, Any]] = []
+    vetoed: List[str] = []
+    for scene in scenes:
+        scene_id = str(scene.get("scene_id", "scene"))
+        narration = str(scene.get("narration_excerpt", ""))
+        period = str(scene.get("historical_period", ""))
+        frames = frames_by_scene.get(scene_id, [])
+        report: Dict[str, Any] = {
+            "scene_id": scene_id, "narration_excerpt": narration,
+            "historical_period": period,
+            "planned_asset": scene.get("asset_path"),
+            "evidence_frames": [str(f) for f in frames],
+        }
+        if not frames:
+            report.update({"veredito": "rejeitado", "reason": "sem_frame_final_extraido"})
+            vetoed.append(scene_id); scene_reports.append(report); continue
+        if frame_classifier is None:
+            veredito = "ilustrativo" if allow_illustrative else "rejeitado"
+            report.update({"veredito": veredito,
+                           "reason": "sem_classificador_visual_frame_final_nao_comprovado",
+                           "requires_illustrative_label": veredito == "ilustrativo"})
+            if veredito == "rejeitado":
+                vetoed.append(scene_id)
+            scene_reports.append(report); continue
+        labels: List[str] = []; confidences: List[float] = []; evidence = []
+        for frame in frames:
+            res = frame_classifier(frame, {"scene_id": scene_id,
+                "narration_excerpt": narration, "historical_period": period}) or {}
+            frame_labels = [str(l) for l in res.get("labels", [])]
+            labels.extend(frame_labels)
+            confidences.append(float(res.get("confianca", res.get("confidence", 0.0)) or 0.0))
+            evidence.append({"frame": str(frame), "labels": frame_labels,
+                             "periodo_estimado": res.get("periodo_estimado"),
+                             "confianca": confidences[-1]})
+        profile = extract_narration_action_profile(narration, period)
+        anacronismos = detect_anachronisms(labels, period)
+        action = score_action_match(profile, labels)
+        report.update({"evidence": evidence, "anacronismos": anacronismos,
+                       "action_match": action,
+                       "confianca": round(min(confidences) if confidences else 0.0, 3)})
+        if anacronismos:
+            report.update({"veredito": "rejeitado", "reason": "anacronismo_no_mp4_final"})
+        elif not action["action_evidence"]:
+            report.update({"veredito": "rejeitado",
+                           "reason": "frame_final_sem_evidencia_da_acao_narrada"})
+        else:
+            report.update({"veredito": "aprovado", "reason": "roteiro_confere_com_mp4"})
+        if report["veredito"] == "rejeitado":
+            vetoed.append(scene_id)
+        scene_reports.append(report)
+    return {
+        "approved": not vetoed and bool(scene_reports),
+        "vetoed_scenes": vetoed,
+        "scene_reports": scene_reports,
+        "evidence_dir": str(evidence_dir),
+        "mp4_path": str(mp4_path),
+        "rule": "veto_por_cena_sem_media",
+    }
+
+
+def measure_final_mp4_audio(mp4_path: Path) -> Dict[str, Any]:
+    """Mede loudness/true peak SOMENTE do MP4 final (fonte única, P0.19.6)."""
+    proc = subprocess.run(
+        ["ffmpeg", "-i", str(mp4_path), "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True, text=True, check=False)
+    stderr = proc.stderr or ""
+    def _last(pattern: str) -> Optional[float]:
+        matches = _re.findall(pattern, stderr)
+        return float(matches[-1]) if matches else None
+    return {
+        "source": "final_mp4", "source_path": str(mp4_path),
+        "integrated_lufs": _last(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS"),
+        "true_peak_dbtp": _last(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS"),
+        "measured": proc.returncode == 0,
+    }
+
+
+def build_audio_report(mp4_path: Path,
+                       intermediate_report: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Relatório de áudio oficial: ignora medições intermediárias.
+
+    Corrige a divergência v11 (-0,3 dBTP intermediário vs -1,5 dBTP final):
+    todos os relatórios passam a usar a medição do MP4 final.
+    """
+    final = measure_final_mp4_audio(mp4_path)
+    return {
+        **final,
+        "intermediate_ignored": intermediate_report is not None,
+        "consistency_rule": "somente_mp4_final",
     }
