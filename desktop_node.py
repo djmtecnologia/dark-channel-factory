@@ -75,7 +75,23 @@ except ImportError:
 # 0. INICIALIZAÇÃO DE MODELOS E FILAS
 # ==========================================
 model_whisper = None
+_whisper_lock = threading.Lock()
 upload_queue = Queue()
+
+
+def _get_whisper_model():
+    """Carrega o Whisper uma única vez (thread-safe), sob demanda.
+
+    Necessário porque nem todo caminho passa por start_worker()/
+    _ensure_runtime_initialized() — ex.: Modo Elite por País (opção 12)
+    renderiza direto e encontrava model_whisper=None.
+    """
+    global model_whisper
+    if model_whisper is None:
+        with _whisper_lock:
+            if model_whisper is None:
+                model_whisper = _dm.load_whisper_model()
+    return model_whisper
 
 # Flag de segurança (Prompt 3): fila automática de upload DESABILITADA até homologação do Prompt 4
 UPLOAD_QUEUE_DISABLED_UNTIL_PROMPT_4 = True
@@ -93,7 +109,7 @@ def _ensure_runtime_initialized():
     log_file = open("factory_console.log", "a", encoding="utf-8")
     sys.stdout = Tee(sys.stdout, log_file)
     sys.stderr = Tee(sys.stderr, log_file)
-    model_whisper = _dm.load_whisper_model()
+    _get_whisper_model()  # não recarrega se o lazy-load já carregou
     _RUNTIME_INITIALIZED = True
 
 # ==========================================
@@ -1720,13 +1736,12 @@ def generate_quiz_frame(quiz_data, job_id, job_data=None):
         return None
 
 def generate_subtitles_locally(audio_path, job_id):
-    global model_whisper
-    if model_whisper is None:
-        model_whisper = _dm.load_whisper_model()
     print(f"📝 [WHISPER] Transcrevendo áudio...")
     srt_path = os.path.join(OUTPUT_DIR, f"subs_{job_id}.srt")
     try:
-        result = model_whisper.transcribe(audio_path, verbose=False, fp16=False)
+        # Dentro do try: se o load falhar (whisper ausente/download),
+        # retorna None como a falha de transcrição, sem derrubar o render.
+        result = _get_whisper_model().transcribe(audio_path, verbose=False, fp16=False)
         subs = SSAFile()
         for segment in result['segments']:
             start = int(segment['start'] * 1000)
