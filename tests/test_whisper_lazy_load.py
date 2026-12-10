@@ -62,3 +62,15 @@ def test_lazy_load_inside_try_before_transcribe():
     src, _ = _load_functions()
     fn_src = src[src.index("def generate_subtitles_locally"):]
     assert fn_src.index("try:") < fn_src.index("_get_whisper_model()") < fn_src.index(".transcribe(")
+
+
+def test_load_returning_none_raises_clear_error_and_subtitles_return_none():
+    ns = _namespace(lambda: None)
+    try:
+        ns["_get_whisper_model"]()
+    except RuntimeError as e:
+        assert "retornou None" in str(e)
+    else:
+        raise AssertionError("expected RuntimeError")
+    assert ns["model_whisper"] is None
+    assert ns["generate_subtitles_locally"]("audio.mp3", "job1") is None
