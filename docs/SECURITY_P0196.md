@@ -14,3 +14,6 @@ histórico git e indexados. Remoção não invalida nada.
 - .gitleaks.toml + workflow .github/workflows/gitleaks.yml (push/PR, histórico)
 - requirements.lock: pin das versões mínimas declaradas; regenerar com
   pip-compile no ambiente Windows de produção antes de travar deploy.
+- NOTA: .github/workflows/gitleaks.yml não subiu nesta sprint (403 da
+  integração GitHub sem permissão de workflows). Criar manualmente ou
+  conceder permissão; .gitleaks.toml já está no repo.
