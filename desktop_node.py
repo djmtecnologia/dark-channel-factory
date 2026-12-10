@@ -1720,6 +1720,9 @@ def generate_quiz_frame(quiz_data, job_id, job_data=None):
         return None
 
 def generate_subtitles_locally(audio_path, job_id):
+    global model_whisper
+    if model_whisper is None:
+        model_whisper = _dm.load_whisper_model()
     print(f"📝 [WHISPER] Transcrevendo áudio...")
     srt_path = os.path.join(OUTPUT_DIR, f"subs_{job_id}.srt")
     try:
