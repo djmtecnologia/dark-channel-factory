@@ -953,7 +953,7 @@ def generate_code_image(output_path, code_idx=0, is_short=False):
     from PIL import Image, ImageDraw, ImageFont
     import os
     w, h = (720, 1280) if is_short else (1280, 720)
-    img = Image.new("RGBA", (w, h), color=(10, 8, 19, 255))
+    img = Image.new("RGBA", (w, h), color=(34, 28, 62, 255))
     draw = ImageDraw.Draw(img)
     
     # Grade sutil
@@ -966,7 +966,7 @@ def generate_code_image(output_path, code_idx=0, is_short=False):
         
     # Barra superior editor
     bar_h = 40
-    draw.rectangle([(0, 0), (w, bar_h)], fill=(16, 12, 28, 255))
+    draw.rectangle([(0, 0), (w, bar_h)], fill=(44, 36, 78, 255))
     draw.ellipse([(15, 13), (27, 25)], fill=(255, 95, 87, 255))
     draw.ellipse([(35, 13), (47, 25)], fill=(254, 188, 46, 255))
     draw.ellipse([(55, 13), (67, 25)], fill=(40, 200, 64, 255))
@@ -1139,7 +1139,7 @@ def generate_flowchart_image(output_path, flow_idx=0, is_short=False):
     from PIL import Image, ImageDraw, ImageFont
     import os
     w, h = (720, 1280) if is_short else (1280, 720)
-    img = Image.new("RGBA", (w, h), color=(10, 8, 19, 255))
+    img = Image.new("RGBA", (w, h), color=(34, 28, 62, 255))
     draw = ImageDraw.Draw(img)
     
     # Grade de fundo
@@ -1152,7 +1152,7 @@ def generate_flowchart_image(output_path, flow_idx=0, is_short=False):
         
     # Barra superior
     bar_h = 40
-    draw.rectangle([(0, 0), (w, bar_h)], fill=(16, 12, 28, 255))
+    draw.rectangle([(0, 0), (w, bar_h)], fill=(44, 36, 78, 255))
     draw.ellipse([(15, 13), (27, 25)], fill=(255, 95, 87, 255))
     draw.ellipse([(35, 13), (47, 25)], fill=(254, 188, 46, 255))
     draw.ellipse([(55, 13), (67, 25)], fill=(40, 200, 64, 255))
@@ -1221,7 +1221,7 @@ def generate_flowchart_image(output_path, flow_idx=0, is_short=False):
         box_x = (w - box_w) // 2
         box_y = start_y + idx * (box_h + gap)
         
-        draw.rectangle([(box_x, box_y), (box_x + box_w, box_y + box_h)], fill=(20, 16, 36, 220), outline=step["color"], width=3)
+        draw.rectangle([(box_x, box_y), (box_x + box_w, box_y + box_h)], fill=(52, 44, 92, 220), outline=step["color"], width=3)
         draw.rectangle([(box_x - 1, box_y - 1), (box_x + box_w + 1, box_y + box_h + 1)], fill=None, outline=(*step["color"][:3], 100), width=1)
         
         draw.text((box_x + 15, box_y + 15), step["title"], fill=(255, 255, 255, 255), font=font_step_title)
@@ -1854,26 +1854,36 @@ def duplicate_subtitle_sidecar(video_path):
 
 
 def _frame_top_luma(video_path, at_sec):
-    """Luma média (0-255) dos 70% superiores do frame (exclui legenda)."""
+    """(YAVG, YMAX) dos 70% superiores do frame (exclui legenda).
+
+    YMAX distingue preto de verdade (sem conteúdo: média E pico baixos)
+    de cena escura com conteúdo (dashboard/código PIL: média ~10 mas
+    texto/gráficos brilhantes com pico alto) — só média vetava o segundo.
+    """
     cmd = [
         ffmpeg_exe, "-v", "info", "-ss", f"{at_sec:.2f}", "-i", video_path,
         "-frames:v", "1",
-        "-vf", "crop=iw:ih*0.7:0:0,signalstats,metadata=print:key=lavfi.signalstats.YAVG",
+        "-vf", "crop=iw:ih*0.7:0:0,signalstats,metadata=print",
         "-f", "null", "-",
     ]
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
     except Exception:
         return None
-    match = re.search(r"lavfi\.signalstats\.YAVG=([\d.]+)", res.stderr or "")
-    return float(match.group(1)) if match else None
+    err = res.stderr or ""
+    avg = re.search(r"lavfi\.signalstats\.YAVG=([\d.]+)", err)
+    if not avg:
+        return None
+    peak = re.search(r"lavfi\.signalstats\.YMAX=([\d.]+)", err)
+    return float(avg.group(1)), float(peak.group(1)) if peak else float(avg.group(1))
 
 
 def quality_gate_black_and_subtitle(video_path, duration_sec=None):
     """Veta vídeo com cenas pretas ou legenda duplicada (sidecar).
 
     Amostra frames ao longo do vídeo (fora do fade inicial); veta se
-    >25% das amostras forem quase-pretas (YAVG<20) ou se houver sidecar
+    >25% das amostras forem pretas de verdade (YAVG<20 E YMAX<48, sem
+    conteúdo visível) ou se houver sidecar
     de legenda ao lado do MP4. Retorna (ok, motivo).
     """
     sidecar = duplicate_subtitle_sidecar(video_path)
@@ -1892,11 +1902,11 @@ def quality_gate_black_and_subtitle(video_path, duration_sec=None):
         t += step
     if not lumas:
         return False, "quality gate: nenhuma amostra de frame legível"
-    black = sum(1 for luma in lumas if luma < 20)
+    black = sum(1 for avg, peak in lumas if avg < 20 and peak < 48)
     if black / len(lumas) > 0.25:
         return False, (
             f"cenas pretas: {black}/{len(lumas)} amostras quase-pretas "
-            f"(lumas={[round(x) for x in lumas]})"
+            f"(lumas={[(round(a), round(p)) for a, p in lumas]})"
         )
     return True, f"ok ({black}/{len(lumas)} amostras pretas)"
 
