@@ -19,7 +19,8 @@ logger = get_logger(__name__)
 
 # Circuit breaker: api-inference.huggingface.co foi descontinuado (DNS não
 # resolve mais) e cada variante/short repetia a falha. Após a 1ª falha de
-# conexão, não tenta de novo neste processo; fallback gradiente assume.
+# conexão OU resposta HTTP != 200 (ex.: 401 sem token, 503), não tenta de
+# novo neste processo; fallback gradiente assume.
 _HF_UNAVAILABLE = False
 
 
@@ -135,7 +136,14 @@ def _fetch_hf_image(prompt: str, model: str = "black-forest-labs/FLUX.1-schnell"
         response = requests.post(url, headers=headers, json=payload, timeout=30)
         if response.status_code == 200 and response.content:
             return response.content
-        logger.warning("[Designer] Hugging Face REST API retornou status HTTP %s", response.status_code)
+        # Erro HTTP também arma o breaker: sem isso, 401/503 repetia a
+        # chamada em cada variante/short (15x no log), só demorando o
+        # fallback gradiente.
+        _HF_UNAVAILABLE = True
+        logger.warning(
+            "[Designer] Hugging Face REST API retornou status HTTP %s; "
+            "desativando neste processo e usando fallback local nas "
+            "próximas variantes.", response.status_code)
     except Exception as exc:
         _HF_UNAVAILABLE = True
         logger.warning(
