@@ -1842,6 +1842,65 @@ def adapt_srt_for_shorts(original_srt_path: str, output_srt_path: str, max_chars
 # 4. MONTAGEM FINAL
 # ==========================================
 
+def duplicate_subtitle_sidecar(video_path):
+    """Sidecar .srt/.ass/.vtt com o mesmo nome do MP4 = player duplica a
+    legenda (branca) sobre a queimada (amarela). Retorna o caminho ou None."""
+    base, _ = os.path.splitext(video_path)
+    for ext in (".srt", ".ass", ".vtt"):
+        candidate = base + ext
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def _frame_top_luma(video_path, at_sec):
+    """Luma média (0-255) dos 70% superiores do frame (exclui legenda)."""
+    cmd = [
+        ffmpeg_exe, "-v", "info", "-ss", f"{at_sec:.2f}", "-i", video_path,
+        "-frames:v", "1",
+        "-vf", "crop=iw:ih*0.7:0:0,signalstats,metadata=print:key=lavfi.signalstats.YAVG",
+        "-f", "null", "-",
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except Exception:
+        return None
+    match = re.search(r"lavfi\.signalstats\.YAVG=([\d.]+)", res.stderr or "")
+    return float(match.group(1)) if match else None
+
+
+def quality_gate_black_and_subtitle(video_path, duration_sec=None):
+    """Veta vídeo com cenas pretas ou legenda duplicada (sidecar).
+
+    Amostra frames ao longo do vídeo (fora do fade inicial); veta se
+    >25% das amostras forem quase-pretas (YAVG<20) ou se houver sidecar
+    de legenda ao lado do MP4. Retorna (ok, motivo).
+    """
+    sidecar = duplicate_subtitle_sidecar(video_path)
+    if sidecar:
+        return False, f"legenda duplicada: sidecar {os.path.basename(sidecar)} ao lado do MP4"
+    if not duration_sec or duration_sec <= 0:
+        duration_sec = 60.0
+    samples = 24
+    step = max(duration_sec / samples, 1.0)
+    lumas = []
+    t = min(2.0, duration_sec / 4)
+    while t < duration_sec - 0.5 and len(lumas) < samples:
+        luma = _frame_top_luma(video_path, t)
+        if luma is not None:
+            lumas.append(luma)
+        t += step
+    if not lumas:
+        return False, "quality gate: nenhuma amostra de frame legível"
+    black = sum(1 for luma in lumas if luma < 20)
+    if black / len(lumas) > 0.25:
+        return False, (
+            f"cenas pretas: {black}/{len(lumas)} amostras quase-pretas "
+            f"(lumas={[round(x) for x in lumas]})"
+        )
+    return True, f"ok ({black}/{len(lumas)} amostras pretas)"
+
+
 def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_durations, total_audio_sec, job_data, is_short=False, music_mood="suspense", sfx_paths=[], thumb_path=None):
     def to_relative_args(args_list):
         base_dir = os.path.abspath(".")
@@ -2013,7 +2072,10 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         trans_fx = f"{fade_in}fade=t=out:st={max(0, dur-fade_dur)}:d={fade_dur}"
         
         input_idx = 1 + i
-        filter_complex += f"[{input_idx}:v]{visual_fx},{style_fx},{trans_fx},setsar=1,setpts=PTS-STARTPTS[v{i}];"
+        # Teto duro por cena: nenhum FX (cue/director) pode expandir o
+        # segmento além de dur — expansão pós-trim gera preto infinito no
+        # concat. trim+setpts antes do fade ancora fade-in/out em [0, dur].
+        filter_complex += f"[{input_idx}:v]{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS,{trans_fx},setsar=1,setpts=PTS-STARTPTS[v{i}];"
 
     
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])
@@ -2355,8 +2417,12 @@ def _apply_visual_cue_fx(base_visual_fx: str, cues: list, dur: float, is_image: 
     # Para VÍDEOS, o zoompan nativo do FFmpeg congela o vídeo no primeiro frame.
     # Portanto, mapeamos zoom_in e zoom_out para cortes estáticos escalados estáveis.
     if is_image:
-        zoom_in_modifier = f"scale=w='min(iw*1.25,4000)':h=-1,zoompan=z='min(zoom+0.003,1.4)':d={int(dur*30)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
-        zoom_out_modifier = f"scale=w='min(iw*1.3,4000)':h=-1,zoompan=z='max(zoom-0.003,1.0)':d={int(dur*30)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+        # A base de imagem já é Ken Burns (zoompan + trim). Anexar um segundo
+        # zoompan DEPOIS do trim expandia cada frame em dur*30 frames: o
+        # fade-out apagava a cena e o concat nunca chegava à cena seguinte
+        # (vídeo US 11/12/2026: preto após a 1ª cena). Zoom em imagem = base.
+        zoom_in_modifier = ""
+        zoom_out_modifier = ""
     else:
         zoom_in_modifier = f"crop=w='iw/1.15':h='ih/1.15':x='(iw-ow)/2':y='(ih-oh)/2',scale={w}:{h}"
         zoom_out_modifier = f"crop=w='iw/1.05':h='ih/1.05':x='(iw-ow)/2':y='(ih-oh)/2',scale={w}:{h}"
@@ -2846,7 +2912,12 @@ def render_video(job_data):
         # Caminhos definitivos
         prefix = "video_short_principal" if is_short_job else "video_longo"
         final_video_path = os.path.join(final_dest_dir, f"{prefix}_{job_id}.mp4")
-        final_srt_path = os.path.join(final_dest_dir, f"{prefix}_{job_id}.srt")
+        # SRT NÃO fica ao lado do MP4 com o mesmo nome: players (VLC etc.)
+        # auto-carregam o sidecar em branco por cima da legenda amarela já
+        # queimada = legenda duplicada. Fica em legendas/ p/ upload/QC.
+        srt_dest_dir = os.path.join(final_dest_dir, "legendas")
+        os.makedirs(srt_dest_dir, exist_ok=True)
+        final_srt_path = os.path.join(srt_dest_dir, f"{prefix}_{job_id}.srt")
         
         # Move os vídeos e legendas para a pasta organizada
         import shutil
@@ -2893,6 +2964,16 @@ def render_video(job_data):
             pinned_comment = f"🚀 Start your AI Empire here: {injected_url}"
         else:
             print("⚠️ [AVISO] Nenhum link de afiliado encontrado para este trabalho.")
+
+        # 3.4 QUALITY GATE: veta cenas pretas / legenda duplicada
+        check_render_cancellation(job_data, stage="qc_black_subtitle")
+        gate_ok, gate_reason = quality_gate_black_and_subtitle(
+            final_video_path, duration_sec=total_audio_sec
+        )
+        if not gate_ok:
+            print(f"❌ [QUALITY GATE] Vídeo vetado: {gate_reason}")
+            return "FAILED_QC"
+        print(f"✅ [QUALITY GATE] {gate_reason}")
 
         # 3.5 CONTROLE DE QUALIDADE (QC LOCAL)
         check_render_cancellation(job_data, stage="qc")
