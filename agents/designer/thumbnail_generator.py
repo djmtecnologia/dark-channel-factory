@@ -17,6 +17,11 @@ from shared.storage import job_thumbnail_path
 
 logger = get_logger(__name__)
 
+# Circuit breaker: api-inference.huggingface.co foi descontinuado (DNS não
+# resolve mais) e cada variante/short repetia a falha. Após a 1ª falha de
+# conexão, não tenta de novo neste processo; fallback gradiente assume.
+_HF_UNAVAILABLE = False
+
 
 def _font(size: int):
     candidates = (
@@ -108,6 +113,9 @@ def _fetch_openrouter_image(
 
 def _fetch_hf_image(prompt: str, model: str = "black-forest-labs/FLUX.1-schnell", token: str | None = None) -> bytes | None:
     """Realiza a chamada para a Hugging Face Inference API (gratuita) para gerar a imagem base das thumbnails."""
+    global _HF_UNAVAILABLE
+    if _HF_UNAVAILABLE:
+        return None
     # 1. Tenta via InferenceClient do huggingface_hub
     try:
         client = InferenceClient(model=model, token=token)
@@ -119,7 +127,7 @@ def _fetch_hf_image(prompt: str, model: str = "black-forest-labs/FLUX.1-schnell"
         logger.debug("[Designer] InferenceClient falhou: %s. Tentando requisição HTTP REST direta...", exc)
 
     # 2. Fallback via requisição REST HTTP direta na API de inferência do Hugging Face
-    url = f"https://api-inference.huggingface.co/models/{model}"
+    url = f"https://router.huggingface.co/hf-inference/models/{model}"
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     payload = {"inputs": prompt, "parameters": {"width": 1280, "height": 720}}
 
@@ -129,7 +137,10 @@ def _fetch_hf_image(prompt: str, model: str = "black-forest-labs/FLUX.1-schnell"
             return response.content
         logger.warning("[Designer] Hugging Face REST API retornou status HTTP %s", response.status_code)
     except Exception as exc:
-        logger.warning("[Designer] Erro na requisição HTTP REST da Hugging Face API: %s", exc)
+        _HF_UNAVAILABLE = True
+        logger.warning(
+            "[Designer] Hugging Face indisponível (%s); desativando neste "
+            "processo e usando fallback local nas próximas variantes.", exc)
 
     return None
 

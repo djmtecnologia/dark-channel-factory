@@ -192,11 +192,14 @@ async def run_elite_pipeline(job_id):
     try:
         # O render_video agora tem o QC Agent fixado internamente para não dar "unknown"
         success = desktop_node.render_video(job_data)
-        
-        if success:
+
+        # render_video retorna True só no sucesso; "FAILED_QC" é string
+        # truthy — `if success:` anunciava sucesso em vídeo vetado.
+        if success is True:
             print(f"🚀 [SUCESSO] Vídeo gerado e validado pelo QC!")
-        else:
-            print(f"❌ [FALHA] Renderização ou QC falhou.")
+            return True
+        print(f"❌ [FALHA] Renderização ou QC falhou (retorno: {success!r}). Vídeo NÃO aprovado.")
+        return False
             
     except Exception as e:
         print(f"❌ [ERRO CRÍTICO] {e}")
@@ -210,10 +213,12 @@ async def main():
 
     job_ids = await setup_elite_staging(force_quota=args.force, target_langs=args.langs)
     
-    for jid in job_ids:
-        await run_elite_pipeline(jid)
-    
-    print("\n🎉 [ELITE TEST] Ciclo completo finalizado!")
+    results = [await run_elite_pipeline(jid) for jid in job_ids]
+    approved = sum(1 for r in results if r is True)
+    if approved == len(results) and results:
+        print(f"\n🎉 [ELITE TEST] Ciclo completo: {approved}/{len(results)} vídeo(s) aprovado(s) no QC.")
+    else:
+        print(f"\n⚠️ [ELITE TEST] Ciclo finalizado SEM aprovação total: {approved}/{len(results)} aprovado(s) no QC. Vetados não publicar.")
     print("📁 Pastas 'videos_finais' e 'assets_cache' atualizadas.")
     
     # [NOVO] Aguarda a finalização de todos os uploads em background
