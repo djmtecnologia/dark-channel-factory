@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Global Viral Scout | Dark Factory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background: #020617; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.5); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.05); }
+    </style>
+</head>
+<body class="min-h-screen p-6 md:p-12">
+<main class="max-w-7xl mx-auto">
+    <header class="mb-8">
+        <h1 class="text-4xl font-extrabold mb-2">Global <span class="text-blue-400">Viral Scout</span></h1>
+        <p class="text-gray-400">Ranking de vídeos elegíveis (&gt;1.000.000 views em 90 dias) por país-alvo da busca — não é país de origem do vídeo.</p>
+        <p class="mt-3 inline-block px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-sm font-bold">
+            MODO SOMBRA: apenas coleta e ranking para decisão. Não produz, não publica e não substitui a fonte de temas em produção.
+        </p>
+    </header>
+
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+        <div class="glass-card p-6 rounded-3xl">
+            <p class="text-gray-400 text-sm uppercase tracking-widest">Última execução</p>
+            {% if panel.last_run %}
+            <p class="text-xl font-bold mt-2">{{ panel.last_run.status }} ({{ panel.last_run.mode }})</p>
+            <p class="text-gray-400 text-sm">{{ panel.last_run.started_at }}</p>
+            {% if panel.last_run.error %}<p class="text-red-300 text-sm mt-2">{{ panel.last_run.error }}</p>{% endif %}
+            {% else %}<p class="text-xl font-bold mt-2">Nenhuma ainda</p>{% endif %}
+        </div>
+        <div class="glass-card p-6 rounded-3xl">
+            <p class="text-gray-400 text-sm uppercase tracking-widest">Quota hoje (search.list)</p>
+            <p class="text-4xl font-black mt-2">{{ panel.quota_today.search_calls }}</p>
+            <p class="text-gray-400 text-sm">unidades demais métodos: {{ panel.quota_today.units }}</p>
+        </div>
+        <div class="glass-card p-6 rounded-3xl">
+            <p class="text-gray-400 text-sm uppercase tracking-widest">Perfil</p>
+            <p class="text-xl font-bold mt-2">{{ panel.profile_key }}</p>
+            <p class="text-gray-400 text-sm">Score = potencial editorial explicável (views, velocidade proxy, engajamento, recência, nicho). Sem Audience Demand nesta sprint.</p>
+        </div>
+    </section>
+
+    {% if panel.absences %}
+    <section class="glass-card rounded-3xl p-6 mb-10">
+        <h2 class="font-bold text-lg mb-3">Ausências registradas (limiar não reduzido)</h2>
+        <ul class="space-y-2 text-gray-300">
+            {% for a in panel.absences %}
+            <li><strong>{{ a.target_country }}</strong> — {{ a.reason }}
+                (candidatos avaliados: {{ a.candidates_evaluated }})</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    {% for country, videos in panel.ranking.items() %}
+    <section class="glass-card rounded-3xl overflow-hidden mb-8">
+        <div class="p-6 border-b border-white/5 bg-white/5">
+            <h2 class="font-bold text-lg">País-alvo {{ country }} — {{ videos | length }} elegíveis</h2>
+        </div>
+        <table class="w-full text-left">
+            <thead class="bg-slate-900/50 text-gray-400 text-xs uppercase tracking-widest">
+                <tr><th class="p-4">Vídeo</th><th class="p-4">Canal</th><th class="p-4 text-right">Views</th>
+                <th class="p-4 text-right">Publicado</th><th class="p-4 text-right">Score</th></tr>
+            </thead>
+            <tbody>
+            {% for v in videos %}
+                <tr class="border-t border-white/5">
+                    <td class="p-4"><a class="text-blue-300 hover:underline" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></td>
+                    <td class="p-4 text-gray-300">{{ v.channel_title }}</td>
+                    <td class="p-4 text-right">{{ "{:,}".format(v.views).replace(",", ".") }}</td>
+                    <td class="p-4 text-right text-gray-400">{{ v.published_at }}</td>
+                    <td class="p-4 text-right font-bold">{{ v.score }}</td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </section>
+    {% else %}
+    <section class="glass-card rounded-3xl p-6 text-gray-300">
+        Nenhum vídeo elegível registrado ainda. Rode o dry-run ou uma execução live via CLI
+        (<code>python -m cloud_hub.global_viral_scout --dry-run</code>).
+    </section>
+    {% endfor %}
+    <p class="mt-8"><a href="/" class="text-blue-300 hover:underline">← Voltar ao dashboard</a></p>
+</main>
+</body>
+</html>

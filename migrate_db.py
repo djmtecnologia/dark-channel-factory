@@ -413,8 +413,12 @@ def migrate(target_engine=None):
         print(f"📡 Destino: {db_url[:40]}...")
     if active_engine.dialect.name == "sqlite" and MIGRATIONS is _DEFAULT_MIGRATIONS_REF:
         _migrate_sqlite(active_engine)
+        from cloud_hub.global_viral_scout import upgrade as _gvs_upgrade
+        _gvs_upgrade(active_engine)  # Sprint 1: tabelas gvs_* aditivas
         print("\n✅ Migração concluída. Banco de dados atualizado.")
         return
+    from cloud_hub.global_viral_scout import upgrade as _gvs_upgrade
+    _gvs_upgrade(active_engine)  # Sprint 1: tabelas gvs_* aditivas
     with active_engine.connect() as conn:
         for name, sql in MIGRATIONS:
             try:
@@ -432,6 +436,8 @@ def migrate(target_engine=None):
 def downgrade(target_engine=None):
     active_engine = target_engine or _get_default_engine()
     print("⏪ Iniciando Downgrade de Migração...")
+    from cloud_hub.global_viral_scout import downgrade as _gvs_downgrade
+    _gvs_downgrade(active_engine)  # Sprint 1: remove só tabelas gvs_*
     if active_engine.dialect.name == "sqlite" and DOWNGRADE_MIGRATIONS is _DEFAULT_DOWNGRADE_REF:
         _downgrade_sqlite(active_engine)
         print("\n✅ Downgrade concluído.")
