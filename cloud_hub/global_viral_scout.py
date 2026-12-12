@@ -22,6 +22,7 @@ import math
 import os
 import re
 import time
+import unicodedata
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -129,8 +130,12 @@ class MonitoringProfile:
             if not isinstance(kw, str):
                 continue
             k = re.sub(r"\s+", " ", kw).strip()
-            if k and k.casefold() not in seen:
-                seen.add(k.casefold()); out.append(k)
+            # Chave sem acentos: "Inteligência Artificial" e
+            # "inteligencia artificial" são a mesma query p/ quota.
+            key = "".join(c for c in unicodedata.normalize("NFKD", k.casefold())
+                          if not unicodedata.combining(c))
+            if k and key not in seen:
+                seen.add(key); out.append(k)
         return out
 
     def keywords(self) -> List[str]:
@@ -367,7 +372,7 @@ GVS_TABLES = [gvs_profiles, gvs_runs, gvs_country_results, gvs_videos,
 # Colunas adicionadas depois da Sprint 1: create_all não altera tabela
 # existente, então o upgrade completa o que faltar (SQLite/Postgres).
 _GVS_VIDEO_ADDED_COLUMNS = {
-    "suspicious_low_engagement": "BOOLEAN",
+    "suspicious_low_engagement": "BOOLEAN DEFAULT FALSE",
     "engagement_flag": "VARCHAR(64)",
     "engagement_flag_reason": "TEXT",
     "likes_ratio": "FLOAT",
@@ -749,9 +754,22 @@ class ScoutStore:
                 except (ValueError, TypeError):
                     components = {}
                 components.pop("engagement_sanity_penalty", None)
-                base = round(sum(v for v in components.values()
-                                 if isinstance(v, (int, float))), 2) \
-                    if components else float(row.get("score") or 0.0)
+                # Componente malformado (bool/string/NaN/inf) não entra
+                # na base, não fica no JSON auditável nem derruba o
+                # rescore inteiro.
+                components = {k: float(v) for k, v in components.items()
+                              if isinstance(v, (int, float))
+                              and not isinstance(v, bool)
+                              and math.isfinite(v)}
+                numeric = list(components.values())
+                if numeric:
+                    base = round(min(max(sum(numeric), 0.0), 100.0), 2)
+                else:
+                    raw = row.get("score")
+                    base = round(min(max(float(raw), 0.0), 100.0), 2) \
+                        if isinstance(raw, (int, float)) \
+                        and not isinstance(raw, bool) and math.isfinite(raw) \
+                        else 0.0
                 sanity = engagement_sanity(
                     int(row.get("views") or 0), row.get("likes"),
                     row.get("comments"), row.get("duration_seconds"))
@@ -814,9 +832,13 @@ def _safe_int(value: Any) -> Optional[int]:
     if value is None or isinstance(value, bool):
         return None
     try:
-        return int(str(value).strip())
+        parsed = int(str(value).strip())
     except (ValueError, TypeError):
         return None
+    # Estatística negativa é malformada, não evidência: vira desconhecido
+    # (senão likes=-500k gerava componente de engajamento -75 e score
+    # absurdo com componentes que não somavam de forma auditável).
+    return parsed if parsed >= 0 else None
 
 
 _VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -839,6 +861,25 @@ ENGAGEMENT_MODERATE_SCORE_CAP = 55.0
 # suspeitos <=0,0009%): só reforça faixa moderada -> forte, nunca condena
 # sozinho (comentários desativados podem ser legítimos).
 ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO = 0.0001  # <0,01%
+# Comentários altos atenuam: vídeo polêmico legítimo pode ter poucos
+# likes e muitos comentários (legítimos observados 0,03–0,13%
+# comments/views; suspeitos <=0,0009%). >=0,1% comments/views rebaixa
+# forte->moderado e limpa o moderado — view comprada não gera conversa.
+ENGAGEMENT_RESCUE_MIN_COMMENTS_RATIO = 0.001  # >=0,1% comments/views
+
+
+def _clean_count(value: Any) -> Optional[int]:
+    """Contagem válida ou None: bool/negativo/NaN/inf/tipo estranho é
+    desconhecido, nunca evidência de engajamento anômalo."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None
 
 
 def engagement_sanity(views: int, likes: Optional[int],
@@ -851,9 +892,13 @@ def engagement_sanity(views: int, likes: Optional[int],
     likes=0 com >1M views é evidência, não ausência. Duração curta só
     reforça o motivo de um sinal já existente — Short com engajamento
     normal não é punido."""
-    likes_ratio = (likes / views) if (likes is not None and views) else None
-    comments_ratio = (comments / views) \
-        if (comments is not None and views) else None
+    views_c = _clean_count(views)
+    likes = _clean_count(likes)
+    comments = _clean_count(comments)
+    duration_seconds = _clean_count(duration_seconds)
+    likes_ratio = (likes / views_c) if (likes is not None and views_c) else None
+    comments_ratio = (comments / views_c) \
+        if (comments is not None and views_c) else None
     out: Dict[str, Any] = {
         "flag": None, "level": None, "reason": None, "score_cap": None,
         "likes_ratio": round(likes_ratio, 8) if likes_ratio is not None else None,
@@ -865,9 +910,19 @@ def engagement_sanity(views: int, likes: Optional[int],
         out["reason"] = "likes ocultos/ausentes: sanidade de engajamento desconhecida"
         return out
     pct = likes_ratio * 100
+    rescued = comments_ratio is not None and \
+        comments_ratio >= ENGAGEMENT_RESCUE_MIN_COMMENTS_RATIO
     if likes_ratio < ENGAGEMENT_STRONG_MAX_LIKES_RATIO:
         level, cap = "strong", ENGAGEMENT_STRONG_SCORE_CAP
+        if rescued:
+            level, cap = "moderate", ENGAGEMENT_MODERATE_SCORE_CAP
     elif likes_ratio < ENGAGEMENT_MODERATE_MAX_LIKES_RATIO:
+        if rescued:
+            out["level"] = "ok"
+            out["reason"] = (f"likes/views {pct:.3f}% baixo, mas "
+                             f"comments/views {comments_ratio * 100:.3f}% "
+                             "indica conversa real (sem flag)")
+            return out
         level, cap = "moderate", ENGAGEMENT_MODERATE_SCORE_CAP
         if comments_ratio is not None and \
                 comments_ratio < ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO:
@@ -883,6 +938,9 @@ def engagement_sanity(views: int, likes: Optional[int],
     elif comments_ratio is not None and \
             comments_ratio < ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO:
         reason += f"; comments/views {comments_ratio * 100:.4f}% corrobora"
+    if rescued:
+        reason += (f"; comments/views {comments_ratio * 100:.3f}% altos "
+                   "atenuam o sinal (forte->moderado)")
     if duration_seconds is not None and duration_seconds <= 60:
         reason += f"; duração curta ({duration_seconds}s) reforça o sinal"
         if level == "strong":
@@ -899,6 +957,10 @@ def apply_engagement_sanity(base_score: float,
                             sanity: Dict[str, Any]) -> Tuple[float, float]:
     """Aplica o teto de sanidade. Retorna (score_final, penalidade<=0)
     para o componente auditável ``engagement_sanity_penalty``."""
+    if not isinstance(base_score, (int, float)) \
+            or isinstance(base_score, bool) or not math.isfinite(base_score):
+        base_score = 0.0
+    base_score = min(max(float(base_score), 0.0), 100.0)
     cap = sanity.get("score_cap")
     if cap is None or base_score <= cap:
         return round(base_score, 2), 0.0
@@ -959,7 +1021,7 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
     components = {
         "views_log": round(min(math.log10(max(views, 1)) / 7.0, 1.0) * 40, 2),
         "velocity_proxy": round(min(velocity / 100_000.0, 1.0) * 30, 2),
-        "engagement": round(min(engagement / 0.05, 1.0) * 15, 2),
+        "engagement": round(max(min(engagement / 0.05, 1.0), 0.0) * 15, 2),
         "recency": round(max(1.0 - age_days / max(profile.window_days, 1), 0.0) * 10, 2),
         "niche_match": round(min(len(matches) / 3.0, 1.0) * 5, 2),
     }
@@ -1164,10 +1226,12 @@ class GlobalViralScout:
                             now, absence=False)
                     except Exception:
                         pass
-        if not self._fixture_mode and advance and \
-                any(not r.get("error") for r in per_country.values()):
-            # Rotação só avança se algum país foi varrido de fato; falha
-            # total (auth/quota) não pula keywords não cobertas.
+        if not self._fixture_mode and advance and status == "completed" and \
+                len(per_country) == len(profile.target_countries) and \
+                all(not r.get("error") for r in per_country.values()):
+            # Rotação só avança com TODOS os países varridos sem erro:
+            # falha parcial (um país ok, outro com erro/quota) não pode
+            # pular keywords que o país falho nunca cobriu.
             total = len(profile.search_keywords())
             if total:
                 self.store.set_state(
@@ -1227,7 +1291,11 @@ class GlobalViralScout:
                 cursor = 0
         planned = [keywords[(cursor + i) % len(keywords)]
                    for i in range(selection)] if keywords else []
-        advance = selection if len(keywords) > selection else 0
+        # Avanço = menor slot entre países: com slots desiguais (ex. 3/2),
+        # avançar pela seleção (3) pularia a 3ª keyword no país de 2
+        # slots para sempre. Se todo país cobre o conjunto, não gira.
+        min_slots = min(slots) if slots else 0
+        advance = min_slots if len(keywords) > min_slots else 0
         return planned, slots, cursor, advance
 
     def _scan_country(self, profile: MonitoringProfile, country: str, run_id: str,
@@ -1354,6 +1422,8 @@ class GlobalViralScout:
                         keyword_by_id, eligible) -> int:
         evaluated = 0
         for i in range(0, len(video_ids), 50):
+            if len(eligible) >= profile.max_eligible_per_country:
+                break  # teto atingido: não gasta unidade em lote novo
             batch = video_ids[i:i + 50]
             payload = self._call(profile, "videos.list", "videos", {
                 "part": "snippet,statistics,contentDetails",

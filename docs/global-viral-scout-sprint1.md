@@ -123,6 +123,12 @@ suspeitos com <=0,011%: 10,5M views/1.173 likes, 1,67M/1 like,
   Comentários null/desativados sozinhos não condenam.
 - Likes ocultos/ausentes = sanidade desconhecida: sem flag, sem
   penalidade, sem inventar zero. Likes=0 com >1M views é evidência.
+  Estatística malformada (negativa, bool, NaN) também é desconhecido,
+  nunca evidência nem componente negativo de score.
+- Comentários altos (`comments/views >= 0,1%`) atenuam: vídeo polêmico
+  legítimo com poucos likes e muita conversa não é esmagado — faixa
+  moderada é limpa e forte cai para moderada. View comprada não gera
+  conversa (suspeitos observados <=0,0009% comments/views).
 - Duração curta só reforça o motivo de um sinal existente; Short com
   engajamento normal não é punido.
 - `--rescore` reaplica a sanidade sobre os componentes base já
@@ -133,8 +139,10 @@ suspeitos com <=0,011%: 10,5M views/1.173 likes, 1,67M/1 like,
 
 Default v2 com 6 keywords primárias diversas (acima), alocação
 6 keywords x 3 países x 1 página = 18 buscas (orçamento da execução,
-teto diário 30 intacto), dedup de keywords, rotação persistida quando
-há mais keywords que slots/país e proveniência pela 1ª keyword que
+teto diário 30 intacto), dedup de keywords (case/espaço/acento),
+rotação persistida quando há mais keywords que slots/país (só avança
+com todos os países varridos sem erro; falha parcial não pula keyword)
+e proveniência pela 1ª keyword que
 encontrou o vídeo (achado por duas keywords não duplica). O seed
 atualiza o perfil US salvo somente se ele ainda for exatamente o
 default antigo v1; customização nunca é sobrescrita.
