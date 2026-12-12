@@ -24,9 +24,11 @@ não cria `VideoJob` e não substitui a fonte de temas em produção.
   quota/auth para a execução; estouro de orçamento encerra gracioso
   (`partial`) **antes** de chamar a API.
 - `ScoutStore` — persistência/migration/quota/cache/retenção/painel.
-- Painel: `GET /global-viral-scout` (auth de tenant existente, somente
-  leitura) e disparo manual `POST /admin/trigger-global-viral-scout`
-  (Basic Auth admin existente; `?dry_run=true` usa fixtures).
+- Painel: `GET /global-viral-scout` (Basic Auth admin, somente leitura —
+  é inteligência do operador, não dado de tenant) e disparo manual
+  `POST /admin/trigger-global-viral-scout` (Basic Auth admin +
+  header obrigatório `X-GVS-Trigger: 1`, anti-CSRF; `?dry_run=true`
+  usa fixtures).
 
 ### Provedores de IA (desenho, sem implementação nesta sprint)
 
@@ -50,7 +52,7 @@ na Sprint 5, definir teto de custo e modelos preferidos.
 | Elegíveis | até 20/país/execução |
 | Keywords de busca | `AI business`, `AI tools`, `AI automation` (só primárias vão ao `search.list`; secundárias servem ao filtro de nicho) |
 | Frequência | 24h (config; agendamento automático fora do escopo) |
-| Orçamento | execução: 18 `search.list` + 100 unidades; dia: 30 buscas + 1.000 unidades (bem abaixo do teto de 100 buscas/dia/projeto) |
+| Orçamento | execução: 18 `search.list` + 100 unidades dos demais métodos; dia: 30 buscas + 1.000 unidades (bem abaixo do teto de 100 buscas/dia/projeto; `search.list` tem bucket próprio e não consome unidades) |
 
 Os outros 3 canais (`@KIBusiness-AL`, `@NegociosconIA-ES`,
 `@SecretsArgentIA`) existem como perfis-template **inativos**
@@ -81,15 +83,27 @@ Sem scraping, sem download de vídeo/transcrição de terceiros.
 ## Quota, cache e retenção
 
 - Ledger persistente `gvs_quota_ledger` por dia (reset meia-noite
-  America/Los_Angeles) e método; pré-checagem + reserva em transação
-  antes de cada chamada; retries só em erro transitório (429/5xx/rede),
+  America/Los_Angeles) e método; pré-checagem + reserva serializada por
+  linha-lock do dia antes de cada chamada (execuções concorrentes não
+  furam o teto diário); retries só em erro transitório (429/5xx/rede),
   contando quota; `quotaExceeded`/auth param a execução sem retry.
+  Erro parcial de um país não derruba os demais (status `partial`);
+  país não executado é registrado como tal, nunca como ausência.
 - Cache de respostas `gvs_api_cache` (TTL default 6h, chave sem a API
-  key); cache hit não consome quota.
+  key e sem `publishedAfter`); cache hit não consome quota.
 - Retenção 30 dias (política YouTube): `purge_expired` remove
-  metadados/snapshots/resultados por país vencidos e cache expirado;
-  roda no início de cada execução e via `--purge-expired`. Runs e
+  metadados/snapshots/resultados por país vencidos e cache vencido;
+  roda no início de cada execução live e via `--purge-expired`. O
+  ranking também filtra metadado vencido mesmo sem expurgo. Runs e
   ledger de quota (agregados) permanecem.
+- Perfil validado (`MonitoringProfile.validate`): config não consegue
+  baixar as regras duras (janela >90d, limiar <1.000.000, >20
+  elegíveis/país, teto diário de busca >100, retenção >30d são
+  recusados). Perfil inativo não coleta sem opt-in explícito.
+  `--seed-profiles` semeia defaults sem sobrescrever customizações.
+- Dry-run usa fixtures e **não grava** vídeos/ausências/perfil nem
+  expurga dados reais; só registra a execução (`mode=dry_run`), que o
+  painel ignora. Fixture nunca aparece no ranking.
 
 ## Banco de dados
 
@@ -128,9 +142,12 @@ próprios. Variáveis: `YOUTUBE_API_KEY` e `DATABASE_URL` já existem no
 
 `tests/unit/test_global_viral_scout.py` — cenários obrigatórios 1–5, 13,
 14, bordas (1.000.000 exato, 90 dias exatos), quota (orçamento não
-chama API, teto diário, `quotaExceeded`, auth, retry contando quota),
-paginação/limite 20, migration up/down, retenção 30d e dry-run sem
-quota real. Fixtures sintéticas; nenhuma chamada real nos testes.
+chama API, teto diário, `quotaExceeded`, auth, retry contando quota,
+concorrência no ledger), paginação/tetos duros, migration up/down,
+retenção 30d, dry-run sem quota real e sem poluir ranking/painel,
+validação de perfil, payload malformado, cache entre execuções, erro
+parcial por país e escape XSS do template. Fixtures sintéticas;
+nenhuma chamada real nos testes.
 
 ## Critério de aceite
 

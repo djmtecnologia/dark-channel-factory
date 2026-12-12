@@ -29,9 +29,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
-    Boolean, Column, DateTime, Float, Index, Integer, MetaData, String,
-    Table, Text, UniqueConstraint, create_engine, delete, inspect, select,
+    BigInteger, Boolean, Column, DateTime, Float, Index, Integer, MetaData,
+    String, Table, Text, UniqueConstraint, create_engine, delete, inspect,
+    or_, select,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.engine import Engine
 
 # Mesma base oficial usada por topic_intelligence/youtube_client.py.
@@ -40,13 +42,27 @@ from sqlalchemy.engine import Engine
 YOUTUBE_API_BASE = "https://www.googleapis.com/youtube/v3"
 
 
+_DURATION_RE = re.compile(
+    r"^P(?:(\d+)W)?(?:(\d+)D)?"
+    r"(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$")
+
+
 def _parse_iso8601_duration(duration_str: str) -> Optional[int]:
-    """Converte duração ISO 8601 (ex: PT12M30S) em segundos."""
-    match = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration_str or "")
-    if not match:
+    """Converte duração ISO 8601 (ex: PT12M30S, P1DT2H) em segundos.
+
+    Retorna None para formato inválido/vazio (ex: "PT", "P", lixo)."""
+    if not isinstance(duration_str, str) or not duration_str:
         return None
-    return int(match.group(1) or 0) * 3600 + int(match.group(2) or 0) * 60 \
-        + int(match.group(3) or 0)
+    match = _DURATION_RE.match(duration_str.strip())
+    if not match or not any(match.groups()):
+        return None
+    if "T" in duration_str and not any(match.groups()[2:]):
+        return None
+    weeks, days, hours, minutes, seconds = match.groups()
+    total = (int(weeks or 0) * 7 * 86400 + int(days or 0) * 86400
+             + int(hours or 0) * 3600 + int(minutes or 0) * 60
+             + float(seconds or 0))
+    return int(total)
 
 # --------------------------------------------------------------------------
 # Perfil de monitoramento
@@ -103,6 +119,56 @@ class MonitoringProfile:
         """Só primárias vão para search.list (quota); secundárias servem
         à compatibilidade de nicho na avaliação local."""
         return [k.strip() for k in self.primary_keywords if k.strip()]
+
+    def validate(self) -> "MonitoringProfile":
+        """Valida e normaliza o perfil. Impede baixar silenciosamente as
+        regras duras por config: janela <= 90d, limiar >= 1.000.000,
+        elegíveis <= 20/país, teto diário de busca <= 100 (quota real),
+        retenção <= 30 dias (política YouTube)."""
+        def _int(name, value, lo, hi):
+            if isinstance(value, bool) or not isinstance(value, int) \
+                    or not lo <= value <= hi:
+                raise ValueError(f"{name} inválido: {value!r} (esperado {lo}..{hi})")
+            return value
+        def _str_list(name, value, allow_empty=False):
+            if not isinstance(value, list) or \
+                    any(not isinstance(x, str) or not x.strip() for x in value) or \
+                    (not value and not allow_empty):
+                raise ValueError(f"{name} inválido: {value!r}")
+            return [x.strip() for x in value]
+        if not re.fullmatch(r"[a-z0-9_\-]{1,64}", self.profile_key or ""):
+            raise ValueError(f"profile_key inválido: {self.profile_key!r}")
+        self.language = (self.language or "").strip().lower()
+        if not re.fullmatch(r"[a-z]{2,3}(-[a-z0-9]+)?", self.language):
+            raise ValueError(f"language inválido: {self.language!r}")
+        countries = _str_list("target_countries", self.target_countries)
+        countries = list(dict.fromkeys(c.upper() for c in countries))
+        if any(not re.fullmatch(r"[A-Z]{2}", c) for c in countries):
+            raise ValueError(f"target_countries inválido: {self.target_countries!r}")
+        self.target_countries = countries
+        self.primary_keywords = _str_list("primary_keywords", self.primary_keywords)
+        self.secondary_keywords = _str_list(
+            "secondary_keywords", self.secondary_keywords, allow_empty=True)
+        self.exclusion_keywords = _str_list(
+            "exclusion_keywords", self.exclusion_keywords, allow_empty=True)
+        self.sub_niches = _str_list("sub_niches", self.sub_niches, allow_empty=True)
+        _int("window_days", self.window_days, 1, 90)
+        _int("min_views", self.min_views, 1_000_000, 10**12)
+        _int("max_eligible_per_country", self.max_eligible_per_country, 1, 20)
+        _int("max_candidates_per_country", self.max_candidates_per_country,
+             self.max_eligible_per_country, 500)
+        _int("max_pages_per_keyword", self.max_pages_per_keyword, 1, 10)
+        _int("search_page_size", self.search_page_size, 1, 50)
+        _int("frequency_hours", self.frequency_hours, 1, 24 * 30)
+        _int("run_search_budget", self.run_search_budget, 0, 100)
+        _int("daily_search_cap", self.daily_search_cap, 0, 100)
+        _int("run_units_budget", self.run_units_budget, 0, 10_000)
+        _int("daily_units_cap", self.daily_units_cap, 0, 10_000)
+        _int("cache_ttl_hours", self.cache_ttl_hours, 0, 24 * 30)
+        _int("retention_days", self.retention_days, 1, 30)
+        if not isinstance(self.active, bool):
+            raise ValueError(f"active inválido: {self.active!r}")
+        return self
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -193,9 +259,9 @@ gvs_videos = Table(
     Column("channel_id", String(64)),
     Column("channel_title", Text),
     Column("published_at", DateTime(timezone=True), index=True),
-    Column("views", Integer),
-    Column("likes", Integer),
-    Column("comments", Integer),
+    Column("views", BigInteger),
+    Column("likes", BigInteger),
+    Column("comments", BigInteger),
     Column("duration_seconds", Integer),
     Column("declared_language", String(16)),
     Column("url", String(255)),
@@ -216,7 +282,7 @@ gvs_snapshots = Table(
     Column("video_id", String(32), index=True),
     Column("target_country", String(2)),
     Column("collected_at", DateTime(timezone=True), index=True),
-    Column("views", Integer), Column("likes", Integer), Column("comments", Integer),
+    Column("views", BigInteger), Column("likes", BigInteger), Column("comments", BigInteger),
     Column("score", Float),
     UniqueConstraint("run_id", "profile_key", "video_id", "target_country",
                      name="uq_gvs_snapshot_run"),
@@ -271,29 +337,49 @@ class ScoutStore:
         self.engine = engine
         upgrade(engine)
 
+    @staticmethod
+    def _retry_on_conflict(fn):
+        """Insert concorrente na mesma chave única: tenta de novo como update."""
+        try:
+            return fn()
+        except IntegrityError:
+            return fn()
+
     # perfis -------------------------------------------------------------
-    def upsert_profile(self, profile: MonitoringProfile, now: datetime) -> None:
-        with self.engine.begin() as conn:
-            exists = conn.execute(select(gvs_profiles.c.profile_key).where(
-                gvs_profiles.c.profile_key == profile.profile_key)).first()
-            values = dict(channel_handle=profile.channel_handle, active=profile.active,
-                          config_json=json.dumps(profile.to_dict()), updated_at=now)
-            if exists:
-                conn.execute(gvs_profiles.update().where(
-                    gvs_profiles.c.profile_key == profile.profile_key).values(**values))
-            else:
-                conn.execute(gvs_profiles.insert().values(
-                    profile_key=profile.profile_key, **values))
+    def upsert_profile(self, profile: MonitoringProfile, now: datetime,
+                       only_if_missing: bool = False) -> None:
+        profile.validate()
+        def _do():
+            with self.engine.begin() as conn:
+                exists = conn.execute(select(gvs_profiles.c.profile_key).where(
+                    gvs_profiles.c.profile_key == profile.profile_key)).first()
+                values = dict(channel_handle=profile.channel_handle, active=profile.active,
+                              config_json=json.dumps(profile.to_dict()), updated_at=now)
+                if exists:
+                    if not only_if_missing:
+                        conn.execute(gvs_profiles.update().where(
+                            gvs_profiles.c.profile_key == profile.profile_key).values(**values))
+                else:
+                    conn.execute(gvs_profiles.insert().values(
+                        profile_key=profile.profile_key, **values))
+        self._retry_on_conflict(_do)
 
     def seed_default_profiles(self, now: datetime) -> None:
+        """Semeia defaults SEM sobrescrever customizações já salvas."""
         for p in default_profiles():
-            self.upsert_profile(p, now)
+            self.upsert_profile(p, now, only_if_missing=True)
 
     def get_profile(self, profile_key: str) -> Optional[MonitoringProfile]:
         with self.engine.connect() as conn:
             row = conn.execute(select(gvs_profiles).where(
                 gvs_profiles.c.profile_key == profile_key)).mappings().first()
-        return MonitoringProfile.from_dict(json.loads(row["config_json"])) if row else None
+        if not row:
+            return None
+        try:
+            return MonitoringProfile.from_dict(
+                json.loads(row["config_json"])).validate()
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return None  # config corrompida/inválida não derruba painel/CLI
 
     # quota --------------------------------------------------------------
     @staticmethod
@@ -320,7 +406,24 @@ class ScoutStore:
         if run_units_used + units > profile.run_units_budget:
             return False
         day = self.quota_day(now)
+        # Linha-lock do dia: o UPDATE abaixo serializa reservas concorrentes
+        # (lock de linha no Postgres; lock de escrita no SQLite), para duas
+        # execuções simultâneas não furarem o teto diário nem perderem
+        # incremento do ledger (read-check-update sem lock furava).
+        try:
+            with self.engine.begin() as conn:
+                if not conn.execute(select(gvs_quota_ledger.c.id).where(
+                        gvs_quota_ledger.c.quota_day == day,
+                        gvs_quota_ledger.c.method == "__quota_lock__")).first():
+                    conn.execute(gvs_quota_ledger.insert().values(
+                        id=str(uuid.uuid4()), quota_day=day,
+                        method="__quota_lock__", calls=0, units=0, updated_at=now))
+        except IntegrityError:
+            pass  # outra execução criou a linha-lock primeiro
         with self.engine.begin() as conn:
+            conn.execute(gvs_quota_ledger.update().where(
+                gvs_quota_ledger.c.quota_day == day,
+                gvs_quota_ledger.c.method == "__quota_lock__").values(updated_at=now))
             rows = conn.execute(select(gvs_quota_ledger).where(
                 gvs_quota_ledger.c.quota_day == day)).mappings().all()
             daily_search = sum(r["calls"] for r in rows if r["method"] == "search.list")
@@ -360,6 +463,9 @@ class ScoutStore:
                   now: datetime, ttl_hours: int) -> None:
         key = self._cache_key(method, params)
         expires = now + timedelta(hours=min(ttl_hours, 24 * 30))
+        self._retry_on_conflict(lambda: self._cache_put_once(key, method, payload, now, expires))
+
+    def _cache_put_once(self, key, method, payload, now, expires) -> None:
         with self.engine.begin() as conn:
             exists = conn.execute(select(gvs_api_cache.c.cache_key).where(
                 gvs_api_cache.c.cache_key == key)).first()
@@ -388,13 +494,18 @@ class ScoutStore:
 
     def record_country_result(self, run_id: str, profile: MonitoringProfile, country: str,
                               found: int, evaluated: int, eligible: int,
-                              queries: List[str], reason: str, now: datetime) -> None:
+                              queries: List[str], reason: str, now: datetime,
+                              absence: Optional[bool] = None) -> None:
+        # absence só é True quando o país foi varrido e nada elegível achou;
+        # país não executado/com erro NÃO é ausência comprovada.
+        if absence is None:
+            absence = (eligible == 0)
         with self.engine.begin() as conn:
             conn.execute(gvs_country_results.insert().values(
                 id=str(uuid.uuid4()), run_id=run_id, profile_key=profile.profile_key,
                 target_country=country, candidates_found=found,
                 candidates_evaluated=evaluated, eligible_count=eligible,
-                absence=(eligible == 0), reason=reason,
+                absence=absence, reason=reason,
                 queries_json=json.dumps(queries), window_days=profile.window_days,
                 min_views=profile.min_views, collected_at=now))
 
@@ -402,6 +513,10 @@ class ScoutStore:
                      video: Dict[str, Any], now: datetime) -> None:
         """Idempotente: mesmo (perfil, vídeo, país-alvo) não duplica;
         snapshot por execução guarda o histórico de métricas."""
+        self._retry_on_conflict(
+            lambda: self._upsert_video_once(run_id, profile, country, video, now))
+
+    def _upsert_video_once(self, run_id, profile, country, video, now) -> None:
         with self.engine.begin() as conn:
             row = conn.execute(select(gvs_videos).where(
                 gvs_videos.c.profile_key == profile.profile_key,
@@ -454,17 +569,29 @@ class ScoutStore:
             ]:
                 res = conn.execute(delete(table).where(col < cutoff))
                 counts[name] = res.rowcount or 0
-            res = conn.execute(delete(gvs_api_cache).where(gvs_api_cache.c.expires_at < now))
+            res = conn.execute(delete(gvs_api_cache).where(or_(
+                gvs_api_cache.c.expires_at < now,
+                gvs_api_cache.c.fetched_at < cutoff)))
             counts["cache"] = res.rowcount or 0
         return counts
 
     # leitura p/ painel ------------------------------------------------------
-    def ranking(self, profile_key: str, limit_per_country: int = 20) -> Dict[str, List[dict]]:
+    def ranking(self, profile_key: str, limit_per_country: int = 20,
+                now: Optional[datetime] = None,
+                retention_days: int = 30) -> Dict[str, List[dict]]:
+        stmt = select(gvs_videos).where(
+            gvs_videos.c.profile_key == profile_key,
+            gvs_videos.c.eligible.is_(True))
+        if now is not None:
+            # Não exibe metadado vencido (> retenção) mesmo se o expurgo
+            # ainda não rodou (política YouTube de 30 dias).
+            stmt = stmt.where(
+                gvs_videos.c.last_seen_at >= now - timedelta(days=retention_days))
         with self.engine.connect() as conn:
-            rows = conn.execute(select(gvs_videos).where(
-                gvs_videos.c.profile_key == profile_key,
-                gvs_videos.c.eligible.is_(True)).order_by(
-                gvs_videos.c.target_country, gvs_videos.c.score.desc())).mappings().all()
+            rows = conn.execute(stmt.order_by(
+                gvs_videos.c.target_country, gvs_videos.c.score.desc(),
+                gvs_videos.c.views.desc(),
+                gvs_videos.c.published_at.desc())).mappings().all()
         out: Dict[str, List[dict]] = {}
         for r in rows:
             bucket = out.setdefault(r["target_country"], [])
@@ -475,7 +602,8 @@ class ScoutStore:
     def panel_data(self, profile_key: str, now: datetime) -> Dict[str, Any]:
         with self.engine.connect() as conn:
             last_run = conn.execute(select(gvs_runs).where(
-                gvs_runs.c.profile_key == profile_key).order_by(
+                gvs_runs.c.profile_key == profile_key,
+                gvs_runs.c.mode == "live").order_by(
                 gvs_runs.c.started_at.desc())).mappings().first()
             absences = []
             if last_run:
@@ -485,7 +613,7 @@ class ScoutStore:
                         gvs_country_results.c.absence.is_(True))).mappings().all()]
         return {
             "profile_key": profile_key,
-            "ranking": self.ranking(profile_key),
+            "ranking": self.ranking(profile_key, now=now),
             "absences": absences,
             "last_run": dict(last_run) if last_run else None,
             "quota_today": self.quota_usage(now),
@@ -497,35 +625,76 @@ class ScoutStore:
 # Elegibilidade + score explicável
 # --------------------------------------------------------------------------
 
-def _norm(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").lower()).strip()
+def _norm(text: Any) -> str:
+    if not isinstance(text, str):
+        text = "" if text is None else str(text)
+    return re.sub(r"\s+", " ", text.lower()).strip()
+
+
+def _phrase_in(phrase: str, haystack: str) -> bool:
+    """Match de frase com fronteira de palavra: keyword "AI" não casa
+    dentro de "said"; "AI business" casa em "AI business tools"."""
+    k = _norm(phrase)
+    if not k:
+        return False
+    return re.search(r"(?<![a-z0-9])" + re.escape(k) + r"(?![a-z0-9])",
+                     haystack) is not None
 
 
 def niche_matches(profile: MonitoringProfile, title: str, description: str,
                   tags: Sequence[str]) -> List[str]:
-    haystack = _norm(" ".join([title or "", description or "", " ".join(tags or [])]))
+    safe_tags = [t for t in tags if isinstance(t, str)] \
+        if isinstance(tags, (list, tuple)) else []
+    haystack = _norm(" ".join([_norm(title), _norm(description),
+                               " ".join(safe_tags)]))
     matched = []
     for kw in profile.keywords() + [profile.niche] + list(profile.sub_niches):
-        k = _norm(kw)
-        if k and k in haystack and kw not in matched:
+        if kw and _phrase_in(kw, haystack) and kw not in matched:
             matched.append(kw)
     return matched
 
 
+def _safe_int(value: Any) -> Optional[int]:
+    """int tolerante: estatísticas da API vêm como string; valor ausente,
+    oculto ou malformado vira None em vez de derrubar a execução."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(str(value).strip())
+    except (ValueError, TypeError):
+        return None
+
+
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _norm_title(value: Any) -> str:
+    return value if isinstance(value, str) else ("" if value is None else str(value))
+
+
 def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
                    now: datetime) -> Dict[str, Any]:
-    snippet = item.get("snippet", {}) or {}
-    stats = item.get("statistics", {}) or {}
-    details = item.get("contentDetails", {}) or {}
+    if not isinstance(item, dict):
+        item = {}
+    snippet = item.get("snippet") if isinstance(item.get("snippet"), dict) else {}
+    stats = item.get("statistics") if isinstance(item.get("statistics"), dict) else {}
+    details = item.get("contentDetails") \
+        if isinstance(item.get("contentDetails"), dict) else {}
     pub_raw = snippet.get("publishedAt", "")
     try:
-        published = datetime.fromisoformat(pub_raw.replace("Z", "+00:00")) if pub_raw else None
+        published = _aware(datetime.fromisoformat(
+            pub_raw.replace("Z", "+00:00"))) \
+            if isinstance(pub_raw, str) and pub_raw else None
     except ValueError:
         published = None
-    views = int(stats.get("viewCount", 0) or 0)
-    likes = int(stats["likeCount"]) if "likeCount" in stats else None
-    comments = int(stats["commentCount"]) if "commentCount" in stats else None
+    views = _safe_int(stats.get("viewCount")) or 0
+    likes = _safe_int(stats.get("likeCount"))
+    comments = _safe_int(stats.get("commentCount"))
     declared = snippet.get("defaultAudioLanguage") or snippet.get("defaultLanguage")
+    if not isinstance(declared, str) or not declared.strip():
+        declared = None
+    else:
+        declared = declared.strip()[:16]
     reasons: List[str] = []
 
     cutoff = now - timedelta(days=profile.window_days)
@@ -541,10 +710,12 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
                             snippet.get("description", ""), snippet.get("tags", []))
     if not matches:
         reasons.append("nicho_incompativel")
-    haystack = _norm(snippet.get("title", "") + " " + snippet.get("description", ""))
-    if any(_norm(x) in haystack for x in profile.exclusion_keywords if x.strip()):
+    haystack = _norm(_norm(snippet.get("title", "")) + " "
+                     + _norm(snippet.get("description", "")))
+    if any(_phrase_in(x, haystack) for x in profile.exclusion_keywords if x.strip()):
         reasons.append("termo_excluido")
-    if declared and not declared.lower().startswith(profile.language.lower()):
+    if declared and declared.lower().split("-")[0].split("_")[0] \
+            != profile.language.lower().split("-")[0]:
         reasons.append(f"idioma_declarado_{declared}")
 
     age_days = max((now - published).total_seconds() / 86400.0, 0.0) if published else 0.0
@@ -557,15 +728,20 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
         "recency": round(max(1.0 - age_days / max(profile.window_days, 1), 0.0) * 10, 2),
         "niche_match": round(min(len(matches) / 3.0, 1.0) * 5, 2),
     }
+    video_id = item.get("id", "")
+    if not isinstance(video_id, str) or not _VIDEO_ID_RE.match(video_id):
+        reasons.append("video_id_invalido")
+        video_id = video_id if isinstance(video_id, str) else ""
     return {
-        "video_id": item.get("id", ""), "title": snippet.get("title", ""),
-        "channel_id": snippet.get("channelId", ""),
-        "channel_title": snippet.get("channelTitle", ""),
+        "video_id": video_id, "title": _norm_title(snippet.get("title", "")),
+        "channel_id": snippet.get("channelId", "")[:64]
+        if isinstance(snippet.get("channelId"), str) else "",
+        "channel_title": _norm_title(snippet.get("channelTitle", "")),
         "published_at": published, "views": views, "likes": likes,
         "comments": comments,
         "duration_seconds": _parse_iso8601_duration(details.get("duration", "")),
         "declared_language": declared,
-        "url": f"https://www.youtube.com/watch?v={item.get('id', '')}",
+        "url": f"https://www.youtube.com/watch?v={video_id}",
         "query_keyword": query_keyword, "eligible": not reasons, "reasons": reasons,
         "age_days": round(age_days, 2), "velocity_views_per_day_proxy": round(velocity, 2),
         "engagement_rate": round(engagement, 6), "niche_matches": matches,
@@ -637,8 +813,11 @@ class GlobalViralScout:
     def _call(self, profile: MonitoringProfile, method: str, path: str,
               params: Dict[str, Any], units: int, now: datetime,
               use_cache: bool = True) -> dict:
+        # publishedAfter muda a cada execução; fora da chave de cache para o
+        # TTL funcionar (o filtro duro local continua impondo a janela).
+        cache_params = {k: v for k, v in params.items() if k != "publishedAfter"}
         if use_cache and not self._fixture_mode:
-            cached = self.store.cache_get(method, params, now)
+            cached = self.store.cache_get(method, cache_params, now)
             if cached is not None:
                 return cached
         attempt = 0
@@ -668,12 +847,13 @@ class GlobalViralScout:
                 status, payload = 0, {}
             if status == 200:
                 if use_cache and not self._fixture_mode:
-                    self.store.cache_put(method, params, payload, now, profile.cache_ttl_hours)
+                    self.store.cache_put(method, cache_params, payload, now,
+                                         profile.cache_ttl_hours)
                 return payload
             reason = _error_reason(payload)
-            if reason in {"quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"} \
-                    and status in (403, 429) and reason != "rateLimitExceeded":
-                raise YouTubeApiStop("quota", f"YouTube quotaExceeded em {method}")
+            if reason in {"quotaExceeded", "dailyLimitExceeded",
+                          "userRateLimitExceeded"} and status in (403, 429):
+                raise YouTubeApiStop("quota", f"YouTube {reason} em {method}")
             if status in (400, 401, 403) and reason in {
                     "keyInvalid", "authError", "forbidden", "accessNotConfigured"}:
                 raise YouTubeApiStop("auth", f"YouTube auth/key inválida em {method}: {reason}")
@@ -686,36 +866,71 @@ class GlobalViralScout:
             raise YouTubeApiStop("api_error", f"YouTube {method} HTTP {status} {reason}".strip())
 
     def run(self, profile: MonitoringProfile, now: Optional[datetime] = None,
-            mode: str = "live") -> Dict[str, Any]:
-        now = now or datetime.now(timezone.utc)
+            mode: str = "live", allow_inactive: bool = False) -> Dict[str, Any]:
+        profile.validate()
+        if not profile.active and not allow_inactive:
+            raise ValueError(
+                f"perfil {profile.profile_key} inativo; coleta recusada "
+                "(ative o perfil ou use allow_inactive explicitamente)")
+        now = _aware(now) or datetime.now(timezone.utc)
+        started_mono = time.monotonic()
         self.search_used = 0; self.units_used = 0
         self._fixture_mode = (mode == "dry_run")
-        self.store.upsert_profile(profile, now)
-        self.store.purge_expired(now, profile.retention_days)
+        if not self._fixture_mode:
+            # Dry-run não grava perfil/vídeos/ausências nem expurga dados
+            # reais: só o registro de auditoria da execução (mode=dry_run),
+            # que o painel ignora. Fixture nunca polui ranking/painel.
+            self.store.upsert_profile(profile, now)
+            self.store.purge_expired(now, profile.retention_days)
         run_id = str(uuid.uuid4())
         self.store.start_run(run_id, profile, mode, now)
-        published_after = (now - timedelta(days=profile.window_days)).strftime(
+        # -1s: publishedAfter é exclusivo na API; a borda de 90d é inclusiva
+        # no filtro local, então a busca precisa incluir o instante do corte.
+        published_after = (now - timedelta(days=profile.window_days, seconds=1)).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
         status, error = "completed", None
         per_country: Dict[str, Any] = {}
+        attempted = set()
         try:
             for country in profile.target_countries:
-                per_country[country] = self._scan_country(
+                attempted.add(country)
+                result = self._scan_country(
                     profile, country, run_id, now, published_after)
+                per_country[country] = result
+                if result.get("error"):
+                    status = "partial"
+                    error = error or result["error"]
         except QuotaBudgetExceeded as exc:
             status, error = "partial", str(exc)
         except YouTubeApiStop as exc:
             status = "stopped_quota" if exc.kind == "quota" else \
                 "stopped_auth" if exc.kind == "auth" else "failed"
             error = str(exc)
-        self.store.finish_run(run_id, status, datetime.now(timezone.utc)
-                              if mode == "live" else now,
-                              self.search_used, self.units_used, error)
+        except Exception as exc:  # falha inesperada não deixa run "running"
+            status, error = "failed", f"{type(exc).__name__}: {exc}"
+        if status != "completed" and not self._fixture_mode:
+            for country in profile.target_countries:
+                if country not in attempted:
+                    try:
+                        self.store.record_country_result(
+                            run_id, profile, country, 0, 0, 0, [],
+                            f"não executado: execução interrompida ({error})",
+                            now, absence=False)
+                    except Exception:
+                        pass
+        finished = now + timedelta(seconds=time.monotonic() - started_mono)
+        try:
+            self.store.finish_run(run_id, status, finished,
+                                  self.search_used, self.units_used, error)
+        except Exception:
+            pass
         return {"run_id": run_id, "status": status, "error": error, "mode": mode,
                 "shadow_mode": True, "quota_search_calls": self.search_used,
                 "quota_units": self.units_used, "countries": per_country,
                 "ranking": {c: [self._public(v) for v in vs]
-                            for c, vs in self.store.ranking(profile.profile_key).items()}}
+                            for c, vs in self.store.ranking(
+                                profile.profile_key, now=now,
+                                retention_days=profile.retention_days).items()}}
 
     @staticmethod
     def _public(row: dict) -> dict:
@@ -750,11 +965,20 @@ class GlobalViralScout:
                     if page_token:
                         params["pageToken"] = page_token
                     queries.append(kw)
-                    payload = self._call(profile, "search.list", "search", params, 1, now)
+                    # search.list tem bucket próprio de quota (100/dia);
+                    # não consome as unidades dos demais métodos.
+                    payload = self._call(profile, "search.list", "search", params, 0, now)
+                    if not isinstance(payload, dict):
+                        payload = {}
                     new_ids = []
-                    for item in payload.get("items", []):
-                        vid = (item.get("id") or {}).get("videoId")
-                        if vid and vid not in keyword_by_id:
+                    items = payload.get("items")
+                    for item in items if isinstance(items, list) else []:
+                        if len(candidate_ids) >= profile.max_candidates_per_country:
+                            break
+                        vid = (item.get("id") or {}).get("videoId") \
+                            if isinstance(item, dict) else None
+                        if isinstance(vid, str) and _VIDEO_ID_RE.match(vid) \
+                                and vid not in keyword_by_id:
                             keyword_by_id[vid] = kw
                             candidate_ids.append(vid); new_ids.append(vid)
                     if new_ids:
@@ -763,11 +987,40 @@ class GlobalViralScout:
                     page_token = payload.get("nextPageToken")
                     if not page_token or len(eligible) >= profile.max_eligible_per_country:
                         break
-        except (QuotaBudgetExceeded, YouTubeApiStop) as exc:
-            stop_reason = str(exc)
+        except YouTubeApiStop as exc:
+            if exc.kind == "api_error":
+                # Falha parcial do país: registra e segue para os demais.
+                reason = f"erro parcial no país-alvo {country}: {exc}"
+                self._record_country(profile, country, run_id, now, candidate_ids,
+                                     evaluated, eligible, queries, reason,
+                                     absence=False)
+                return {"target_country": country,
+                        "candidates_found": len(candidate_ids),
+                        "candidates_evaluated": evaluated,
+                        "eligible": len(eligible), "absence": False,
+                        "reason": reason, "queries": sorted(set(queries)),
+                        "error": reason}
             self._record_country(profile, country, run_id, now, candidate_ids,
-                                 evaluated, eligible, queries, stop_reason)
+                                 evaluated, eligible, queries, str(exc),
+                                 absence=False)
             raise
+        except QuotaBudgetExceeded as exc:
+            self._record_country(profile, country, run_id, now, candidate_ids,
+                                 evaluated, eligible, queries, str(exc),
+                                 absence=False)
+            raise
+        except Exception as exc:
+            reason = (f"erro parcial no país-alvo {country}: "
+                      f"{type(exc).__name__}: {exc}")
+            self._record_country(profile, country, run_id, now, candidate_ids,
+                                 evaluated, eligible, queries, reason,
+                                 absence=False)
+            return {"target_country": country,
+                    "candidates_found": len(candidate_ids),
+                    "candidates_evaluated": evaluated,
+                    "eligible": len(eligible), "absence": False,
+                    "reason": reason, "queries": sorted(set(queries)),
+                    "error": reason}
         reason = ("elegíveis encontrados" if eligible else
                   f"ausência: nenhum vídeo >{profile.min_views} views em "
                   f"{profile.window_days}d compatível com o nicho no país-alvo "
@@ -779,10 +1032,13 @@ class GlobalViralScout:
                 "absence": len(eligible) == 0, "reason": reason, "queries": queries}
 
     def _record_country(self, profile, country, run_id, now, candidate_ids,
-                        evaluated, eligible, queries, reason) -> None:
+                        evaluated, eligible, queries, reason,
+                        absence: Optional[bool] = None) -> None:
+        if self._fixture_mode:
+            return  # dry-run não grava ausência/resultado
         self.store.record_country_result(
             run_id, profile, country, len(candidate_ids), evaluated,
-            len(eligible), sorted(set(queries)), reason, now)
+            len(eligible), sorted(set(queries)), reason, now, absence=absence)
 
     def _evaluate_batch(self, profile, country, run_id, now, video_ids,
                         keyword_by_id, eligible) -> int:
@@ -792,12 +1048,20 @@ class GlobalViralScout:
             payload = self._call(profile, "videos.list", "videos", {
                 "part": "snippet,statistics,contentDetails",
                 "id": ",".join(batch)}, 1, now)
-            for item in payload.get("items", []):
+            items = payload.get("items") if isinstance(payload, dict) else []
+            for item in items if isinstance(items, list) else []:
+                if len(eligible) >= profile.max_eligible_per_country:
+                    break  # teto de elegíveis/país é duro, inclusive no lote
+                if not isinstance(item, dict):
+                    continue
                 video = evaluate_video(profile, item,
                                        keyword_by_id.get(item.get("id", ""), ""), now)
-                self.store.upsert_video(run_id, profile, country, video, now)
+                if not video["video_id"]:
+                    continue
+                if not self._fixture_mode:
+                    self.store.upsert_video(run_id, profile, country, video, now)
                 evaluated += 1
-                if video["eligible"] and len(eligible) < profile.max_eligible_per_country:
+                if video["eligible"]:
                     eligible.append(video)
         return evaluated
 
@@ -866,15 +1130,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     store = ScoutStore(_engine_from_env(args.db_url))
     if args.seed_profiles:
         store.seed_default_profiles(now)
+    profile = store.get_profile(args.profile)
+    if profile is None:
+        if args.profile != MonitoringProfile().profile_key:
+            print(json.dumps({"status": "blocked",
+                              "error": f"perfil desconhecido: {args.profile} "
+                                       "(use --seed-profiles ou um profile_key válido)"},
+                             ensure_ascii=False))
+            return 2
+        profile = MonitoringProfile()
     if args.purge_expired:
-        print(json.dumps(store.purge_expired(now), ensure_ascii=False)); return 0
-    profile = store.get_profile(args.profile) or MonitoringProfile()
+        print(json.dumps(store.purge_expired(now, profile.retention_days),
+                         ensure_ascii=False)); return 0
     if args.panel_json:
         print(json.dumps(store.panel_data(profile.profile_key, now),
                          ensure_ascii=False, default=str)); return 0
     if args.dry_run:
         scout = GlobalViralScout(store, api_key=None, transport=fixture_transport(now))
-        result = scout.run(profile, now=now, mode="dry_run")
+        result = scout.run(profile, now=now, mode="dry_run", allow_inactive=True)
     else:
         api_key = os.getenv("YOUTUBE_API_KEY")
         if not api_key:
@@ -883,7 +1156,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                                        "configure a chave (leitura pública não exige OAuth)"},
                              ensure_ascii=False))
             return 2
-        result = GlobalViralScout(store, api_key=api_key).run(profile, now=now, mode="live")
+        try:
+            result = GlobalViralScout(store, api_key=api_key).run(
+                profile, now=now, mode="live")
+        except ValueError as exc:
+            print(json.dumps({"status": "blocked", "error": str(exc)},
+                             ensure_ascii=False))
+            return 2
     print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
     return 0 if result["status"] in {"completed", "partial"} else 1
 
