@@ -38,7 +38,7 @@
         <div class="glass-card p-6 rounded-3xl">
             <p class="text-gray-400 text-sm uppercase tracking-widest">Perfil</p>
             <p class="text-xl font-bold mt-2">{{ panel.profile_key }}</p>
-            <p class="text-gray-400 text-sm">Score = potencial editorial explicável (views, velocidade proxy, engajamento, recência, nicho). Sem Audience Demand nesta sprint.</p>
+            <p class="text-gray-400 text-sm">Score = potencial editorial explicável (views, velocidade proxy, engajamento, recência, nicho), com teto de sanidade para engajamento anômalo (likes/views &lt;0,1% = suspeito, sinalizado e rebaixado, sem deixar de ser elegível). Sem Audience Demand nesta sprint.</p>
         </div>
     </section>
 
@@ -67,7 +67,11 @@
             <tbody>
             {% for v in videos %}
                 <tr class="border-t border-white/5">
-                    <td class="p-4"><a class="text-blue-300 hover:underline" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a></td>
+                    <td class="p-4"><a class="text-blue-300 hover:underline" href="{{ v.url }}" target="_blank" rel="noopener">{{ v.title }}</a>
+                    {% if v.engagement_flag %}
+                    <span class="block mt-1 text-xs font-bold text-amber-300" title="{{ v.engagement_flag_reason }}">⚠ {{ v.engagement_flag }} — {{ v.engagement_flag_reason }}</span>
+                    {% endif %}
+                    <span class="block mt-1 text-xs text-gray-500">keyword: {{ v.query_keyword }}{% if v.likes_ratio is not none and v.likes_ratio is defined %} · likes/views {{ "%.3f"|format(v.likes_ratio * 100) }}%{% endif %}</span></td>
                     <td class="p-4 text-gray-300">{{ v.channel_title }}</td>
                     <td class="p-4 text-right">{{ "{:,}".format(v.views).replace(",", ".") }}</td>
                     <td class="p-4 text-right text-gray-400">{{ v.published_at }}</td>

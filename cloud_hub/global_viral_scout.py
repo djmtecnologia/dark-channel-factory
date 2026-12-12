@@ -83,18 +83,31 @@ class MonitoringProfile:
     sub_niches: List[str] = field(default_factory=lambda: [
         "AI tools for business", "AI automation", "make money with AI",
     ])
+    # Keywords diversas (correção pós-1ª execução live, 2026-12-12): a
+    # query única "AI business" ocupava as 2 páginas e o teto de
+    # candidatos, e as demais keywords nunca rodavam. Com a alocação por
+    # país (ver GlobalViralScout._plan_keywords), 6 keywords x 3 países
+    # x 1 página = 18 buscas = orçamento da execução.
     primary_keywords: List[str] = field(default_factory=lambda: [
-        "AI business", "AI tools", "AI automation",
+        "AI business", "make money with AI", "AI agents business",
+        "AI side hustle", "AI automation business", "Claude AI business",
     ])
     secondary_keywords: List[str] = field(default_factory=lambda: [
-        "ChatGPT", "artificial intelligence", "AI agents", "make money with AI",
+        "AI tools", "AI automation", "ChatGPT",
+        "artificial intelligence", "AI agents", "AI tools for business",
     ])
     exclusion_keywords: List[str] = field(default_factory=list)
     target_countries: List[str] = field(default_factory=lambda: ["US", "GB", "CA"])
     window_days: int = 90
     min_views: int = 1_000_000
     max_eligible_per_country: int = 20
-    max_candidates_per_country: int = 100
+    # 300 = 6 keywords x 50 resultados/país na alocação default; o teto
+    # antigo (100) era atingido pela 1ª keyword e matava a diversidade.
+    max_candidates_per_country: int = 300
+    # Versão do default de config: seed só atualiza perfil salvo se ele
+    # ainda for exatamente o default antigo (v1); customização de Derik
+    # nunca é sobrescrita.
+    config_version: int = 2
     max_pages_per_keyword: int = 2
     search_page_size: int = 50
     frequency_hours: int = 24
@@ -107,18 +120,27 @@ class MonitoringProfile:
     retention_days: int = 30
     active: bool = True
 
-    def keywords(self) -> List[str]:
+    @staticmethod
+    def _dedup_keywords(keywords: Sequence[str]) -> List[str]:
+        """Dedup case/espaço-insensível preservando a 1ª forma e a ordem:
+        a mesma query nunca roda duas vezes na mesma execução/país."""
         seen, out = set(), []
-        for kw in list(self.primary_keywords) + list(self.secondary_keywords):
-            k = kw.strip()
-            if k and k.lower() not in seen:
-                seen.add(k.lower()); out.append(k)
+        for kw in keywords:
+            if not isinstance(kw, str):
+                continue
+            k = re.sub(r"\s+", " ", kw).strip()
+            if k and k.casefold() not in seen:
+                seen.add(k.casefold()); out.append(k)
         return out
+
+    def keywords(self) -> List[str]:
+        return self._dedup_keywords(
+            list(self.primary_keywords) + list(self.secondary_keywords))
 
     def search_keywords(self) -> List[str]:
         """Só primárias vão para search.list (quota); secundárias servem
         à compatibilidade de nicho na avaliação local."""
-        return [k.strip() for k in self.primary_keywords if k.strip()]
+        return self._dedup_keywords(self.primary_keywords)
 
     def validate(self) -> "MonitoringProfile":
         """Valida e normaliza o perfil. Impede baixar silenciosamente as
@@ -166,6 +188,7 @@ class MonitoringProfile:
         _int("daily_units_cap", self.daily_units_cap, 0, 10_000)
         _int("cache_ttl_hours", self.cache_ttl_hours, 0, 24 * 30)
         _int("retention_days", self.retention_days, 1, 30)
+        _int("config_version", self.config_version, 1, 100)
         if not isinstance(self.active, bool):
             raise ValueError(f"active inválido: {self.active!r}")
         return self
@@ -176,7 +199,22 @@ class MonitoringProfile:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "MonitoringProfile":
         known = {f for f in cls.__dataclass_fields__}  # type: ignore[attr-defined]
-        return cls(**{k: v for k, v in (data or {}).items() if k in known})
+        clean = {k: v for k, v in (data or {}).items() if k in known}
+        if clean and "config_version" not in clean:
+            clean["config_version"] = 1  # config salva antes do versionamento
+        return cls(**clean)
+
+
+def legacy_default_us_profile() -> MonitoringProfile:
+    """Default US da Sprint 1 (v1), como ficou salvo no banco de Derik
+    após a 1ª execução live. O seed compara o perfil salvo com este
+    snapshot: só atualiza para o default novo se for idêntico (ou seja,
+    nunca foi customizado)."""
+    return MonitoringProfile(
+        primary_keywords=["AI business", "AI tools", "AI automation"],
+        secondary_keywords=["ChatGPT", "artificial intelligence",
+                            "AI agents", "make money with AI"],
+        max_candidates_per_country=100, config_version=1)
 
 
 def default_profiles() -> List[MonitoringProfile]:
@@ -270,6 +308,14 @@ gvs_videos = Table(
     Column("ineligibility_reasons", Text),
     Column("score", Float, index=True),
     Column("score_components_json", Text),
+    # Sanidade de engajamento (correção 2026-12-12): flag/motivo/ratios
+    # persistidos para o painel mostrar o sinal; vídeo anômalo continua
+    # elegível, só é sinalizado e rebaixado no ranking.
+    Column("suspicious_low_engagement", Boolean, default=False, index=True),
+    Column("engagement_flag", String(64)),
+    Column("engagement_flag_reason", Text),
+    Column("likes_ratio", Float),
+    Column("comments_ratio", Float),
     Column("first_seen_at", DateTime(timezone=True)),
     Column("last_seen_at", DateTime(timezone=True), index=True),
     UniqueConstraint("profile_key", "video_id", "target_country", name="uq_gvs_video"),
@@ -307,14 +353,40 @@ gvs_api_cache = Table(
 )
 Index("ix_gvs_videos_ranking", gvs_videos.c.profile_key, gvs_videos.c.target_country,
       gvs_videos.c.eligible, gvs_videos.c.score)
+# Estado operacional pequeno (ex.: cursor de rotação de keywords).
+gvs_state = Table(
+    "gvs_state", metadata,
+    Column("key", String(128), primary_key=True),
+    Column("value", Text),
+    Column("updated_at", DateTime(timezone=True)),
+)
 
 GVS_TABLES = [gvs_profiles, gvs_runs, gvs_country_results, gvs_videos,
-              gvs_snapshots, gvs_quota_ledger, gvs_api_cache]
+              gvs_snapshots, gvs_quota_ledger, gvs_api_cache, gvs_state]
+
+# Colunas adicionadas depois da Sprint 1: create_all não altera tabela
+# existente, então o upgrade completa o que faltar (SQLite/Postgres).
+_GVS_VIDEO_ADDED_COLUMNS = {
+    "suspicious_low_engagement": "BOOLEAN",
+    "engagement_flag": "VARCHAR(64)",
+    "engagement_flag_reason": "TEXT",
+    "likes_ratio": "FLOAT",
+    "comments_ratio": "FLOAT",
+}
 
 
 def upgrade(engine: Engine) -> None:
-    """Migration aditiva: cria somente tabelas gvs_* (idempotente)."""
+    """Migration aditiva: cria somente tabelas gvs_* (idempotente) e
+    adiciona colunas novas em gvs_videos quando o banco já existia."""
     metadata.create_all(engine, tables=GVS_TABLES, checkfirst=True)
+    existing = {c["name"] for c in inspect(engine).get_columns("gvs_videos")}
+    missing = {k: v for k, v in _GVS_VIDEO_ADDED_COLUMNS.items()
+               if k not in existing}
+    if missing:
+        with engine.begin() as conn:
+            for name, ddl_type in missing.items():
+                conn.exec_driver_sql(
+                    f"ALTER TABLE gvs_videos ADD COLUMN {name} {ddl_type}")
 
 
 def downgrade(engine: Engine) -> None:
@@ -365,9 +437,42 @@ class ScoutStore:
         self._retry_on_conflict(_do)
 
     def seed_default_profiles(self, now: datetime) -> None:
-        """Semeia defaults SEM sobrescrever customizações já salvas."""
+        """Semeia defaults SEM sobrescrever customizações já salvas.
+
+        Única exceção: o perfil US salvo ainda idêntico ao default antigo
+        (v1, nunca customizado) é atualizado para o default novo (v2,
+        keywords diversas) — senão a correção nunca chegaria ao banco de
+        quem já rodou a Sprint 1. Qualquer diferença = customização
+        preservada."""
         for p in default_profiles():
+            if p.profile_key == "us_aibusinessus":
+                stored = self.get_profile(p.profile_key)
+                if stored is not None and \
+                        stored.to_dict() == legacy_default_us_profile().to_dict():
+                    self.upsert_profile(p, now)
+                    continue
             self.upsert_profile(p, now, only_if_missing=True)
+
+    # estado operacional (cursor de rotação de keywords) ------------------
+    def get_state(self, key: str) -> Optional[str]:
+        with self.engine.connect() as conn:
+            row = conn.execute(select(gvs_state.c.value).where(
+                gvs_state.c.key == key)).first()
+        return row[0] if row else None
+
+    def set_state(self, key: str, value: str, now: datetime) -> None:
+        def _do():
+            with self.engine.begin() as conn:
+                exists = conn.execute(select(gvs_state.c.key).where(
+                    gvs_state.c.key == key)).first()
+                if exists:
+                    conn.execute(gvs_state.update().where(
+                        gvs_state.c.key == key).values(
+                        value=value, updated_at=now))
+                else:
+                    conn.execute(gvs_state.insert().values(
+                        key=key, value=value, updated_at=now))
+        self._retry_on_conflict(_do)
 
     def get_profile(self, profile_key: str) -> Optional[MonitoringProfile]:
         with self.engine.connect() as conn:
@@ -532,6 +637,12 @@ class ScoutStore:
                 ineligibility_reasons=json.dumps(video["reasons"]),
                 score=video["score"],
                 score_components_json=json.dumps(video["score_components"]),
+                suspicious_low_engagement=bool(
+                    video.get("suspicious_low_engagement")),
+                engagement_flag=video.get("engagement_flag"),
+                engagement_flag_reason=video.get("engagement_flag_reason"),
+                likes_ratio=video.get("likes_ratio"),
+                comments_ratio=video.get("comments_ratio"),
                 last_seen_at=now)
             if row:
                 conn.execute(gvs_videos.update().where(
@@ -620,6 +731,49 @@ class ScoutStore:
             "shadow_mode": True,
         }
 
+    def rescore_profile(self, profile_key: str) -> Dict[str, Any]:
+        """Reavalia score/flag dos vídeos já coletados, SEM chamada à API
+        (quota zero): reaplica a sanidade de engajamento sobre os
+        componentes base já persistidos. Snapshots históricos são
+        preservados como coletados; só o registro atual/ranking muda."""
+        with self.engine.connect() as conn:
+            rows = [dict(r) for r in conn.execute(select(gvs_videos).where(
+                gvs_videos.c.profile_key == profile_key)).mappings().all()]
+        updated = flagged = 0
+        with self.engine.begin() as conn:
+            for row in rows:
+                try:
+                    components = json.loads(row.get("score_components_json") or "{}")
+                    if not isinstance(components, dict):
+                        components = {}
+                except (ValueError, TypeError):
+                    components = {}
+                components.pop("engagement_sanity_penalty", None)
+                base = round(sum(v for v in components.values()
+                                 if isinstance(v, (int, float))), 2) \
+                    if components else float(row.get("score") or 0.0)
+                sanity = engagement_sanity(
+                    int(row.get("views") or 0), row.get("likes"),
+                    row.get("comments"), row.get("duration_seconds"))
+                score, penalty = apply_engagement_sanity(base, sanity)
+                components["engagement_sanity_penalty"] = penalty
+                conn.execute(gvs_videos.update().where(
+                    gvs_videos.c.id == row["id"]).values(
+                    score=score,
+                    score_components_json=json.dumps(components),
+                    suspicious_low_engagement=(
+                        sanity["flag"] == "suspicious_low_engagement"),
+                    engagement_flag=sanity["flag"],
+                    engagement_flag_reason=sanity["reason"]
+                    if sanity["flag"] else None,
+                    likes_ratio=sanity["likes_ratio"],
+                    comments_ratio=sanity["comments_ratio"]))
+                updated += 1
+                flagged += 1 if sanity["flag"] else 0
+        return {"profile_key": profile_key, "rescored": updated,
+                "flagged": flagged, "quota_search_calls": 0,
+                "quota_units": 0, "shadow_mode": True}
+
 
 # --------------------------------------------------------------------------
 # Elegibilidade + score explicável
@@ -672,6 +826,85 @@ def _norm_title(value: Any) -> str:
     return value if isinstance(value, str) else ("" if value is None else str(value))
 
 
+# Faixas de sanidade de engajamento, calibradas na 1ª execução live
+# (2026-12-12): legítimos com likes/views de ~0,8–1,7% (Mark Tilbury
+# 1,58% e 1,71%; Jay E 1,09%); suspeitos de view promovida/comprada com
+# <=0,011% (10,5M views/1.173 likes; 1,67M/1 like; 2,69M/121 likes).
+# Uma ordem de grandeza abaixo do legítimo mais fraco já é anômalo:
+ENGAGEMENT_STRONG_MAX_LIKES_RATIO = 0.001   # <0,1% likes/views: forte
+ENGAGEMENT_MODERATE_MAX_LIKES_RATIO = 0.003  # 0,1–0,3%: moderado
+ENGAGEMENT_STRONG_SCORE_CAP = 35.0
+ENGAGEMENT_MODERATE_SCORE_CAP = 55.0
+# Comentários quase zero corroboram (legítimos >=0,03% comments/views;
+# suspeitos <=0,0009%): só reforça faixa moderada -> forte, nunca condena
+# sozinho (comentários desativados podem ser legítimos).
+ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO = 0.0001  # <0,01%
+
+
+def engagement_sanity(views: int, likes: Optional[int],
+                      comments: Optional[int],
+                      duration_seconds: Optional[int] = None) -> Dict[str, Any]:
+    """Classifica o engajamento sem mudar elegibilidade.
+
+    Retorna flag/motivo/ratios e o teto de score aplicável. Likes
+    ocultos/ausentes = desconhecido (sem punição nem invenção de zero);
+    likes=0 com >1M views é evidência, não ausência. Duração curta só
+    reforça o motivo de um sinal já existente — Short com engajamento
+    normal não é punido."""
+    likes_ratio = (likes / views) if (likes is not None and views) else None
+    comments_ratio = (comments / views) \
+        if (comments is not None and views) else None
+    out: Dict[str, Any] = {
+        "flag": None, "level": None, "reason": None, "score_cap": None,
+        "likes_ratio": round(likes_ratio, 8) if likes_ratio is not None else None,
+        "comments_ratio": round(comments_ratio, 8)
+        if comments_ratio is not None else None,
+    }
+    if likes_ratio is None:
+        out["level"] = "unknown"
+        out["reason"] = "likes ocultos/ausentes: sanidade de engajamento desconhecida"
+        return out
+    pct = likes_ratio * 100
+    if likes_ratio < ENGAGEMENT_STRONG_MAX_LIKES_RATIO:
+        level, cap = "strong", ENGAGEMENT_STRONG_SCORE_CAP
+    elif likes_ratio < ENGAGEMENT_MODERATE_MAX_LIKES_RATIO:
+        level, cap = "moderate", ENGAGEMENT_MODERATE_SCORE_CAP
+        if comments_ratio is not None and \
+                comments_ratio < ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO:
+            level, cap = "strong", ENGAGEMENT_STRONG_SCORE_CAP
+    else:
+        out["level"] = "ok"
+        return out
+    reason = (f"likes/views {pct:.3f}% "
+              f"({'forte' if level == 'strong' else 'moderado'}: "
+              f"legítimos observados ~0,8–1,7%; provável view promovida)")
+    if comments is None:
+        reason += "; comentários indisponíveis/desativados"
+    elif comments_ratio is not None and \
+            comments_ratio < ENGAGEMENT_CORROBORATION_MAX_COMMENTS_RATIO:
+        reason += f"; comments/views {comments_ratio * 100:.4f}% corrobora"
+    if duration_seconds is not None and duration_seconds <= 60:
+        reason += f"; duração curta ({duration_seconds}s) reforça o sinal"
+        if level == "strong":
+            cap = min(cap, 30.0)
+    out.update({
+        "flag": "suspicious_low_engagement" if level == "strong"
+        else "low_engagement",
+        "level": level, "reason": reason, "score_cap": cap,
+    })
+    return out
+
+
+def apply_engagement_sanity(base_score: float,
+                            sanity: Dict[str, Any]) -> Tuple[float, float]:
+    """Aplica o teto de sanidade. Retorna (score_final, penalidade<=0)
+    para o componente auditável ``engagement_sanity_penalty``."""
+    cap = sanity.get("score_cap")
+    if cap is None or base_score <= cap:
+        return round(base_score, 2), 0.0
+    return round(cap, 2), round(cap - base_score, 2)
+
+
 def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
                    now: datetime) -> Dict[str, Any]:
     if not isinstance(item, dict):
@@ -721,6 +954,8 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
     age_days = max((now - published).total_seconds() / 86400.0, 0.0) if published else 0.0
     velocity = views / max(age_days, 1.0)  # proxy views/dia (rotulado)
     engagement = ((likes or 0) + (comments or 0)) / views if views else 0.0
+    duration_seconds = _parse_iso8601_duration(details.get("duration", ""))
+    sanity = engagement_sanity(views, likes, comments, duration_seconds)
     components = {
         "views_log": round(min(math.log10(max(views, 1)) / 7.0, 1.0) * 40, 2),
         "velocity_proxy": round(min(velocity / 100_000.0, 1.0) * 30, 2),
@@ -728,6 +963,9 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
         "recency": round(max(1.0 - age_days / max(profile.window_days, 1), 0.0) * 10, 2),
         "niche_match": round(min(len(matches) / 3.0, 1.0) * 5, 2),
     }
+    base_score = round(sum(components.values()), 2)
+    score, penalty = apply_engagement_sanity(base_score, sanity)
+    components["engagement_sanity_penalty"] = penalty
     video_id = item.get("id", "")
     if not isinstance(video_id, str) or not _VIDEO_ID_RE.match(video_id):
         reasons.append("video_id_invalido")
@@ -738,14 +976,19 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
         if isinstance(snippet.get("channelId"), str) else "",
         "channel_title": _norm_title(snippet.get("channelTitle", "")),
         "published_at": published, "views": views, "likes": likes,
-        "comments": comments,
-        "duration_seconds": _parse_iso8601_duration(details.get("duration", "")),
+        "comments": comments, "duration_seconds": duration_seconds,
         "declared_language": declared,
         "url": f"https://www.youtube.com/watch?v={video_id}",
         "query_keyword": query_keyword, "eligible": not reasons, "reasons": reasons,
         "age_days": round(age_days, 2), "velocity_views_per_day_proxy": round(velocity, 2),
         "engagement_rate": round(engagement, 6), "niche_matches": matches,
-        "score": round(sum(components.values()), 2), "score_components": components,
+        "score": score, "score_components": components,
+        "engagement_sanity": sanity,
+        "suspicious_low_engagement": sanity["flag"] == "suspicious_low_engagement",
+        "engagement_flag": sanity["flag"],
+        "engagement_flag_reason": sanity["reason"] if sanity["flag"] else None,
+        "likes_ratio": sanity["likes_ratio"],
+        "comments_ratio": sanity["comments_ratio"],
     }
 
 
@@ -891,11 +1134,14 @@ class GlobalViralScout:
         status, error = "completed", None
         per_country: Dict[str, Any] = {}
         attempted = set()
+        planned_keywords, slots_per_country, cursor, advance = \
+            self._plan_keywords(profile)
         try:
-            for country in profile.target_countries:
+            for idx, country in enumerate(profile.target_countries):
                 attempted.add(country)
                 result = self._scan_country(
-                    profile, country, run_id, now, published_after)
+                    profile, country, run_id, now, published_after,
+                    planned_keywords, slots_per_country[idx])
                 per_country[country] = result
                 if result.get("error"):
                     status = "partial"
@@ -918,6 +1164,15 @@ class GlobalViralScout:
                             now, absence=False)
                     except Exception:
                         pass
+        if not self._fixture_mode and advance and \
+                any(not r.get("error") for r in per_country.values()):
+            # Rotação só avança se algum país foi varrido de fato; falha
+            # total (auth/quota) não pula keywords não cobertas.
+            total = len(profile.search_keywords())
+            if total:
+                self.store.set_state(
+                    f"keyword_cursor:{profile.profile_key}",
+                    str((cursor + advance) % total), now)
         finished = now + timedelta(seconds=time.monotonic() - started_mono)
         try:
             self.store.finish_run(run_id, status, finished,
@@ -927,6 +1182,9 @@ class GlobalViralScout:
         return {"run_id": run_id, "status": status, "error": error, "mode": mode,
                 "shadow_mode": True, "quota_search_calls": self.search_used,
                 "quota_units": self.units_used, "countries": per_country,
+                "keywords_planned": planned_keywords,
+                "search_slots_per_country": dict(
+                    zip(profile.target_countries, slots_per_country)),
                 "ranking": {c: [self._public(v) for v in vs]
                             for c, vs in self.store.ranking(
                                 profile.profile_key, now=now,
@@ -940,31 +1198,76 @@ class GlobalViralScout:
                 out[k] = _aware(out[k]).isoformat()
         return out
 
+    def _plan_keywords(self, profile: MonitoringProfile
+                       ) -> Tuple[List[str], List[int], int, int]:
+        """Alocação de buscas dentro do orçamento da execução.
+
+        O orçamento (default 18) é dividido igualmente entre os países
+        (default 6/país); cada país roda 1 página de cada keyword
+        planejada antes de qualquer 2ª página — diversidade antes de
+        profundidade. Se há mais keywords que slots/país, uma janela
+        rotativa persistida (cursor em gvs_state) cobre o conjunto ao
+        longo das execuções sem repetir keyword antes de cobrir todas.
+        Default: 6 keywords x 3 países x 1 página = 18 buscas.
+        Trade-off: menos profundidade por keyword (50 candidatos) em
+        troca de cobertura de subnichos; 2ª página só com slots sobrando.
+        Retorna (keywords planejadas, slots por país, cursor, avanço)."""
+        keywords = profile.search_keywords()
+        countries = max(len(profile.target_countries), 1)
+        base, remainder = divmod(max(profile.run_search_budget, 0), countries)
+        slots = [base + (1 if i < remainder else 0)
+                 for i in range(len(profile.target_countries))]
+        selection = min(len(keywords), max(slots) if slots else 0)
+        cursor = 0
+        if not self._fixture_mode and keywords:
+            try:
+                cursor = int(self.store.get_state(
+                    f"keyword_cursor:{profile.profile_key}") or 0) % len(keywords)
+            except (TypeError, ValueError):
+                cursor = 0
+        planned = [keywords[(cursor + i) % len(keywords)]
+                   for i in range(selection)] if keywords else []
+        advance = selection if len(keywords) > selection else 0
+        return planned, slots, cursor, advance
+
     def _scan_country(self, profile: MonitoringProfile, country: str, run_id: str,
-                      now: datetime, published_after: str) -> Dict[str, Any]:
+                      now: datetime, published_after: str,
+                      planned_keywords: List[str],
+                      max_searches: int) -> Dict[str, Any]:
         queries: List[str] = []
         candidate_ids: List[str] = []
         keyword_by_id: Dict[str, str] = {}
         eligible: List[Dict[str, Any]] = []
         evaluated = 0
-        stop_reason = None
+        searches_done = 0
+        page_tokens: Dict[str, Optional[str]] = {}
+        exhausted = set()
         try:
-            for kw in profile.search_keywords():
-                if len(eligible) >= profile.max_eligible_per_country:
-                    break
-                page_token = None
-                for _page in range(profile.max_pages_per_keyword):
-                    if len(candidate_ids) >= profile.max_candidates_per_country:
+            if max_searches <= 0 or not planned_keywords:
+                raise QuotaBudgetExceeded(
+                    "orçamento de quota atingido antes de search.list "
+                    "(API não chamada)")
+            # Rodadas intercaladas: página 1 de todas as keywords antes
+            # da página 2 de qualquer uma (a 1ª keyword não monopoliza).
+            for _round in range(profile.max_pages_per_keyword):
+                for kw in planned_keywords:
+                    if searches_done >= max_searches \
+                            or len(eligible) >= profile.max_eligible_per_country \
+                            or len(candidate_ids) >= profile.max_candidates_per_country:
                         break
+                    if kw in exhausted:
+                        continue
                     params: Dict[str, Any] = {
                         "part": "snippet", "q": kw, "type": "video",
                         "order": "viewCount", "publishedAfter": published_after,
                         "relevanceLanguage": profile.language, "regionCode": country,
                         "maxResults": min(profile.search_page_size, 50),
                     }
-                    if page_token:
-                        params["pageToken"] = page_token
-                    queries.append(kw)
+                    if page_tokens.get(kw):
+                        params["pageToken"] = page_tokens[kw]
+                    if kw not in queries:
+                        queries.append(kw)
+                    searches_done += 1
                     # search.list tem bucket próprio de quota (100/dia);
                     # não consome as unidades dos demais métodos.
                     payload = self._call(profile, "search.list", "search", params, 0, now)
@@ -979,14 +1282,21 @@ class GlobalViralScout:
                             if isinstance(item, dict) else None
                         if isinstance(vid, str) and _VIDEO_ID_RE.match(vid) \
                                 and vid not in keyword_by_id:
+                            # Proveniência: 1ª keyword que encontrou;
+                            # achado por outra keyword não duplica.
                             keyword_by_id[vid] = kw
                             candidate_ids.append(vid); new_ids.append(vid)
                     if new_ids:
                         evaluated += self._evaluate_batch(
                             profile, country, run_id, now, new_ids, keyword_by_id, eligible)
-                    page_token = payload.get("nextPageToken")
-                    if not page_token or len(eligible) >= profile.max_eligible_per_country:
-                        break
+                    page_tokens[kw] = payload.get("nextPageToken")
+                    if not page_tokens[kw]:
+                        exhausted.add(kw)
+                if searches_done >= max_searches \
+                        or len(eligible) >= profile.max_eligible_per_country \
+                        or len(candidate_ids) >= profile.max_candidates_per_country \
+                        or len(exhausted) >= len(planned_keywords):
+                    break
         except YouTubeApiStop as exc:
             if exc.kind == "api_error":
                 # Falha parcial do país: registra e segue para os demais.
@@ -998,7 +1308,7 @@ class GlobalViralScout:
                         "candidates_found": len(candidate_ids),
                         "candidates_evaluated": evaluated,
                         "eligible": len(eligible), "absence": False,
-                        "reason": reason, "queries": sorted(set(queries)),
+                        "reason": reason, "queries": list(queries),
                         "error": reason}
             self._record_country(profile, country, run_id, now, candidate_ids,
                                  evaluated, eligible, queries, str(exc),
@@ -1019,7 +1329,7 @@ class GlobalViralScout:
                     "candidates_found": len(candidate_ids),
                     "candidates_evaluated": evaluated,
                     "eligible": len(eligible), "absence": False,
-                    "reason": reason, "queries": sorted(set(queries)),
+                    "reason": reason, "queries": list(queries),
                     "error": reason}
         reason = ("elegíveis encontrados" if eligible else
                   f"ausência: nenhum vídeo >{profile.min_views} views em "
@@ -1038,7 +1348,7 @@ class GlobalViralScout:
             return  # dry-run não grava ausência/resultado
         self.store.record_country_result(
             run_id, profile, country, len(candidate_ids), evaluated,
-            len(eligible), sorted(set(queries)), reason, now, absence=absence)
+            len(eligible), list(queries), reason, now, absence=absence)
 
     def _evaluate_batch(self, profile, country, run_id, now, video_ids,
                         keyword_by_id, eligible) -> int:
@@ -1125,6 +1435,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--seed-profiles", action="store_true")
     parser.add_argument("--purge-expired", action="store_true")
     parser.add_argument("--panel-json", action="store_true")
+    parser.add_argument("--rescore", action="store_true",
+                        help="reavalia score/flag de engajamento dos vídeos "
+                             "já coletados, sem API e sem gastar quota")
     args = parser.parse_args(argv)
     now = datetime.now(timezone.utc)
     store = ScoutStore(_engine_from_env(args.db_url))
@@ -1141,6 +1454,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         profile = MonitoringProfile()
     if args.purge_expired:
         print(json.dumps(store.purge_expired(now, profile.retention_days),
+                         ensure_ascii=False)); return 0
+    if args.rescore:
+        # Antes do live de propósito: --seed-profiles --rescore atualiza
+        # o default antigo e reavalia o ranking sem chamar a API.
+        print(json.dumps(store.rescore_profile(profile.profile_key),
                          ensure_ascii=False)); return 0
     if args.panel_json:
         print(json.dumps(store.panel_data(profile.profile_key, now),
