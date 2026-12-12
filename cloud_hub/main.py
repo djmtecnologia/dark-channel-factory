@@ -346,6 +346,39 @@ def add_channel(
     session.commit()
     return RedirectResponse(url="/channels", status_code=303)
 
+# --- GLOBAL VIRAL SCOUT (Sprint 1, modo sombra: só leitura/ranking) ---
+@app.get("/global-viral-scout", response_class=HTMLResponse, tags=["Intelligence"])
+def global_viral_scout_panel(request: Request, tenant: Tenant = Depends(get_current_tenant)):
+    """Painel mínimo somente leitura. Não produz nem publica (modo sombra)."""
+    from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore
+    store = ScoutStore(engine)
+    profile = store.get_profile("us_aibusinessus") or MonitoringProfile()
+    panel = store.panel_data(profile.profile_key, datetime.now(timezone.utc))
+    return templates.TemplateResponse(
+        request=request, name="global_viral_scout.html",
+        context={"request": request, "tenant": tenant, "panel": panel})
+
+@app.post("/admin/trigger-global-viral-scout", tags=["Intelligence"])
+def trigger_global_viral_scout(dry_run: bool = False, admin: str = Depends(authenticate_admin)):
+    """Disparo manual protegido (Basic Auth admin existente).
+
+    Modo sombra: coleta/ranking apenas; nunca cria VideoJob nem publica.
+    """
+    from cloud_hub.global_viral_scout import (
+        GlobalViralScout, MonitoringProfile, ScoutStore, fixture_transport)
+    store = ScoutStore(engine)
+    now = datetime.now(timezone.utc)
+    store.seed_default_profiles(now)
+    profile = store.get_profile("us_aibusinessus") or MonitoringProfile()
+    if dry_run:
+        scout = GlobalViralScout(store, api_key=None, transport=fixture_transport(now))
+        return scout.run(profile, now=now, mode="dry_run")
+    api_key = os.getenv("YOUTUBE_API_KEY")
+    if not api_key:
+        raise HTTPException(status_code=503,
+                            detail="YOUTUBE_API_KEY ausente (leitura pública não exige OAuth)")
+    return GlobalViralScout(store, api_key=api_key).run(profile, now=now, mode="live")
+
 @app.get("/api/health", tags=["System"])
 def health_check():
     return {"status": "healthy", "server": "vercel", "db": "connected" if engine else "error"}

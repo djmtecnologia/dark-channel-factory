@@ -1,0 +1,148 @@
+# Global Viral Scout — Sprint 1 mínima (modo sombra)
+
+Aprovada por Derik em 11/12/2026. Implementa somente a coleta/ranking de
+vídeos virais elegíveis. **Modo sombra:** não produz vídeo, não publica,
+não cria `VideoJob` e não substitui a fonte de temas em produção.
+
+## Arquitetura / contratos
+
+- Módulo: `cloud_hub/global_viral_scout.py`, ancorado no fluxo B
+  (`cloud_hub`, mesmo banco/dashboard/auth) e no desenho do
+  `topic_intelligence` existente (mesma base oficial da API de
+  `youtube_client.py`, perfil editorial por canal). Fica no `cloud_hub`
+  para migration/painel importarem leve, sem carregar o engine do
+  `topic_intelligence`.
+  Nenhuma arquitetura nova; workers RQ da arquitetura A não são reativados;
+  pipeline aprovado (1080p30, legendas amarelas, true-peak, dedup,
+  Quality Gate com veto de cenas pretas/`FAILED_QC`, breaker HF) intocado.
+- `MonitoringProfile` — config por canal (nicho/subnichos, keywords
+  primárias/secundárias, idioma, países-alvo, janela, limiar, limites,
+  frequência, orçamento de quota, retenção).
+- `GlobalViralScout.run(profile)` → dict com `run_id`, `status`
+  (`completed|partial|stopped_quota|stopped_auth|failed`), consumo de
+  quota, resultado por país (incl. ausência) e ranking. Falha de
+  quota/auth para a execução; estouro de orçamento encerra gracioso
+  (`partial`) **antes** de chamar a API.
+- `ScoutStore` — persistência/migration/quota/cache/retenção/painel.
+- Painel: `GET /global-viral-scout` (auth de tenant existente, somente
+  leitura) e disparo manual `POST /admin/trigger-global-viral-scout`
+  (Basic Auth admin existente; `?dry_run=true` usa fixtures).
+
+### Provedores de IA (desenho, sem implementação nesta sprint)
+
+O Scout é coleta + filtro determinístico, **sem LLM**. Provedores
+confirmados disponíveis para as próximas sprints: **Ollama local** e
+**OpenRouter** (já usado como fallback em `shared/ai_orchestrator.py`;
+variável existente `OPENROUTER_API_KEY`, além de `OLLAMA_*`). Nenhum
+contrato desta sprint pressupõe Ollama como único provedor: o AI Provider
+Manager da Sprint 5 fará seleção por tarefa (Ollama local + OpenRouter)
+com custo/health. OpenRouter **não** é pendência/decisão — resta apenas,
+na Sprint 5, definir teto de custo e modelos preferidos.
+
+## Default da Sprint 1 (alterável por Derik)
+
+| Campo | Default |
+|---|---|
+| Canal ativo | US `@AIBusinessUS`, idioma `en`, nicho AI/business |
+| Países-alvo | `US`, `GB`, `CA` (mercados em inglês) |
+| Janela | últimos 90 dias, borda inclusiva: `publicado >= agora-90d` |
+| Views | estritamente `> 1.000.000` (1.000.000 exato é inelegível) |
+| Elegíveis | até 20/país/execução |
+| Keywords de busca | `AI business`, `AI tools`, `AI automation` (só primárias vão ao `search.list`; secundárias servem ao filtro de nicho) |
+| Frequência | 24h (config; agendamento automático fora do escopo) |
+| Orçamento | execução: 18 `search.list` + 100 unidades; dia: 30 buscas + 1.000 unidades (bem abaixo do teto de 100 buscas/dia/projeto) |
+
+Os outros 3 canais (`@KIBusiness-AL`, `@NegociosconIA-ES`,
+`@SecretsArgentIA`) existem como perfis-template **inativos**
+(`--seed-profiles`), sem coleta.
+
+## Como funciona
+
+1. Por país-alvo e keyword primária: `search.list` oficial com
+   `publishedAfter=agora-90d`, `regionCode=<país-alvo>`,
+   `relevanceLanguage=en`, `order=viewCount`, paginação até
+   `max_pages_per_keyword` (2) e teto de candidatos (100/país).
+2. `videos.list` (lotes de 50) para `statistics/contentDetails/snippet`.
+3. Filtro duro local: janela, views `>1M`, compatibilidade de nicho
+   (keyword/nicho/subnicho em título/descrição/tags, sem termos
+   excluídos) e idioma declarado quando presente.
+4. Score de potencial editorial explicável (0–100): views (log) 40 +
+   velocidade proxy views/dia 30 + engajamento 15 + recência 10 +
+   match de nicho 5; componentes persistidos. Não é Audience Demand.
+5. Proveniência registrada: país-**alvo** da busca (a API não fornece
+   país de origem; `regionCode` = pode ser assistido naquele país),
+   idioma declarado, canal de origem (id/nome), datas, views/likes/
+   comentários, duração, URL, query usada e timestamp de coleta.
+6. País sem elegíveis gera registro explícito de ausência (país, janela,
+   limiar, queries, candidatos avaliados, motivo) **sem baixar o limiar**.
+
+Sem scraping, sem download de vídeo/transcrição de terceiros.
+
+## Quota, cache e retenção
+
+- Ledger persistente `gvs_quota_ledger` por dia (reset meia-noite
+  America/Los_Angeles) e método; pré-checagem + reserva em transação
+  antes de cada chamada; retries só em erro transitório (429/5xx/rede),
+  contando quota; `quotaExceeded`/auth param a execução sem retry.
+- Cache de respostas `gvs_api_cache` (TTL default 6h, chave sem a API
+  key); cache hit não consome quota.
+- Retenção 30 dias (política YouTube): `purge_expired` remove
+  metadados/snapshots/resultados por país vencidos e cache expirado;
+  roda no início de cada execução e via `--purge-expired`. Runs e
+  ledger de quota (agregados) permanecem.
+
+## Banco de dados
+
+Tabelas novas aditivas `gvs_profiles`, `gvs_runs`,
+`gvs_country_results`, `gvs_videos`, `gvs_snapshots`,
+`gvs_quota_ledger`, `gvs_api_cache` (índices + uniques de
+idempotência). Migration reversível: `upgrade(engine)` /
+`downgrade(engine)` em `global_viral_scout.py`, ligadas ao
+`migrate_db.migrate()/downgrade()` existentes. Nenhuma tabela existente
+é alterada. Reprocessar o mesmo vídeo não duplica (unique
+perfil+vídeo+país-alvo); cada execução grava snapshot de métricas.
+
+## Como rodar
+
+```bash
+# Dry-run com fixtures sintéticas (sem chave, sem gastar quota,
+# sem tocar o ledger real):
+python -m cloud_hub.global_viral_scout --dry-run --seed-profiles
+
+# Painel em JSON (somente leitura):
+python -m cloud_hub.global_viral_scout --panel-json
+
+# Expurgo de retenção:
+python -m cloud_hub.global_viral_scout --purge-expired
+
+# Live (usa DATABASE_URL do ambiente ou --db-url; exige YOUTUBE_API_KEY):
+python -m cloud_hub.global_viral_scout --seed-profiles
+```
+
+Leitura pública via API key **não exige OAuth** nem reautorização dos
+canais; OAuth só é necessário para publicar/analytics dos canais
+próprios. Variáveis: `YOUTUBE_API_KEY` e `DATABASE_URL` já existem no
+`.env.example`; nenhuma variável nova foi necessária.
+
+## Testes
+
+`tests/unit/test_global_viral_scout.py` — cenários obrigatórios 1–5, 13,
+14, bordas (1.000.000 exato, 90 dias exatos), quota (orçamento não
+chama API, teto diário, `quotaExceeded`, auth, retry contando quota),
+paginação/limite 20, migration up/down, retenção 30d e dry-run sem
+quota real. Fixtures sintéticas; nenhuma chamada real nos testes.
+
+## Critério de aceite
+
+Nenhum inelegível no ranking; quota nunca excedida; ausência registrada
+sem baixar limiar; idempotência; zero regressão no pipeline existente;
+modo sombra sem produção/publicação automática.
+
+## Pendências de Derik
+
+1. Confirmar países-alvo (default US/GB/CA) e keywords/nicho do perfil US.
+2. Confirmar `YOUTUBE_API_KEY`/quota do projeto para a primeira execução
+   live (validação live depende disso; testes/dry-run não gastam quota).
+3. Sprint 5 (futuro): teto de custo e modelos preferidos do OpenRouter/
+   Ollama. Reautorização OAuth dos canais segue necessária só para
+   publicação/analytics, não para este Scout.
