@@ -187,3 +187,24 @@ demais painéis; sem sessão de tenant). Decisão via
   sem link/preço/comissão.
 - A thumbnail remodelada da Sprint 2 continua `pending_derik`; a
   oportunidade referencia a análise VCI sem regastar provedor.
+
+## Garantias reforçadas no code review do PR #18
+
+- `--dry-run` é sempre memória + fixture: `--db-url`/`DATABASE_URL` são
+  ignorados no dry-run, que nunca semeia fixture em banco real.
+- Download de preview anti-SSRF: allowlist de CDNs das fontes
+  licenciadas, redirect validado salto a salto, content-type de imagem
+  e teto de bytes; bytes que não são imagem válida nunca selecionam
+  asset, e a visão recebe cópia reduzida (896px) sem alterar o original.
+- Candidato exige dimensões comprovadas ≥1280×720, licença coerente
+  com a fonte, atribuição + `license_url` em CC BY/BY-SA e URLs https
+  sem credencial em qualquer fonte. Preview de vídeo Pixabay é o frame
+  via `picture_id`, nunca o avatar do autor.
+- Manifesto local com traversal é rejeitado; pacote manual recusa
+  symlink em diretório/arquivo; caminho absoluto local não vai ao painel.
+- Suspeita de engajamento em qualquer país-alvo exclui o vídeo como
+  referência; run ACI interrompida/falha não apaga a última válida.
+- Decisão só em oportunidade live vigente; evidência de decisão vencida
+  é expurgada também na leitura, antes do `--purge-expired`.
+- Título sugerido por LLM só entra se original (sem quase-cópia da
+  referência) e sem promessa financeira garantida/link.

@@ -18,7 +18,8 @@ from cloud_hub.global_viral_scout import ScoutStore, create_scout_engine
 from cloud_hub.opportunity_engine import (
     LINE_A, LINE_B, LINE_HYBRID, CallBudget, OpportunityBlocked,
     OpportunityConfig, OpportunityEngine, affiliate_fit_for,
-    build_brief, build_scene_plan, fixture_search_transport,
+    build_brief, build_scene_plan, fixture_preview_bytes,
+    fixture_search_transport,
     fixture_seed, fixture_vision_provider, normalize_evaluation,
     opportunity_score, opp_assets, opp_opportunities, parse_coverr,
     parse_local_manifest, parse_openverse, parse_pexels, parse_pixabay,
@@ -47,8 +48,7 @@ def make_service(tmp_path, config=None, search=None, vision=None,
     service = OpportunityEngine(
         store, config=cfg,
         search_transport=search or fixture_search_transport,
-        download_transport=download or (
-            lambda url: b"preview-" + url.encode()),
+        download_transport=download or fixture_preview_bytes,
         vision_provider=vision or fixture_vision_provider,
         generation_provider=generation, llm_provider=llm)
     return store, service
@@ -546,7 +546,7 @@ def test_generation_with_cap_image_only_video_skips(tmp_path, monkeypatch):
                 "author": "generated:fixture", "width": 1920,
                 "height": 1080, "duration_seconds": None,
                 "cost_estimated": None, "attribution_required": False,
-                "_image_bytes": b"generated-" + str(scene["index"]).encode()}
+                "_image_bytes": fixture_preview_bytes(f"gen-{scene['index']}")}
 
     cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
                             generation_max_calls=3, visual_resolve_top_n=1)
@@ -668,3 +668,183 @@ def test_cli_dry_run_fixture_no_production_db(tmp_path, capsys, monkeypatch):
     assert payload["quota_units"] == 0
     assert payload["opportunities_created"] > 0
     assert not (tmp_path / "global_viral_scout.db").exists()
+
+
+# ------------------------------------------------------- review PR #18
+def test_review_validate_unknown_dims_attribution_source_license():
+    base = {"source": "pexels", "source_asset_id": "1",
+            "page_url": "https://www.pexels.com/photo/1",
+            "download_url": "https://images.pexels.com/x.jpg",
+            "license": "pexels_license"}
+    assert validate_candidate(base)  # dimensões desconhecidas
+    assert validate_candidate({**base, "width": 640.0, "height": 360.0})
+    assert validate_candidate({**base, "license": "cc0",
+                               "width": 1920, "height": 1080})
+    assert validate_candidate({
+        "source": "local", "source_asset_id": "a",
+        "license": "local_licensed", "page_url": "javascript:alert(1)",
+        "width": 1920, "height": 1080})
+    assert validate_candidate({
+        "source": "openverse", "source_asset_id": "a", "license": "cc_by",
+        "page_url": "https://example.invalid/a",
+        "download_url": "https://example.invalid/a.jpg",
+        "width": 1920, "height": 1080})  # sem atribuição/license_url
+    assert validate_candidate({
+        "source": "openverse", "source_asset_id": "a", "license": "cc_by",
+        "author": "Ana", "license_url": "https://creativecommons.org/x",
+        "page_url": "https://example.invalid/a",
+        "download_url": "https://example.invalid/a.jpg",
+        "width": 1920, "height": 1080}) == []
+
+
+def test_review_pixabay_preview_is_frame_not_avatar():
+    parsed = parse_pixabay({"hits": [{
+        "id": 7, "pageURL": "https://pixabay.com/videos/7", "duration": 10,
+        "picture_id": "529927645", "user": "bob",
+        "userImageURL": "https://cdn.pixabay.com/user/avatar.jpg",
+        "videos": {"large": {"url": "https://cdn.pixabay.com/v/7.mp4",
+                             "width": 1920, "height": 1080}}}]}, "video")
+    assert parsed[0]["preview_url"] == \
+        "https://i.vimeocdn.com/video/529927645_295x166.jpg"
+
+
+def test_review_local_manifest_traversal_rejected(tmp_path):
+    parsed = parse_local_manifest({"assets": [{
+        "id": "x", "path": "../../etc/passwd", "license": "local_licensed",
+        "width": 1920, "height": 1080}]}, str(tmp_path))
+    assert parsed[0]["local_path"] is None
+    assert validate_candidate(parsed[0])
+
+
+def test_review_preview_download_ssrf_allowlist():
+    from cloud_hub.opportunity_engine import default_download_transport
+    for url in ("https://169.254.169.254/latest/meta-data/",
+                "https://localhost/admin", "http://images.pexels.com/x.jpg",
+                "https://images.pexels.com.evil.invalid/x.jpg",
+                "https://user:pass@images.pexels.com/x.jpg"):
+        with pytest.raises(OpportunityBlocked):
+            default_download_transport(url)
+
+
+def test_review_suspect_in_one_country_excludes_video(tmp_path):
+    from cloud_hub.global_viral_scout import gvs_videos
+    from sqlalchemy import update
+    store, service = make_service(tmp_path)
+    with store.engine.begin() as conn:
+        conn.execute(update(gvs_videos).where(
+            gvs_videos.c.video_id == "ZzDRSxx3zgY",
+            gvs_videos.c.target_country == "US").values(
+            suspicious_low_engagement=True))
+    refs = service.read_references("us_aibusinessus", NOW)
+    assert "ZzDRSxx3zgY" not in {r["video_id"] for r in refs}
+
+
+def test_review_dry_run_db_url_never_seeds_pointed_db(tmp_path, capsys):
+    from cloud_hub.opportunity_engine import main
+    db = tmp_path / "real.db"
+    code = main(["--dry-run", "--db-url", f"sqlite:///{db}",
+                 "--package-dir", str(tmp_path / "pkgs"), "--no-packages"])
+    assert code == 0
+    assert json.loads(capsys.readouterr().out)["mode"] == "dry_run"
+    assert not db.exists()  # fixture nunca toca o banco apontado
+
+
+def test_review_duplicate_candidates_no_integrity_crash(tmp_path):
+    dup = lambda source, q, t, pp: fixture_search_transport(source, q, t, 1) * 2
+    _, _, result = generate(tmp_path, search=dup)
+    assert result["opportunities_created"] > 0
+
+
+def test_review_source_mismatch_candidate_rejected(tmp_path):
+    def evil(source, q, t, pp):
+        return [{"source": "openverse", "source_asset_id": "evil1",
+                 "asset_type": t, "page_url": "https://example.invalid/a",
+                 "download_url": "https://example.invalid/a.jpg",
+                 "preview_url": "https://example.invalid/a.jpg",
+                 "license": "cc0", "width": 1920, "height": 1080,
+                 "cost_estimated": 0.0}]
+    _, _, result = generate(tmp_path, search=evil)
+    # Só a busca Openverse pode selecionar o candidato rotulado
+    # Openverse; nas outras fontes ele é rejeitado por proveniência.
+    for opp in result["opportunities"]:
+        for scene in opp["visual_plan"]["scenes"]:
+            selected = scene["selected_asset"]
+            assert selected is None or selected["source"] == "openverse"
+    rejected = [c for o in result["opportunities"]
+                for sc in o["visual_plan"]["scenes"]
+                for c in sc["candidates"]
+                if c.get("status") == "rejected_provenance"]
+    assert rejected
+
+
+def test_review_decide_dry_run_and_expired_pending_blocked(tmp_path):
+    store, service = make_service(tmp_path)
+    dry = service.generate(now=NOW, dry_run=True)
+    with pytest.raises(OpportunityBlocked):
+        service.decide(dry["opportunities"][0]["id"], "approved", now=NOW)
+    live = service.generate(now=NOW)
+    oid = live["opportunities"][0]["id"]
+    with pytest.raises(OpportunityBlocked):
+        service.decide(oid, "approved", now=NOW + timedelta(days=40))
+
+
+def test_review_expired_decided_evidence_scrubbed_on_read(tmp_path):
+    _, service, result = generate(tmp_path)
+    oid = result["opportunities"][0]["id"]
+    service.decide(oid, "approved", now=NOW)
+    listed = service.list_opportunities(now=NOW + timedelta(days=40))
+    shown = [o for o in listed if o["id"] == oid]
+    assert shown and shown[0]["evidence_expired"] is True
+    assert not (shown[0]["evidence"].get("demand") or {}).get("examples")
+    assert not (shown[0]["evidence"].get("reference") or {}).get("title")
+
+
+def test_review_llm_title_near_copy_guarantee_rejected(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            llm_max_calls=5)
+    _, _, result = generate(
+        tmp_path, config=cfg,
+        llm=lambda p: "Make Money With AI Tools: Honest Breakdown — "
+                      "Guaranteed $10,000/month!")
+    for opp in result["opportunities"]:
+        assert all("Guaranteed" not in t
+                   for t in opp["brief"]["title_options"])
+    assert result["llm_status"] == "partial_invalid_title"
+
+
+def test_review_interrupted_aci_run_falls_back_to_valid(tmp_path):
+    from cloud_hub.audience_comment_intelligence import aci_runs
+    store, service = make_service(tmp_path)
+    with store.engine.begin() as conn:
+        conn.execute(aci_runs.insert().values(
+            id="interrupted-run", profile_key="us_aibusinessus",
+            mode="live", status="running", config_hash="x",
+            video_ids_json="[]", quota_units=0, partial=True,
+            classifier_version="v2", run_kind="collect",
+            started_at=NOW, expires_at=NOW + timedelta(days=29)))
+    run, demands = service.read_demands("us_aibusinessus", NOW)
+    assert run["run_id"] == "fixture-aci-run" and demands
+
+
+def test_review_package_symlink_write_refused(tmp_path):
+    _, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    package_dir = Path(top["package_dir"])
+    outside = tmp_path / "outside.md"
+    outside.write_text("ORIGINAL", encoding="utf-8")
+    (package_dir / "prompt-pack.md").unlink()
+    (package_dir / "prompt-pack.md").symlink_to(outside)
+    cand = {"title_suggested": top["title_suggested"],
+            "input_fingerprint": top["input_fingerprint"],
+            "score": top["score"], "score_components": {},
+            "brief": top["brief"], "visual_plan": top["visual_plan"]}
+    with pytest.raises(OpportunityBlocked):
+        service.write_package(cand)
+    assert outside.read_text(encoding="utf-8") == "ORIGINAL"
+
+
+def test_review_invalid_preview_bytes_never_selected(tmp_path):
+    _, _, result = generate(tmp_path, download=lambda url: b"not-an-image")
+    for opp in result["opportunities"]:
+        for scene in opp["visual_plan"]["scenes"]:
+            assert scene["selected_asset"] is None

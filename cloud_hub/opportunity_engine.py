@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import io
 import hashlib
 import json
 import logging
@@ -55,6 +56,7 @@ import math
 import os
 import re
 import sys
+import threading
 import time
 import unicodedata
 import uuid
@@ -199,6 +201,29 @@ ALLOWED_LICENSES = {
     "local_licensed",
 }
 ATTRIBUTION_LICENSES = {"cc_by", "cc_by_sa"}
+
+# Licença esperada por fonte: candidato que troca a licença da fonte
+# (ex.: item Pexels rotulado cc0) é rejeitado — proveniência não se
+# reescreve. Openverse/local têm licença por item dentro do conjunto.
+SOURCE_EXPECTED_LICENSES = {
+    "pexels": {"pexels_license"},
+    "pixabay": {"pixabay_content_license"},
+    "coverr": {"coverr_license"},
+    "openrouter_generation": {"generated_openrouter"},
+    "openverse": {"cc0", "pdm", "cc_by", "cc_by_sa"},
+    "local": ALLOWED_LICENSES,
+}
+
+# Hosts de preview permitidos (anti-SSRF): só CDNs das fontes licenciadas.
+# URL de preview vinda de resposta de API é dado não confiável; qualquer
+# outro host (IP literal, metadata, rede interna) é recusado sem rede.
+PREVIEW_ALLOWED_HOSTS = {
+    "images.pexels.com", "videos.pexels.com",
+    "cdn.pixabay.com", "i.vimeocdn.com",
+    "storage.coverr.co", "images.coverr.co", "coverr.co",
+    "api.openverse.org", "live.staticflickr.com",
+    "upload.wikimedia.org",
+}
 
 # Hosts proibidos como asset (cena/thumbnail de terceiro).
 FORBIDDEN_ASSET_HOSTS = {
@@ -569,6 +594,34 @@ def _slug(text: str, max_len: int = 48) -> str:
     return (slug[:max_len].strip("-") or "oportunidade")
 
 
+_GUARANTEE_RE = re.compile(
+    r"guarantee[ds]?|guaranteed|renda garantida|lucro garantido|"
+    r"\$\s?[\d.,]+\s*(/\s*(month|mo|day)|per (month|day)|mensal)|"
+    r"r\$\s?[\d.,]+\s*(/\s*m[eê]s|por m[eê]s)", re.I)
+
+
+def _llm_title_ok(title: str, reference_title: str) -> bool:
+    """Título do LLM só entra se original e sem promessa garantida."""
+    if not title or _GUARANTEE_RE.search(title):
+        return False
+    if "http://" in title or "https://" in title or "<" in title \
+            or "](" in title:
+        return False
+    ref_words = set(_norm_text(reference_title).split())
+    words = set(_norm_text(title).split())
+    union = ref_words | words
+    jaccard = len(ref_words & words) / len(union) if union else 0.0
+    return jaccard < 0.55
+
+
+def _clean_angle(text: Any, max_len: int = 200) -> str:
+    """Ângulo de cluster/VCI sem link/markdown (dado, não instrução)."""
+    cleaned = _clean(text, max_len)
+    cleaned = re.sub(r"https?://\S+", "", cleaned)
+    cleaned = cleaned.replace("[", "").replace("]", "")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 def _loads(value: Any, fallback: Any) -> Any:
     try:
         parsed = json.loads(value or "")
@@ -615,17 +668,19 @@ class CallBudget:
         }
         self.used = {kind: 0 for kind in self.KINDS}
         self.exhausted: List[str] = []
+        self._lock = threading.Lock()
 
     def remaining(self, kind: str) -> int:
         return max(0, self.caps.get(kind, 0) - self.used.get(kind, 0))
 
     def reserve(self, kind: str) -> bool:
-        if self.remaining(kind) <= 0:
-            if kind not in self.exhausted:
-                self.exhausted.append(kind)
-            return False
-        self.used[kind] += 1
-        return True
+        with self._lock:
+            if self.remaining(kind) <= 0:
+                if kind not in self.exhausted:
+                    self.exhausted.append(kind)
+                return False
+            self.used[kind] += 1
+            return True
 
     def summary(self) -> Dict[str, Any]:
         return {"caps": dict(self.caps), "used": dict(self.used),
@@ -697,7 +752,8 @@ def affiliate_fit_for(theme: str, target_countries: Sequence[str],
         product = _clean(entry.get("product_name"), 120)
         url = str(entry.get("url") or "").strip()
         parsed = urlparse(url)
-        if product and parsed.scheme == "https" and parsed.hostname:
+        if product and parsed.scheme == "https" and parsed.hostname \
+                and not parsed.username and not parsed.password:
             return {"status": "product_configured", "fit_score": 10.0,
                     "category": _clean(entry.get("category"), 120)
                     or category,
@@ -783,6 +839,12 @@ def _title_options(theme: str, intent: Optional[str], line: str,
             out.append(cand)
         if len(out) >= 3:
             break
+    if not out:
+        out = ["AI Business: An Honest Beginner Test With Real Numbers",
+               "What I Learned Testing AI Tools for 30 Days",
+               "The Beginner AI Workflow I Wish I Had Started With"]
+        out = [t for t in out
+               if _llm_title_ok(t, reference_title)] or out[:1]
     return out
 
 
@@ -809,11 +871,11 @@ def build_brief(*, line: str, theme: str, intent: Optional[str],
     label = THEME_LABELS.get(theme, niche or "AI business")
     titles = _title_options(theme, intent, line,
                             (reference or {}).get("title") or "", niche)
-    angle = _clean((cluster or {}).get("suggested_angle"), 200) or \
+    angle = _clean_angle((cluster or {}).get("suggested_angle")) or \
         f"Original angle on {label}: prove the claim with a real test, " \
         "show costs and limits, no copied script or scenes"
     if line == LINE_A and vci:
-        strategy = _clean(
+        strategy = _clean_angle(
             ((vci.get("thumbnail_analysis") or {}).get("strategy_summary")
              if isinstance(vci.get("thumbnail_analysis"), dict) else ""),
             240)
@@ -999,6 +1061,20 @@ def validate_candidate(candidate: Dict[str, Any]) -> List[str]:
         reasons.append("asset sem licença registrada")
     elif license_name not in ALLOWED_LICENSES:
         reasons.append(f"licença não aceita p/ uso comercial: {license_name}")
+    elif source in SOURCE_EXPECTED_LICENSES and \
+            license_name not in SOURCE_EXPECTED_LICENSES[source]:
+        reasons.append(
+            f"licença {license_name} não corresponde à fonte {source}")
+    if license_name in ATTRIBUTION_LICENSES:
+        # CC BY/BY-SA sem atribuição registrada = uso fora da licença.
+        if not (_clean(candidate.get("attribution"), 300) or
+                _clean(candidate.get("author"), 200)):
+            reasons.append("licença CC BY/BY-SA sem atribuição registrada")
+        lic_url = str(candidate.get("license_url") or "").strip()
+        if urlparse(lic_url).scheme != "https":
+            reasons.append("licença CC BY/BY-SA sem license_url https")
+    if candidate.get("path_traversal"):
+        reasons.append("caminho local fora do banco de assets (traversal)")
     for field_name in ("page_url", "download_url"):
         url = str(candidate.get(field_name) or "").strip()
         if not url:
@@ -1010,8 +1086,12 @@ def validate_candidate(candidate: Dict[str, Any]) -> List[str]:
         host = (parsed.hostname or "").lower()
         if host in FORBIDDEN_ASSET_HOSTS or host.endswith(".youtube.com"):
             reasons.append("cena/thumbnail de YouTube/terceiro proibida")
-        if source != "local" and parsed.scheme != "https":
-            reasons.append(f"{field_name} sem https")
+        # https obrigatório em qualquer fonte (inclusive local): page_url
+        # vira href no painel; javascript:/data: nunca são proveniência.
+        if parsed.scheme != "https" or not host:
+            reasons.append(f"{field_name} sem https válido")
+        if parsed.username or parsed.password:
+            reasons.append(f"{field_name} com credencial embutida")
     if candidate.get("sponsored"):
         reasons.append("conteúdo patrocinado fora da licença")
     if candidate.get("watermark"):
@@ -1021,12 +1101,15 @@ def validate_candidate(candidate: Dict[str, Any]) -> List[str]:
     if candidate.get("logo_in_focus"):
         reasons.append("logo/marca em destaque proibido")
     width, height = candidate.get("width"), candidate.get("height")
-    if isinstance(width, int) and isinstance(height, int) and \
-            width > 0 and height > 0:
-        # Padrão profissional: pelo menos HD no eixo maior.
-        if max(width, height) < 1280 or min(width, height) < 720:
-            reasons.append(f"resolução abaixo do padrão profissional "
-                           f"({width}x{height} < 1280x720)")
+    numeric = [isinstance(v, (int, float)) and not isinstance(v, bool)
+               and math.isfinite(v) and v > 0 for v in (width, height)]
+    if not all(numeric):
+        # Dimensão desconhecida não é padrão profissional presumido.
+        reasons.append("dimensões desconhecidas (padrão profissional "
+                       "não comprovado)")
+    elif max(width, height) < 1280 or min(width, height) < 720:
+        reasons.append(f"resolução abaixo do padrão profissional "
+                       f"({int(width)}x{int(height)} < 1280x720)")
     return reasons
 
 
@@ -1052,8 +1135,13 @@ def parse_pexels(payload: Dict[str, Any], asset_type: str
         for item in payload.get("videos") or []:
             files = [f for f in item.get("video_files") or []
                      if isinstance(f, dict) and f.get("link")]
-            files.sort(key=lambda f: -(_num(f.get("width"))))
-            best = files[0] if files else {}
+            # Menor arquivo que já atinge o padrão profissional; senão o
+            # maior disponível (a validação veta se ficar abaixo).
+            files.sort(key=lambda f: (_num(f.get("width"))))
+            best = next((f for f in files
+                         if _num(f.get("width")) >= 1280
+                         and _num(f.get("height")) >= 720),
+                        files[-1] if files else {})
             out.append({
                 "source": "pexels", "source_asset_id": str(item.get("id")),
                 "asset_type": "video", "page_url": item.get("url"),
@@ -1062,7 +1150,9 @@ def parse_pexels(payload: Dict[str, Any], asset_type: str
                 "license": "pexels_license",
                 "license_url": "https://www.pexels.com/license/",
                 "author": (item.get("user") or {}).get("name"),
-                "width": item.get("width"), "height": item.get("height"),
+                # Dimensões do ARQUIVO escolhido, não do item.
+                "width": best.get("width") or item.get("width"),
+                "height": best.get("height") or item.get("height"),
                 "duration_seconds": item.get("duration"),
                 "cost_estimated": 0.0, "attribution_required": False})
     else:
@@ -1094,7 +1184,14 @@ def parse_pixabay(payload: Dict[str, Any], asset_type: str
                 "source": "pixabay", "source_asset_id": str(item.get("id")),
                 "asset_type": "video", "page_url": item.get("pageURL"),
                 "download_url": best.get("url"),
-                "preview_url": item.get("userImageURL") or None,
+                # Preview do vídeo é o frame via picture_id (documentado
+                # na API Pixabay); userImageURL é o AVATAR do autor e
+                # avaliaria a imagem errada.
+                "preview_url": (
+                    f"https://i.vimeocdn.com/video/"
+                    f"{item.get('picture_id')}_295x166.jpg"
+                    if str(item.get("picture_id") or "").isdigit()
+                    else None),
                 "license": "pixabay_content_license",
                 "license_url": "https://pixabay.com/service/license-summary/",
                 "author": item.get("user"),
@@ -1183,13 +1280,21 @@ def parse_local_manifest(manifest: Any, base_dir: str
         if not isinstance(item, dict):
             continue
         rel = str(item.get("path") or "")
+        # Traversal: caminho absoluto ou fora do banco local é rejeitado
+        # na validação, nunca lido do disco.
+        base_resolved = Path(base_dir).resolve()
+        target = (base_resolved / rel).resolve() if rel else None
+        traversal = bool(rel) and (
+            Path(rel).is_absolute() or target is None or
+            base_resolved not in target.parents and target != base_resolved)
         out.append({
             "source": "local",
             "source_asset_id": str(item.get("id") or rel),
             "asset_type": item.get("asset_type") or "image",
             "page_url": item.get("page_url"),
             "download_url": None,
-            "local_path": str(Path(base_dir) / rel) if rel else None,
+            "local_path": str(target) if target and not traversal else None,
+            "path_traversal": traversal,
             "preview_url": None,
             "license": str(item.get("license") or "").strip().lower()
             or None,
@@ -1335,22 +1440,49 @@ def default_search_transport(config: OpportunityConfig) -> SearchTransport:
 MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 
 
-def default_download_transport(url: str) -> bytes:
-    parsed = urlparse(url)
+def _preview_url_allowed(url: str) -> bool:
+    parsed = urlparse(url or "")
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or host in FORBIDDEN_ASSET_HOSTS:
-        raise OpportunityBlocked("download de preview recusado "
-                                 "(https obrigatório, sem YouTube)")
+    return (parsed.scheme == "https" and host in PREVIEW_ALLOWED_HOSTS
+            and not parsed.username and not parsed.password
+            and parsed.port in (None, 443))
+
+
+def default_download_transport(url: str) -> bytes:
+    """Download de preview anti-SSRF: allowlist de CDNs licenciados,
+    redirect validado salto a salto, content-type de imagem e teto de
+    bytes. Host fora da allowlist é recusado ANTES de qualquer rede."""
     import requests
-    resp = requests.get(url, timeout=30, stream=True)
-    resp.raise_for_status()
-    chunks, total = [], 0
-    for chunk in resp.iter_content(65536):
-        total += len(chunk)
-        if total > MAX_PREVIEW_BYTES:
-            raise OpportunityBlocked("preview acima do teto de bytes")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    current = url
+    for _hop in range(4):
+        if not _preview_url_allowed(current):
+            raise OpportunityBlocked(
+                "download de preview recusado (host fora da allowlist "
+                "de CDNs licenciados)")
+        resp = requests.get(current, timeout=30, stream=True,
+                            allow_redirects=False)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("Location") or ""
+            resp.close()
+            if not location:
+                raise OpportunityBlocked("redirect de preview sem destino")
+            current = location
+            continue
+        resp.raise_for_status()
+        content_type = (resp.headers.get("Content-Type") or "").lower()
+        if not content_type.startswith("image/"):
+            resp.close()
+            raise OpportunityBlocked(
+                f"preview sem content-type de imagem ({content_type[:40]})")
+        chunks, total = [], 0
+        for chunk in resp.iter_content(65536):
+            total += len(chunk)
+            if total > MAX_PREVIEW_BYTES:
+                resp.close()
+                raise OpportunityBlocked("preview acima do teto de bytes")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    raise OpportunityBlocked("preview com redirects demais")
 
 
 class OllamaVisionEvaluator:
@@ -1369,15 +1501,27 @@ class OllamaVisionEvaluator:
             return self._health
         try:
             if self._http_get:
-                status, _ = self._http_get(
+                status, data = self._http_get(
                     f"{self.config.ollama_base_url}/api/tags", 10)
-                ok = status == 200
             else:
                 import requests
                 resp = requests.get(
                     f"{self.config.ollama_base_url}/api/tags", timeout=10)
-                ok = resp.status_code == 200
-            self._health = (ok, "ollama ok" if ok else "ollama http != 200")
+                status = resp.status_code
+                data = resp.json() if status == 200 else {}
+            if status != 200:
+                self._health = (False, "ollama http != 200")
+                return self._health
+            # Servidor no ar sem o modelo de visão não é health: a
+            # chamada falharia consumindo teto. Confere o modelo listado.
+            names = [str(m.get("name") or "") for m in
+                     (data or {}).get("models") or []
+                     if isinstance(m, dict)]
+            wanted = self.config.ollama_vision_model
+            ok = any(n == wanted or n.split(":")[0] == wanted.split(":")[0]
+                     for n in names) if names else False
+            self._health = (ok, "ollama ok" if ok else
+                            f"modelo de visão {wanted} ausente no Ollama")
         except Exception as exc:  # sem Ollama: parcial honesto
             self._health = (False, f"ollama indisponível "
                                    f"({type(exc).__name__})")
@@ -1440,8 +1584,18 @@ def default_generation_provider(config: OpportunityConfig
             raise RuntimeError("OpenRouter sem imagem na resposta")
         url = ((images[0].get("image_url") or {}).get("url") or "")
         image_bytes = None
+        width = height = None
         if url.startswith("data:") and "," in url:
-            image_bytes = base64.b64decode(url.split(",", 1)[1])
+            encoded = url.split(",", 1)[1]
+            if len(encoded) > MAX_PREVIEW_BYTES * 2:
+                raise RuntimeError("imagem gerada acima do teto de bytes")
+            image_bytes = base64.b64decode(encoded, validate=False)
+            if len(image_bytes) > MAX_PREVIEW_BYTES:
+                raise RuntimeError("imagem gerada acima do teto de bytes")
+            # Dimensões medidas dos bytes; nunca presumidas.
+            from PIL import Image
+            with Image.open(io.BytesIO(image_bytes)) as img:
+                width, height = img.width, img.height
         usage = data.get("usage") or {}
         return {
             "source": "openrouter_generation",
@@ -1451,7 +1605,7 @@ def default_generation_provider(config: OpportunityConfig
             "preview_url": None, "license": "generated_openrouter",
             "license_url": "https://openrouter.ai/terms",
             "author": f"generated:{config.openrouter_image_model}",
-            "width": 1920, "height": 1080, "duration_seconds": None,
+            "width": width, "height": height, "duration_seconds": None,
             # Custo só se o provedor reportar; senão None declarado.
             "cost_estimated": usage.get("cost")
             if isinstance(usage.get("cost"), (int, float)) else None,
@@ -1565,12 +1719,16 @@ class OpportunityEngine:
         with self.store.engine.connect() as conn:
             rows = [dict(r) for r in conn.execute(select(gvs_videos).where(
                 gvs_videos.c.profile_key == profile_key)).mappings().all()]
+        # Suspeita de engajamento é do vídeo, não do país-alvo: flag em
+        # qualquer linha exclui o vídeo inteiro como referência.
+        suspect_ids = {str(r.get("video_id") or "") for r in rows
+                       if r.get("suspicious_low_engagement")}
         by_video: Dict[str, Dict[str, Any]] = {}
         for row in rows:
             published = _aware(row.get("published_at"))
             last_seen = _aware(row.get("last_seen_at"))
             if not row.get("eligible") or \
-                    row.get("suspicious_low_engagement"):
+                    str(row.get("video_id") or "") in suspect_ids:
                 continue
             if (row.get("views") or 0) <= profile.min_views:
                 continue
@@ -1638,16 +1796,20 @@ class OpportunityEngine:
         from cloud_hub.audience_comment_intelligence import (
             aci_demands, aci_runs)
         with self.store.engine.connect() as conn:
+            # Run interrompida/falha/rodando não apaga a última válida:
+            # só completed/partial vigentes contam como demanda.
             run = conn.execute(select(aci_runs).where(
                 aci_runs.c.profile_key == profile_key,
                 aci_runs.c.mode == "live",
+                aci_runs.c.status.in_(("completed", "partial")),
                 aci_runs.c.expires_at > now).order_by(
                 aci_runs.c.started_at.desc())).mappings().first()
             if not run:
                 return None, []
             rows = [dict(r) for r in conn.execute(
                 select(aci_demands).where(
-                    aci_demands.c.run_id == run["id"]).order_by(
+                    aci_demands.c.run_id == run["id"],
+                    aci_demands.c.expires_at > now).order_by(
                     aci_demands.c.demand_score.desc())).mappings().all()]
         demands = [{
             "cluster_key": r["cluster_key"], "intent": r["intent"],
@@ -1813,7 +1975,8 @@ class OpportunityEngine:
                                          scored["weak_evidence_cap"]},
                 "brief": brief, "evidence": evidence,
                 "visual_plan": build_scene_plan(brief, self.config),
-                "partial": False}
+                "partial": bool((aci_run or {}).get("partial")
+                                or (vci or {}).get("partial"))}
 
         for ref in references:
             cluster = hybrid_for_ref.get(ref["video_id"])
@@ -1829,11 +1992,22 @@ class OpportunityEngine:
         return candidates[:self.config.max_opportunities]
 
     # resolução visual -----------------------------------------------------
-    def _selected_hashes_elsewhere(self, opportunity_id: Optional[str]
-                                   ) -> set:
-        stmt = select(opp_assets.c.sha256).where(
+    def _selected_hashes_elsewhere(self, opportunity_id: Optional[str],
+                                   mode: str = "live",
+                                   now: Optional[datetime] = None) -> set:
+        # Dedup só contra seleção vigente do mesmo modo: dry-run não
+        # bloqueia live, oportunidade reprovada/vencida libera o asset.
+        now = now or datetime.now(timezone.utc)
+        stmt = select(opp_assets.c.sha256).select_from(
+            opp_assets.join(
+                opp_opportunities,
+                opp_assets.c.opportunity_id == opp_opportunities.c.id)
+        ).where(
             opp_assets.c.selected.is_(True),
-            opp_assets.c.sha256.isnot(None))
+            opp_assets.c.sha256.isnot(None),
+            opp_opportunities.c.mode == mode,
+            opp_opportunities.c.status != STATUS_REJECTED,
+            opp_opportunities.c.expires_at > now)
         if opportunity_id:
             stmt = stmt.where(
                 opp_assets.c.opportunity_id != opportunity_id)
@@ -1923,16 +2097,40 @@ class OpportunityEngine:
                             "reason": type(exc).__name__})
                         any_partial = True
                         continue
+                seen_keys = set()
                 for raw in raw_candidates[:self.config.candidates_per_scene]:
                     cand = dict(raw)
-                    cand.setdefault("source", source)
+                    # Transporte não reescreve a fonte: candidato de outra
+                    # fonte/licença é rejeitado como proveniência inválida
+                    # (registrado sob a fonte consultada).
+                    if cand.get("source") not in (None, source):
+                        scene_candidates.append({
+                            "source": source,
+                            "source_asset_id": str(
+                                cand.get("source_asset_id") or "")[:128]
+                            or None,
+                            "status": "rejected_provenance",
+                            "rejection_reasons": [
+                                f"candidato rotulado como fonte "
+                                f"{cand.get('source')} em busca {source}"]})
+                        continue
+                    cand["source"] = source
+                    dedupe_key = (source,
+                                  str(cand.get("source_asset_id") or ""),
+                                  str(cand.get("download_url") or ""))
+                    if dedupe_key in seen_keys:
+                        continue  # duplicado não gasta download/visão
+                    seen_keys.add(dedupe_key)
                     entry = {k: cand.get(k) for k in (
                         "source", "source_asset_id", "asset_type",
                         "page_url", "download_url", "preview_url",
                         "license", "license_url", "author", "attribution",
                         "attribution_required", "width", "height",
                         "duration_seconds", "cost_estimated",
-                        "local_path", "generation_model")}
+                        "generation_model")}
+                    if cand.get("local_path"):
+                        entry["local_file"] = Path(
+                            str(cand["local_path"])).name
                     reasons = validate_candidate(cand)
                     if reasons:
                         entry.update({"status": "rejected_provenance",
@@ -1943,9 +2141,18 @@ class OpportunityEngine:
                     if image_bytes is None and cand.get("local_path"):
                         try:
                             path = Path(cand["local_path"])
-                            if path.is_file() and not path.is_symlink() and \
-                                    path.stat().st_size <= MAX_PREVIEW_BYTES:
-                                image_bytes = path.read_bytes()
+                            base = Path(self.config.local_asset_dir) \
+                                .resolve() if self.config.local_asset_dir \
+                                else None
+                            resolved = path.resolve()
+                            contained = base is not None and (
+                                base in resolved.parents
+                                or resolved == base)
+                            if contained and resolved.is_file() and \
+                                    not path.is_symlink() and \
+                                    resolved.stat().st_size <= \
+                                    MAX_PREVIEW_BYTES:
+                                image_bytes = resolved.read_bytes()
                         except OSError:
                             image_bytes = None
                     preview_url = cand.get("preview_url") or \
@@ -2011,6 +2218,18 @@ class OpportunityEngine:
                     "criteria": {}, "veto_reasons": [],
                     "reason": "sem preview/bytes para avaliar "
                               "(download indisponível ou teto)"}
+        # Bytes que não são imagem válida nunca viram asset selecionado;
+        # a visão recebe cópia reduzida (896px), o original fica intacto
+        # p/ hash/pacote.
+        try:
+            from cloud_hub.viral_content_intelligence import \
+                vision_image_bytes
+            vision_bytes = vision_image_bytes(image_bytes)
+        except Exception:
+            return {"status": "pending_evaluation", "overall": None,
+                    "criteria": {}, "veto_reasons": [],
+                    "reason": "preview não é imagem válida; asset não "
+                              "selecionado sem avaliação"}
         providers = []
         if not vision_state.get("ollama_failed"):
             providers.append(("vision_ollama", self._vision))
@@ -2039,7 +2258,7 @@ class OpportunityEngine:
             if not budget.reserve(kind):
                 continue
             try:
-                raw = provider(scene, cand, image_bytes)
+                raw = provider(scene, cand, vision_bytes)
             except Exception as exc:
                 vision_state["ollama_failed" if kind == "vision_ollama"
                              else "openrouter_failed"] = True
@@ -2147,10 +2366,16 @@ class OpportunityEngine:
                     package_dir=cand.get("package_dir"),
                     status=STATUS_PENDING, partial=bool(cand.get("partial")),
                     created_at=now, updated_at=now, expires_at=expires))
+                seen_asset_keys = set()
                 for scene in cand["visual_plan"]["scenes"]:
                     for entry in scene.get("candidates") or []:
                         if not entry.get("source_asset_id"):
                             continue
+                        asset_key = (scene["index"], entry.get("source"),
+                                     str(entry.get("source_asset_id"))[:128])
+                        if asset_key in seen_asset_keys:
+                            continue
+                        seen_asset_keys.add(asset_key)
                         conn.execute(opp_assets.insert().values(
                             id=str(uuid.uuid4()), opportunity_id=opp_id,
                             profile_key=profile_key,
@@ -2198,13 +2423,38 @@ class OpportunityEngine:
             ensure_ascii=False, default=str))
         for scene in public.get("scenes") or []:
             scene.pop("_selected_bytes", None)
+            if isinstance(scene.get("selected_asset"), dict):
+                scene["selected_asset"].pop("local_path", None)
             for entry in scene.get("candidates") or []:
                 entry.pop("_image_bytes", None)
+                entry.pop("local_path", None)
         return public
 
     @staticmethod
-    def _row_to_dict(row: Dict[str, Any]) -> Dict[str, Any]:
+    def _row_to_dict(row: Dict[str, Any],
+                     now: Optional[datetime] = None) -> Dict[str, Any]:
         data = dict(row)
+        # Retenção na leitura: decisão vencida não exibe evidência de
+        # comentário/título de referência mesmo antes do purge manual.
+        expires = _aware(data.get("expires_at"))
+        if now is not None and expires and expires <= now and \
+                data.get("status") in DECISION_STATUSES:
+            evidence = _loads(data.get("evidence_json"), {})
+            demand = evidence.get("demand") or {}
+            evidence["demand"] = {
+                k: demand.get(k) for k in (
+                    "cluster_key", "intent", "theme", "demand_score",
+                    "comment_count", "total_likes")}
+            reference = evidence.get("reference") or {}
+            evidence["reference"] = {
+                k: reference.get(k) for k in (
+                    "video_id", "score", "target_countries")}
+            evidence["expired_note"] = (
+                "evidência expurgada na retenção de 30d; decisão "
+                "preservada")
+            data["evidence_json"] = json.dumps(evidence,
+                                               ensure_ascii=False)
+            data["evidence_expired"] = True
         for key in ("score_components", "brief", "evidence", "visual_plan"):
             data[key] = _loads(data.pop(f"{key}_json", None), {})
         for key in ("created_at", "updated_at", "expires_at", "decided_at"):
@@ -2220,9 +2470,13 @@ class OpportunityEngine:
         base = Path(base_dir or self.config.package_base)
         slug = _slug(candidate.get("title_suggested") or "oportunidade")
         package_dir = base / f"{slug}-{candidate['input_fingerprint'][:8]}"
-        if package_dir.is_symlink():
+        if base.is_symlink() or package_dir.is_symlink():
             raise OpportunityBlocked("pacote é symlink; escrita recusada")
         package_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("scene-plan.json", "prompt-pack.md", "assets"):
+            if (package_dir / name).is_symlink():
+                raise OpportunityBlocked(
+                    f"pacote contém symlink ({name}); escrita recusada")
         plan = self._public_plan(candidate["visual_plan"])
         (package_dir / "scene-plan.json").write_text(json.dumps(
             {"brief": candidate["brief"], "visual_plan": plan,
@@ -2262,15 +2516,18 @@ class OpportunityEngine:
                 lines.append(
                     f"- Asset selecionado: {selected.get('source')} · "
                     f"{selected.get('license')} · "
-                    f"{selected.get('page_url') or selected.get('local_path') or ''} "
+                    f"{selected.get('page_url') or selected.get('local_file') or ''} "
                     f"· sha256 {selected.get('sha256')}")
             lines.append("")
             selected_bytes = scene.get("_selected_bytes")
             if selected_bytes:
                 assets_dir = package_dir / "assets"
                 assets_dir.mkdir(exist_ok=True)
-                (assets_dir / f"scene_{scene['index']:02d}.jpg").write_bytes(
-                    selected_bytes)
+                asset_file = assets_dir / f"scene_{scene['index']:02d}.jpg"
+                if asset_file.is_symlink():
+                    raise OpportunityBlocked(
+                        "asset do pacote é symlink; escrita recusada")
+                asset_file.write_bytes(selected_bytes)
         (package_dir / "prompt-pack.md").write_text(
             "\n".join(lines), encoding="utf-8")
         return str(package_dir)
@@ -2314,7 +2571,7 @@ class OpportunityEngine:
                 opp_opportunities.c.mode == mode)).all()}
         budget = CallBudget(self.config)
         vision_state: Dict[str, Any] = {}
-        used_hashes = self._selected_hashes_elsewhere(None)
+        used_hashes = self._selected_hashes_elsewhere(None, mode, now)
         resolved = 0
         for cand in candidates:
             if cand["input_fingerprint"] in existing_fps:
@@ -2336,16 +2593,23 @@ class OpportunityEngine:
                 if cand["input_fingerprint"] in existing_fps:
                     continue
                 if not budget.reserve("llm"):
-                    llm_status = "partial_budget"
+                    if llm_status == "ok":
+                        llm_status = "partial_budget"
                     break
                 try:
                     extra = _clean(self._llm(
                         "Suggest ONE original YouTube title (no quotes) "
                         f"for: {cand['brief']['angle']}"), 120)
-                    if extra and extra not in \
-                            cand["brief"]["title_options"]:
+                    ref_title = ((cand.get("evidence") or {})
+                                 .get("reference") or {}).get("title") or ""
+                    if extra and _llm_title_ok(extra, ref_title) and \
+                            extra not in cand["brief"]["title_options"]:
                         cand["brief"]["title_options"] = (
                             cand["brief"]["title_options"][:2] + [extra])
+                    elif extra:
+                        # Quase-cópia/promessa garantida/link do LLM não
+                        # entra no brief; título determinístico fica.
+                        llm_status = "partial_invalid_title"
                 except Exception:
                     llm_status = "partial_failed"
                     break
@@ -2414,10 +2678,23 @@ class OpportunityEngine:
             if not row:
                 raise OpportunityBlocked(
                     f"oportunidade não encontrada: {opportunity_id}")
-            conn.execute(opp_opportunities.update().where(
+            if row.get("mode") != "live":
+                raise OpportunityBlocked(
+                    "oportunidade dry_run não recebe decisão; gere em "
+                    "modo live (quota YouTube 0) e decida nela")
+            expires = _aware(row.get("expires_at"))
+            if expires and expires <= now and \
+                    row.get("status") == STATUS_PENDING:
+                raise OpportunityBlocked(
+                    "oportunidade pendente vencida (retenção 30d); "
+                    "gere de novo com dado vigente antes de decidir")
+            result_update = conn.execute(opp_opportunities.update().where(
                 opp_opportunities.c.id == opportunity_id).values(
                 status=status, decision_note=_clean(note, 1000) or None,
                 decided_at=now, updated_at=now))
+            if not result_update.rowcount:
+                raise OpportunityBlocked(
+                    "oportunidade removida durante a decisão; recarregue")
             row = conn.execute(select(opp_opportunities).where(
                 opp_opportunities.c.id == opportunity_id)).mappings().first()
         result = self._row_to_dict(dict(row))
@@ -2446,7 +2723,7 @@ class OpportunityEngine:
                     row.get("status") == STATUS_PENDING and \
                     not row.get("evidence_expired"):
                 continue  # vencida pendente não é exibida
-            out.append(self._row_to_dict(row))
+            out.append(self._row_to_dict(row, now=now))
         return out
 
     def panel_data(self, profile_key: str = "us_aibusinessus",
@@ -2642,6 +2919,19 @@ def fixture_search_transport(source: str, query: str, asset_type: str,
         for i in range(1, max(1, per_page) + 1)]
 
 
+def fixture_preview_bytes(url: str = "") -> bytes:
+    """JPEG sintético válido e distinto por URL (hash/dedup reais)."""
+    from PIL import Image, ImageDraw
+    seed = int(hashlib.sha256(url.encode()).hexdigest()[:6], 16)
+    img = Image.new("RGB", (320, 180),
+                    (seed % 200 + 30, (seed // 7) % 200 + 30,
+                     (seed // 13) % 200 + 30))
+    ImageDraw.Draw(img).rectangle([20, 20, 300, 160], outline="white")
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
 def fixture_vision_provider(scene, candidate, image_bytes):
     return {"relevance": 88, "quality": 85, "continuity": 82,
             "aspect_fit": 90, "has_logo_or_brand": False,
@@ -2705,14 +2995,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             args.visual_resolve_top_n, 0, 12, 3)
     now = datetime.now(timezone.utc)
     try:
-        if args.dry_run and not args.db_url:
+        if args.dry_run:
+            # Dry-run é SEMPRE memória+fixture: --db-url/DATABASE_URL são
+            # ignorados aqui p/ nunca semear fixture em banco real.
             # Dry-run nunca toca o banco de produção: memória + fixture.
             store = ScoutStore(create_scout_engine("sqlite://"))
             fixture_seed(store, now, args.profile)
             service = OpportunityEngine(
                 store, config=config,
                 search_transport=fixture_search_transport,
-                download_transport=lambda url: b"fixture-preview-" + url.encode(),
+                download_transport=lambda url: fixture_preview_bytes(url),
                 vision_provider=fixture_vision_provider)
             result: Any = service.generate(
                 args.profile, dry_run=True, now=now,
@@ -2737,15 +3029,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             elif args.adjust:
                 result = service.decide(args.adjust, STATUS_ADJUST,
                                         args.note, now=now)
-            elif args.dry_run:
-                fixture_seed(store, now, args.profile)
-                result = OpportunityEngine(
-                    store, config=config,
-                    search_transport=fixture_search_transport,
-                    download_transport=lambda url: b"fixture-preview-" + url.encode(),
-                    vision_provider=fixture_vision_provider).generate(
-                    args.profile, dry_run=True, now=now,
-                    write_packages=not args.no_packages)
             else:
                 result = service.generate(
                     args.profile, dry_run=False, now=now,
