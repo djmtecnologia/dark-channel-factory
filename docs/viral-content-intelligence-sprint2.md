@@ -141,3 +141,23 @@ quota/custo dentro dos tetos; modo sombra sem produção/publicação.
 2. Teto OpenRouter aceitável (`VCI_OPENROUTER_MAX_CALLS_PER_RUN`) ou
    manter desligado e só usar o pacote manual quando não gostar?
 3. Aprovar a thumbnail gerada (variante) após a primeira análise real.
+
+## Correções do code review (PR #13)
+
+- Tetos contam **tentativas HTTP reais**: retry de visão e fallback entre
+  provedores consomem o mesmo orçamento; imagem externa é **uma** chamada
+  por variante (sem cadeia de fallback paga do designer) e provedor
+  injetado também respeita `VCI_MAX_IMAGE_CALLS_PER_RUN`.
+- Variante externa reprovada no gate de legibilidade é descartada e o
+  Pillow assume; `--approve` valida variante exata (A/B/C), existência do
+  arquivo e legibilidade **antes** de gravar a aprovação. `--force`
+  remove `APROVADA.txt` anterior (variantes novas voltam a
+  `pending_derik`); retenção de 30d não apaga análise aprovada.
+- Download recusa porta fora de 443 e imagem acima de 8,3 MP (bomba de
+  descompressão); `video_id` fora do formato do YouTube é recusado
+  (path do pacote); pacote via symlink é recusado.
+- Título/brief são tratados como dado não confiável no prompt de visão e
+  escapados no pacote markdown; sugestões quase-cópia do título viral
+  (similaridade) são recusadas.
+- Análises simultâneas do mesmo perfil são serializadas por lock no
+  banco (`gvs_state`), sem gastar provedor/quota em dobro.
