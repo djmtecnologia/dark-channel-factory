@@ -131,6 +131,9 @@ vci_analyses = Table(
     Column("mode", String(16), default="live"),  # live|dry_run
     Column("quota_units", Integer, default=0),
     Column("provider_calls", Integer, default=0),
+    # Sprint 3: demanda nº 1 dos comentários do vídeo de referência
+    # (opcional; pacote antigo sem o campo continua válido).
+    Column("audience_demand_json", Text),
     Column("created_at", DateTime(timezone=True), index=True),
     Column("updated_at", DateTime(timezone=True)),
     Column("expires_at", DateTime(timezone=True), index=True),
@@ -142,9 +145,20 @@ Index("ix_vci_profile_created", vci_analyses.c.profile_key,
 VCI_TABLES = [vci_analyses]
 
 
+_VCI_ADDED_COLUMNS = {"audience_demand_json": "TEXT"}
+
+
 def upgrade(engine: Engine) -> None:
-    """Migration aditiva: cria somente vci_analyses (idempotente)."""
+    """Migration aditiva: cria vci_analyses e completa colunas novas."""
     vci_metadata.create_all(engine, tables=VCI_TABLES, checkfirst=True)
+    existing = {c["name"] for c in inspect(engine).get_columns("vci_analyses")}
+    missing = {k: v for k, v in _VCI_ADDED_COLUMNS.items()
+               if k not in existing}
+    if missing:
+        with engine.begin() as conn:
+            for name, ddl_type in missing.items():
+                conn.exec_driver_sql(
+                    f"ALTER TABLE vci_analyses ADD COLUMN {name} {ddl_type}")
 
 
 def downgrade(engine: Engine) -> None:
@@ -1759,13 +1773,34 @@ class ViralContentIntelligence:
         topic = _clean_untrusted(brief.topic or profile.niche
                                  or "AI business", 80) or "AI business"
         title_analysis = analyze_title(reference.get("title") or "")
-        suggestions = suggest_titles(topic, brief.angle,
+        # Sprint 3: demanda nº 1 dos comentários (se minerada) alimenta o
+        # brief rascunho em vez do genérico, marcado como derivado.
+        audience_demand = None
+        if not dry_run:
+            try:
+                from cloud_hub.audience_comment_intelligence import (
+                    top_demand_for_video)
+                audience_demand = top_demand_for_video(
+                    self.store.engine, profile_key, reference["video_id"],
+                    now=now)
+            except Exception:
+                audience_demand = None  # integração leve: nunca bloqueia
+        demand_angle = _clean_untrusted(
+            (audience_demand or {}).get("suggested_angle"), 120) or None
+        effective_angle = _clean_untrusted(brief.angle, 80) or (
+            demand_angle[:80] if demand_angle else None)
+        suggestions = suggest_titles(topic, effective_angle,
                                      reference.get("title") or "")
+        if demand_angle and not (brief.title and brief.title.strip()):
+            # Título rascunho derivado da demanda (ângulo original gerado
+            # pela Sprint 3, nunca cópia de comentário).
+            suggestions = [demand_angle] + [
+                s_ for s_ in suggestions if s_ != demand_angle]
+            suggestions = suggestions[:10]
         brief_is_draft = not (brief.title and brief.title.strip())
         brief_title = _clean_untrusted(brief.title or suggestions[0], 160)
         effective_brief = Brief(
-            title=brief_title, topic=topic,
-            angle=_clean_untrusted(brief.angle, 80) or None)
+            title=brief_title, topic=topic, angle=effective_angle)
         brief_hash = effective_brief.hash()
         existing = self._find_existing(profile_key, reference["video_id"],
                                        brief_hash, mode)
@@ -1773,6 +1808,23 @@ class ViralContentIntelligence:
             existing["cached"] = True
             existing["shadow_mode"] = True
             return existing
+        if audience_demand and brief_is_draft and not force:
+            # Demanda nova muda o hash do brief rascunho; sem este guard,
+            # um rerun comum regastaria visão/quota só por isso. Análise
+            # existente do mesmo vídeo volta do cache com a demanda
+            # anexada; brief derivado só em análise nova ou --force.
+            with self.store.engine.connect() as conn:
+                prior = conn.execute(select(vci_analyses).where(
+                    vci_analyses.c.profile_key == profile_key,
+                    vci_analyses.c.video_id == reference["video_id"],
+                    vci_analyses.c.mode == mode).order_by(
+                    vci_analyses.c.created_at.desc())).mappings().first()
+            if prior:
+                cached = self._row_to_dict(prior)
+                cached["cached"] = True
+                cached["shadow_mode"] = True
+                cached["audience_demand"] = audience_demand
+                return cached
         calls: Dict[str, int] = {"vision": 0, "openrouter": 0, "image": 0}
         if not dry_run:
             thumb_url, thumbnail_source = self._ensure_thumbnail_url(
@@ -1831,6 +1883,7 @@ class ViralContentIntelligence:
                 "quota_units": quota["units"],
                 "provider_calls": calls.get("vision", 0)
                 + calls.get("image", 0),
+                "audience_demand": audience_demand,
             })
         try:
             record = self._persist(
@@ -1839,7 +1892,8 @@ class ViralContentIntelligence:
                 score, suggestions, prompts, str(package_dir), mode,
                 quota["units"],
                 calls.get("vision", 0) + calls.get("image", 0), now,
-                existing_id=existing["id"] if existing else None)
+                existing_id=existing["id"] if existing else None,
+                audience_demand=audience_demand)
         except OperationalError as exc:
             raise PersistError(
                 "análise concluída e pacote gerado em disco, mas o banco "
@@ -1860,6 +1914,9 @@ class ViralContentIntelligence:
             "variants": variants_meta,
             "provider_calls": calls,
             "quota_units": quota["units"],
+            "audience_demand": audience_demand,
+            "brief_derived_from_comments": bool(
+                audience_demand and brief_is_draft),
         })
         return record
 
@@ -1876,7 +1933,8 @@ class ViralContentIntelligence:
     def _row_to_dict(row) -> Dict[str, Any]:
         data = dict(row)
         for key in ("title_analysis_json", "thumbnail_analysis_json",
-                    "title_suggestions_json", "prompts_json"):
+                    "title_suggestions_json", "prompts_json",
+                    "audience_demand_json"):
             try:
                 data[key[:-5]] = json.loads(data.pop(key) or "null")
             except (ValueError, TypeError):
@@ -1887,7 +1945,8 @@ class ViralContentIntelligence:
                  brief_hash, brief_is_draft, title_analysis, thumb_analysis,
                  score, suggestions, prompts, package_dir, mode,
                  quota_units, provider_calls, now, existing_id=None,
-                 approval_status="pending_derik", approved_variant=None):
+                 approval_status="pending_derik", approved_variant=None,
+                 audience_demand=None):
         values = dict(
             profile_key=profile_key, video_id=reference["video_id"],
             target_country=reference.get("target_country"),
@@ -1913,7 +1972,11 @@ class ViralContentIntelligence:
             approval_status=approval_status,
             approved_variant=approved_variant,
             mode=mode, quota_units=quota_units,
-            provider_calls=provider_calls, updated_at=now,
+            provider_calls=provider_calls,
+            audience_demand_json=json.dumps(audience_demand,
+                                            ensure_ascii=False)
+            if audience_demand else None,
+            updated_at=now,
             expires_at=now + timedelta(days=self.config.retention_days))
         # Retry limitado só p/ conexão stale: descarta o pool (conexões
         # mortas) e tenta de novo com conexão nova. Provedor/quota NÃO
@@ -2134,7 +2197,12 @@ class ViralContentIntelligence:
                     existing_id=existing["id"] if existing else None,
                     approval_status=(existing or {}).get("approval_status")
                     or "pending_derik",
-                    approved_variant=(existing or {}).get("approved_variant"))
+                    approved_variant=(existing or {}).get("approved_variant"),
+                    audience_demand=(
+                        persist_meta.get("audience_demand")
+                        if isinstance(persist_meta.get("audience_demand"),
+                                      dict) else
+                        (existing or {}).get("audience_demand")))
             except OperationalError as exc:
                 raise PersistError(
                     "pacote lido, mas o banco continua indisponível "
