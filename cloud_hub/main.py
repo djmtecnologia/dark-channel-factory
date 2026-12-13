@@ -400,6 +400,18 @@ def viral_content_intelligence_panel(request: Request, admin: str = Depends(auth
         request=request, name="viral_content_intelligence.html",
         context={"request": request, "panel": panel})
 
+@app.get("/audience-comment-intelligence", response_class=HTMLResponse, tags=["Intelligence"])
+def audience_comment_intelligence_panel(request: Request, admin: str = Depends(authenticate_admin)):
+    """Painel Sprint 3 somente leitura (admin): demandas da audiência
+    mineradas dos comentários. Não produz, não publica, não expõe autor."""
+    from cloud_hub.global_viral_scout import ScoutStore
+    from cloud_hub.audience_comment_intelligence import AudienceCommentIntelligence
+    service = AudienceCommentIntelligence(ScoutStore(engine))
+    panel = service.panel_data("us_aibusinessus")
+    return templates.TemplateResponse(
+        request=request, name="audience_comment_intelligence.html",
+        context={"request": request, "panel": panel})
+
 @app.get("/api/health", tags=["System"])
 def health_check():
     return {"status": "healthy", "server": "vercel", "db": "connected" if engine else "error"}

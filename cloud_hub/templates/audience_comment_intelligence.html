@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Audience Comment Intelligence | Dark Factory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background: #020617; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.5); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.05); }
+    </style>
+</head>
+<body class="min-h-screen p-6 md:p-12">
+<main class="max-w-7xl mx-auto">
+    <header class="mb-8">
+        <h1 class="text-4xl font-extrabold mb-2">Audience Comment <span class="text-blue-400">Intelligence</span></h1>
+        <p class="text-gray-400">O que a audiência dos vídeos virais legítimos pede: perguntas, tutoriais, ferramentas e parte 2, com Audience Demand Score explicável.</p>
+        <p class="mt-3 inline-block px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-sm font-bold">
+            MODO SOMBRA: nada é produzido/publicado. Comentários são evidência interna, sem autor identificado, retenção de 30 dias.
+        </p>
+        <p class="text-gray-400 text-sm mt-3">Quota hoje: {{ panel.quota_today.units }} unidades · {{ panel.quota_today.search_calls }} buscas</p>
+    </header>
+
+    {% if panel.latest_run %}
+    <section class="glass-card rounded-3xl p-6 mb-6">
+        <h2 class="font-bold text-lg">Última mineração</h2>
+        <p class="text-gray-300 text-sm mt-1">
+            Status {{ panel.latest_run.status }}{% if panel.latest_run.partial %} · parcial{% endif %}
+            · quota {{ panel.latest_run.quota_units }} unidades
+            · LLM {{ panel.latest_run.llm_status }}{% if panel.latest_run.provider %} ({{ panel.latest_run.provider }}{% if panel.latest_run.model %} · {{ panel.latest_run.model }}{% endif %}){% endif %}
+            · {{ panel.latest_run.comments_total }} comentários
+            · spam filtrado {{ panel.latest_run.spam_filtered }}
+            · duplicados {{ panel.latest_run.duplicates_filtered }}
+        </p>
+        {% if panel.latest_run.error %}<p class="text-red-300 text-sm mt-1">{{ panel.latest_run.error }}</p>{% endif %}
+        <div class="grid md:grid-cols-3 gap-4 mt-4">
+            {% for v in panel.videos %}
+            <div class="rounded-2xl bg-slate-900/60 p-4">
+                <p class="font-bold text-sm">{{ v.reference_title }}</p>
+                <p class="text-gray-400 text-xs mt-1">país-alvo {{ v.target_country }} · score Scout {{ v.reference_score }}</p>
+                <p class="text-sm mt-2">Estado: <strong>{{ v.state }}</strong>{% if v.reason %} · {{ v.reason }}{% endif %}</p>
+                <p class="text-gray-300 text-sm">{{ v.comments_collected }} comentários · {{ v.demand_comments }} de demanda · demand score {{ v.demand_score }}</p>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+
+    <section class="glass-card rounded-3xl p-6 mb-6">
+        <h2 class="font-bold text-lg mb-4">Ranking de demandas da audiência</h2>
+        {% for d in panel.demands %}
+        <article class="border-b border-white/5 py-4">
+            <div class="flex flex-wrap justify-between gap-3">
+                <div>
+                    <p class="font-bold">{{ d.suggested_angle }}</p>
+                    <p class="text-gray-400 text-sm">{{ d.intent }} · tema {{ d.theme }} · {{ d.comment_count }} comentários · {{ d.distinct_authors }} autores distintos · {{ d.total_likes }} likes · vídeos {{ d.video_ids | join(', ') }}</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-3xl font-black">{{ d.demand_score }}</p>
+                    <p class="text-gray-400 text-xs uppercase tracking-widest">demand score</p>
+                </div>
+            </div>
+            <p class="text-gray-400 text-xs mt-2">
+                volume {{ d.score_components.volume }} · intensidade {{ d.score_components.intensity }} ·
+                likes {{ d.score_components.comment_likes }} · recorrência {{ d.score_components.recurrence_across_videos }} ·
+                recência {{ d.score_components.recency }} · diversidade {{ d.score_components.author_diversity }} ·
+                penalidade {{ d.score_components.spam_duplicate_penalty }}
+            </p>
+            <ul class="list-disc ml-5 mt-2 text-sm text-gray-300">
+                {% for e in d.examples %}<li>{{ e }}</li>{% endfor %}
+            </ul>
+        </article>
+        {% else %}
+        <p class="text-gray-300">Nenhuma demanda classificada nesta mineração.</p>
+        {% endfor %}
+    </section>
+    {% else %}
+    <section class="glass-card rounded-3xl p-6 text-gray-300">
+        Nenhuma mineração ainda. Rode via CLI:
+        <code>python -m cloud_hub.audience_comment_intelligence --dry-run</code>
+        ou, com o Scout já coletado,
+        <code>python -m cloud_hub.audience_comment_intelligence</code>.
+    </section>
+    {% endif %}
+    <p class="mt-8 text-sm">
+        <a href="/global-viral-scout" class="text-blue-300 hover:underline">← Global Viral Scout</a>
+        · <a href="/viral-content-intelligence" class="text-blue-300 hover:underline">Viral Content Intelligence</a>
+    </p>
+</main>
+</body>
+</html>

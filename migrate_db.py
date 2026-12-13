@@ -436,12 +436,16 @@ def migrate(target_engine=None):
         _gvs_upgrade(active_engine)  # Sprint 1: tabelas gvs_* aditivas
         from cloud_hub.viral_content_intelligence import upgrade as _vci_upgrade
         _vci_upgrade(active_engine)  # Sprint 2: tabela vci_analyses aditiva
+        from cloud_hub.audience_comment_intelligence import upgrade as _aci_upgrade
+        _aci_upgrade(active_engine)  # Sprint 3: tabelas aci_* aditivas
         print("\n✅ Migração concluída. Banco de dados atualizado.")
         return
     from cloud_hub.global_viral_scout import upgrade as _gvs_upgrade
     _gvs_upgrade(active_engine)  # Sprint 1: tabelas gvs_* aditivas
     from cloud_hub.viral_content_intelligence import upgrade as _vci_upgrade
     _vci_upgrade(active_engine)  # Sprint 2: tabela vci_analyses aditiva
+    from cloud_hub.audience_comment_intelligence import upgrade as _aci_upgrade
+    _aci_upgrade(active_engine)  # Sprint 3: tabelas aci_* aditivas
     with active_engine.connect() as conn:
         for name, sql in MIGRATIONS:
             try:
@@ -459,6 +463,8 @@ def migrate(target_engine=None):
 def downgrade(target_engine=None):
     active_engine = target_engine or _get_default_engine()
     print("⏪ Iniciando Downgrade de Migração...")
+    from cloud_hub.audience_comment_intelligence import downgrade as _aci_downgrade
+    _aci_downgrade(active_engine)  # Sprint 3: remove só tabelas aci_*
     from cloud_hub.viral_content_intelligence import downgrade as _vci_downgrade
     _vci_downgrade(active_engine)  # Sprint 2: remove só vci_analyses
     from cloud_hub.global_viral_scout import downgrade as _gvs_downgrade
