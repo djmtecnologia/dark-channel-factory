@@ -289,7 +289,7 @@ class AudienceConfig:
     llm_batch_size: int = field(default_factory=lambda: _env_int(
         "ACI_LLM_BATCH_SIZE", 5))
     # Saída estruturada do LLM: schema (JSON schema no Ollama) -> json
-    # (format=json) -> text (parse tolerante). Fallback automático quando
+    # (format=json); text = manual, parse tolerante. Fallback quando
     # o provedor recusa schema, contando no teto.
     llm_structured_output: str = field(default_factory=lambda: os.getenv(
         "ACI_LLM_STRUCTURED_OUTPUT", "schema").strip().lower())
@@ -483,6 +483,8 @@ def angles_schema(cluster_keys: Sequence[str]) -> Dict[str, Any]:
         "type": "object",
         "properties": {key: {"type": "string", "maxLength": 120}
                        for key in cluster_keys},
+        # strict mode (OpenRouter/OpenAI) exige required = properties
+        "required": list(cluster_keys),
         "additionalProperties": False,
     }
 
@@ -1442,7 +1444,7 @@ class AudienceCommentIntelligence:
                 "successes": 0, "failures": 0, "errors": [],
                 "provider": None, "model": None, "unavailable": set(),
                 "health_checked": set(),
-                # Modo de saída por provedor: schema -> json -> text
+                # Modo de saída por provedor: schema -> json (text manual)
                 # quando o provedor recusa schema (fallback no teto).
                 "output_modes": {}}
 
@@ -1459,7 +1461,7 @@ class AudienceCommentIntelligence:
 
         Health-check do Ollama (modelo instalado?) roda antes e NÃO
         consome teto. Schema recusado (HTTP 400) rebaixa o modo de saída
-        (schema -> json -> text) e retenta CONTANDO no teto, sem queimar
+        (schema -> json) e retenta CONTANDO no teto, sem queimar
         o orçamento inteiro: no máximo 2 rebaixamentos por provedor."""
         for name, model, fn, cap, needs_health, structured in \
                 budget["providers"]:
@@ -1512,6 +1514,14 @@ class AudienceCommentIntelligence:
                 budget["successes"] += 1
                 budget["provider"], budget["model"] = name, model
                 return name, model, text
+            if name not in budget["unavailable"] and \
+                    budget["calls"].get(name, 0) >= cap and cap > 0:
+                # Teto consumido só por rebaixamentos de schema: é falha
+                # do LLM, não "disabled" com chamadas gastas.
+                budget["failures"] += 1
+                budget["errors"].append(
+                    f"{name}: teto esgotado em fallback de schema")
+                budget["unavailable"].add(name)
         return None
 
     @staticmethod
@@ -1524,7 +1534,7 @@ class AudienceCommentIntelligence:
             status = "partial"
         elif budget["successes"]:
             status = "ok"
-        elif budget["failures"]:
+        elif budget["failures"] or calls:
             status = "unavailable"
         else:
             status = "disabled"
@@ -1557,6 +1567,9 @@ class AudienceCommentIntelligence:
                 "unanswered_question=real open question; "
                 "tutorial_request=explicit how-to request; "
                 "generic_praise=praise without request; other=none fits. "
+                "Allowed intents: " + ", ".join(sorted(ALLOWED_INTENTS))
+                + ". Allowed themes: " + ", ".join(sorted(ALLOWED_THEMES))
+                + ". "
                 'Example output: {"results":[{"i":0,'
                 '"intent":"other","theme":"general","confidence":0.5}]}'
                 "\nComments: "
@@ -1566,26 +1579,39 @@ class AudienceCommentIntelligence:
             if result is None:
                 break
             name, _model, text = result
-            parsed = self._parse_classifications(text, len(batch))
-            if not parsed and self._llm_remaining(budget) > 0:
+            parsed, valid_json = self._parse_classifications_status(
+                text, len(batch))
+            repaired = False
+            if not parsed and not valid_json and \
+                    self._llm_remaining(budget) > 0:
                 # Reparo único: modelo pequeno devolveu JSON inválido
                 # (evidência real qwen2.5:3b, lote 10 sem schema).
                 repair = (
                     "Your previous reply was not valid JSON for this "
                     "schema. Reply with ONLY the JSON object, no markdown, "
                     "no explanation. Classify YouTube comments again. "
+                    "Allowed intents: "
+                    + ", ".join(sorted(ALLOWED_INTENTS))
+                    + ". Allowed themes: "
+                    + ", ".join(sorted(ALLOWED_THEMES)) + ". "
                     'Example: {"results":[{"i":0,"intent":"other",'
                     '"theme":"general","confidence":0.5}]}\nComments: '
                     + json.dumps(items, ensure_ascii=False))
                 result = self._llm_call(budget, repair, schema=schema,
                                         max_tokens=64 * len(batch) + 64)
                 if result is not None:
+                    repaired = True
                     name, _model, text = result
                     parsed = self._parse_classifications(text, len(batch))
             if not parsed:
                 budget["failures"] += 1
+                if valid_json and not repaired:
+                    detail = "sem classificações válidas"
+                else:
+                    detail = ("JSON de classificação inválido"
+                              + (" após reparo" if repaired else ""))
                 budget["errors"].append(
-                    f"{name}: JSON de classificação inválido após reparo "
+                    f"{name}: {detail} "
                     f"(resposta {len(text or '')} chars)")
                 logger.warning(
                     "[ACI] LLM %s devolveu JSON inválido (%d chars); "
@@ -1611,24 +1637,32 @@ class AudienceCommentIntelligence:
         if not isinstance(text, str):
             return None
         cleaned = re.sub(r"```(?:json)?", " ", text)
-        starts = [i for i in (cleaned.find("{"), cleaned.find("["))
-                  if i >= 0]
-        if not starts:
-            return None
-        try:
-            data, _ = json.JSONDecoder().raw_decode(
-                cleaned[min(starts):])
-        except ValueError:
-            return None
-        return data
+        # Prosa com [colchete] antes do JSON não pode derrubar o parse:
+        # tenta cada abertura até uma decodificar.
+        for match in re.finditer(r"[\{\[]", cleaned):
+            try:
+                data, _ = json.JSONDecoder().raw_decode(
+                    cleaned[match.start():])
+            except ValueError:
+                continue
+            return data
+        return None
 
     @classmethod
     def _parse_classifications(cls, text: Any, batch_len: int
                                ) -> Dict[int, Tuple[str, str, float]]:
+        return cls._parse_classifications_status(text, batch_len)[0]
+
+    @classmethod
+    def _parse_classifications_status(
+            cls, text: Any, batch_len: int
+    ) -> Tuple[Dict[int, Tuple[str, str, float]], bool]:
+        """(classificações, JSON era válido?) — lista vazia válida não
+        dispara reparo; só JSON inválido/estrutura errada dispara."""
         data = cls._extract_json(text)
         rows = data.get("results") if isinstance(data, dict) else data
         if not isinstance(rows, list):
-            return {}
+            return {}, False
         out: Dict[int, Tuple[str, str, float]] = {}
         for row in rows:
             if not isinstance(row, dict):
@@ -1640,17 +1674,15 @@ class AudienceCommentIntelligence:
                 continue
             if intent not in ALLOWED_INTENTS or theme not in ALLOWED_THEMES:
                 continue
-            if isinstance(row.get("confidence"), bool):
+            raw_conf = row.get("confidence")
+            if isinstance(raw_conf, bool) or not isinstance(
+                    raw_conf, (int, float)):
                 continue
-            try:
-                confidence = float(row.get("confidence"))
-            except (TypeError, ValueError):
+            confidence = float(raw_conf)
+            if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
                 continue
-            if not math.isfinite(confidence):
-                continue
-            out[idx] = (intent, theme,
-                        round(max(0.0, min(1.0, confidence)), 2))
-        return out
+            out[idx] = (intent, theme, round(confidence, 2))
+        return out, True
 
     def _llm_angles(self, demands: List[Dict[str, Any]], topic: str,
                     budget: Dict[str, Any]) -> None:
@@ -1765,7 +1797,7 @@ class AudienceCommentIntelligence:
                 self.config.ollama_model, prompt, schema=schema,
                 output_mode=output_mode, max_tokens=max_tokens),
             timeout=self.config.ollama_timeout)
-        if resp.status_code == 400 and output_mode != "text":
+        if resp.status_code == 400 and output_mode == "schema":
             raise LlmSchemaRefused(
                 f"ollama HTTP 400 com format={output_mode}")
         if resp.status_code != 200:
@@ -1803,7 +1835,7 @@ class AudienceCommentIntelligence:
                      "X-Title": "Dark Channel Factory"},
             json=payload,
             timeout=self.config.openrouter_timeout)
-        if resp.status_code == 400 and output_mode != "text":
+        if resp.status_code == 400 and output_mode == "schema":
             raise LlmSchemaRefused(
                 f"openrouter HTTP 400 com response_format={output_mode}")
         if resp.status_code != 200:
@@ -1872,6 +1904,11 @@ class AudienceCommentIntelligence:
                 # antigo: reclassifica com quota 0 em vez de recoletar.
                 existing = self._find_collect_run(
                     profile_key, video_ids, now)
+                if existing is None and force_llm and cached is not None:
+                    raise AudienceBlocked(
+                        "--force-llm sem coleta vigente para reclassificar; "
+                        "não recoletarei gastando quota — use --reclassify "
+                        "ou --force explícito para recoletar")
                 if existing is not None:
                     return self._reclassify_inner(
                         profile_key, run_id=existing, force=False,

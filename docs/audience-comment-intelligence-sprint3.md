@@ -51,8 +51,9 @@ republicados como conteúdo próprio.
    (`ACI_LLM_BATCH_SIZE`, default 5) e ângulos, com saída
    estruturada oficial do Ollama (`ACI_LLM_STRUCTURED_OUTPUT=schema`:
    JSON schema estrito com enums de intenção/tema; fallback automático
-   `format=json` e depois texto com parse tolerante quando o provedor
-   recusa schema, contando no teto; temperatura 0; JSON inválido ganha
+   para `format=json` quando o provedor recusa schema (HTTP 400 só no
+   modo schema), contando no teto; `text` é modo manual com parse
+   tolerante; temperatura 0; JSON inválido ganha
    um único reparo contando no teto e depois o provedor para na run);
    health-check do modelo
    roda antes e não consome teto. OpenRouter só com

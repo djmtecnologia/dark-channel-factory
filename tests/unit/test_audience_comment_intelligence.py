@@ -1491,3 +1491,53 @@ def test_reclassify_config_change_invalidates_partial_cache():
     assert redone["cached"] is False
     assert redone["llm_status"] == "ok"
     assert redone["quota_units"] == 0
+
+
+def test_review_parse_prose_bracket_and_strict_confidence():
+    parse = AudienceCommentIntelligence._parse_classifications
+    # Colchete na prosa antes do JSON não derruba o parse.
+    assert parse('see [note] {"results":[{"i":0,"intent":"other",'
+                 '"theme":"general","confidence":0.9}]}', 2) == {
+        0: ("other", "general", 0.9)}
+    # Confiança string/fora de 0..1 não é aceita nem clampada.
+    assert parse('{"results":[{"i":0,"intent":"other","theme":"general",'
+                 '"confidence":"0.9"}]}', 2) == {}
+    assert parse('{"results":[{"i":0,"intent":"other","theme":"general",'
+                 '"confidence":5}]}', 2) == {}
+
+
+def test_review_angles_schema_strict_required():
+    from cloud_hub.audience_comment_intelligence import angles_schema
+    schema = angles_schema(["a:b", "c:d"])
+    assert schema["required"] == ["a:b", "c:d"]
+    assert schema["additionalProperties"] is False
+
+
+def test_review_cap_exhausted_by_schema_downgrade_is_failure():
+    from cloud_hub.audience_comment_intelligence import LlmSchemaRefused
+    store, _ = make_store()
+    svc = service(store, FakeYouTube(), AudienceConfig(llm_max_calls=1))
+    svc._ollama_health = lambda: None
+
+    def refused(prompt, *, schema=None, output_mode="schema",
+                max_tokens=320):
+        raise LlmSchemaRefused("ollama HTTP 400 com format=schema")
+    svc._ollama_complete = refused
+    budget = svc._new_llm_budget()
+    assert svc._llm_call(budget, "p", schema={}) is None
+    summary = svc._llm_summary(budget)
+    assert summary["calls"] == 1
+    assert summary["status"] == "unavailable"  # não "disabled" gastando
+
+
+def test_review_valid_empty_results_no_repair():
+    store, _ = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [AMBIGUOUS]})
+    llm = SequenceLLM(['{"results":[]}', "ANGLES"])
+    result = service(store, fake, AudienceConfig(llm_max_calls=3),
+                     llm=llm).analyze(now=NOW)
+    # JSON válido vazio: sem reparo e sem chamar ângulos no provedor
+    # que não classificou nada.
+    assert llm.calls == 1
+    assert "sem classificações válidas" in (result["error"] or "")
