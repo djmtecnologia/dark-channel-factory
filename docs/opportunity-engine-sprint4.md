@@ -1,0 +1,210 @@
+# Opportunity Engine A/B + Motor Visual de Cenas — Sprint 4 (modo sombra)
+
+Aprovada por Derik em 2026-12-13, com o ajuste: *"as cenas precisam ser
+profissionais, não só buscar do Pixabay, mas usar Ollama, OpenRouter e a
+internet para buscar vídeos e imagens conforme o roteiro"*.
+
+**Modo sombra absoluto:** aprovar uma oportunidade **não produz, não
+publica e não cria VideoJob**. Oportunidade aprovada só avança para a
+sprint de produção futura. A primeira execução usa só dado já coletado
+(Scout/VCI/ACI): **quota YouTube 0**.
+
+## O que é gerado
+
+- **Linha A (estratégia viral):** a partir de vídeos elegíveis legítimos
+  do Scout (+ análise VCI quando existe), reaproveita o *padrão*
+  (promessa, estrutura de título, estratégia de thumbnail) com conteúdo
+  100% original. Suspeito/inelegível/vencido nunca é referência (filtro
+  duro revalidado na leitura: janela de 90d, >1M views, retenção 30d).
+- **Linha B (demanda da audiência):** a partir dos clusters ACI da run
+  live vigente, com evidências (cluster, score, likes, exemplos sem
+  autor — autor nunca é persistido).
+- **Híbrida A+B:** quando o tema do cluster casa com o tema detectado no
+  título da referência, vira **uma** oportunidade marcada `AB_hybrid`,
+  sem duplicar cluster nem referência.
+- **Opportunity Score 0–100 explicável**, componentes persistidos e
+  somando o total: força viral 30, demanda 30, recorrência 14
+  (países-alvo/vídeos), encaixe de afiliado 10, esforço de produção 8,
+  bônus híbrida 8, penalidade de saturação até −15 (histórico de
+  aprovadas/reprovadas do tema; sem histórico, neutro declarado) e teto
+  de evidência fraca: tema `general` ou cluster com <3 comentários em
+  linha B sozinha não passa de **55** — não lidera sem evidência forte.
+  Linha única usa proxy declarado da outra evidência quando existe
+  (demanda do VCI; score médio das referências do cluster, peso 0.6).
+- **Brief editorial:** 3 títulos originais (quase-cópia da referência é
+  recusada por similaridade), ângulo, promessa, público, estrutura
+  (hook/desenvolvimento/prova/CTA afiliado), formato longo/Shorts/ambos,
+  texto curto de thumbnail, categoria de afiliado, riscos (promessa
+  financeira exige prova/disclaimer; transparência de IA).
+- **Afiliado:** configurável por país via `OPP_AFFILIATE_JSON`
+  (`{"US": {"category": "...", "product_name": "...", "url": "https://..."}}`).
+  Sem produto configurado: categoria sugerida marcada
+  `category_pending_product` — **nenhum link/preço/comissão inventado**.
+- **Aprovação:** `pending_derik` / `approved` / `rejected` /
+  `adjust_requested` com nota. Reprovar alimenta a anti-repetição
+  (penalidade de saturação nas próximas do tema). Idempotência por
+  fingerprint da entrada: mesma entrada não duplica nem regasta
+  provedor; nova run do Scout/ACI gera novas sem apagar decisões.
+- **Persistência aditiva/reversível:** tabelas `opp_runs`,
+  `opp_opportunities`, `opp_assets` (downgrade remove só `opp_*`), lock
+  por perfil/modo (mesmo padrão VCI/ACI), retry de conexão stale sem
+  rechamar provedor/quota. Retenção 30 dias: pendente vencida é
+  removida; decisão de Derik é preservada com a evidência expurgada
+  (sem texto de comentário, sem título de referência).
+
+## Motor visual de cenas (plano; renderização é sprint futura)
+
+Plano de 7 cenas derivado da estrutura do brief. Cada cena: trecho
+narrado, tempo estimado, descrição visual, enquadramento, movimento de
+câmera, duração, texto na tela, emoção/ritmo, tipo de asset preferido
+(vídeo/imagem/tela-animação/gráfico), query de busca licenciada e
+**prompt de geração** salvo no pacote manual (`opportunities/`, fora do
+git) para Derik regenerar em outra IA se não gostar do asset.
+
+Estratégia de fonte por cena, ordem configurável
+(`OPP_VISUAL_SOURCE_ORDER`), default:
+
+1. **Geração sob medida via OpenRouter (imagem)** — **desligada por
+   default, teto 0** (`OPP_GENERATION_MAX_CALLS_PER_RUN`). Vídeo gerado
+   não é tentado: nenhum endpoint de vídeo suportado/documentado nesta
+   sprint (cena de vídeo cai para busca licenciada). Custo só é
+   registrado se o provedor reportar; senão `null` declarado.
+2. **Busca em fontes licenciadas com API oficial** (abaixo). Sem chave
+   configurada, a fonte fica **indisponível declarada** no plano —
+   nunca scraping de site sem licença.
+3. **Banco local** (`OPP_LOCAL_ASSET_DIR`) somente com manifesto
+   `assets.json` declarando licença/proveniência por asset.
+
+**Proibido:** baixar cena de YouTube/vídeo de terceiro, asset sem
+licença registrada, rosto de pessoa conhecida, logo/marca em destaque,
+conteúdo patrocinado, watermark, resolução abaixo de 1280×720.
+
+Cada candidato carrega proveniência completa: fonte, URL/página,
+licença (+URL), autor quando a fonte fornece, dimensões/duração,
+**SHA256** (dos bytes do preview; sem bytes, hash da identidade na
+fonte, declarado em `hash_basis`) para dedup entre vídeos/canais, custo
+estimado (0 no licenciado gratuito).
+
+**Avaliação visual:** Ollama local visão (`llava`) com nota por
+critério (relevância cena×trecho, qualidade/composição, continuidade,
+adequação 16:9/9:16) e veto duro (logo, texto de terceiro legível,
+rosto conhecido, watermark, cena preta/vazia) ou overall abaixo do
+limiar (`OPP_VISION_VETO_THRESHOLD`, default 60) — veto tenta o próximo
+candidato/fonte dentro dos tetos. Vídeo é avaliado pelo frame de
+preview (declarado). **Sem Ollama, parcial honesto:** candidato fica
+`pending_evaluation`, nenhuma nota é inventada e asset não avaliado não
+é selecionado. OpenRouter visão é só fallback orçado
+(`OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN=0` default).
+
+**Padrão profissional declarado no plano:** 1080p30 (1920×1080 e
+1080×1920), color grading consistente, transições/zoom-pan suaves,
+legendas amarelas, safe areas, dedup SHA256, Quality Gate existente
+como veto final na produção futura, true-peak.
+
+Resolução visual (busca+avaliação) roda nas top N oportunidades por
+score (`OPP_VISUAL_RESOLVE_TOP_N=3`); as demais recebem plano+prompts
+marcados `pending_resolution`.
+
+### Fontes visuais e licenças (verificadas em 2026-12-13)
+
+| Fonte | API oficial | Licença (resumo) | Chave |
+|---|---|---|---|
+| Pexels | sim (fotos e vídeos) | Pexels License: uso comercial gratuito, sem atribuição obrigatória (apreciada; apps via API creditam), edição permitida; proibido revender cópia inalterada, implicar endosso de pessoa/marca, usar como trademark. Marcas/logos retratados podem ter direitos próprios — nosso veto de logo cobre isso. | `PEXELS_API_KEY` |
+| Pixabay | sim (imagens e vídeos) | Pixabay Content License: uso comercial gratuito sem atribuição obrigatória, edição permitida; proibido revender inalterado/standalone e uso comercial de marcas/logos reconhecíveis. Termos da API pedem cache de 24h e nada de mass download. | `PIXABAY_API_KEY` |
+| Coverr | sim (vídeos; `x-api-key`) | Coverr License: uso comercial gratuito; downloads sem atribuição, apps no tier gratuito da API creditam Coverr (registramos atribuição como requerida); proibido revender/republicar arquivos, treinar IA; conteúdo patrocinado fora da licença (rejeitado). | `COVERR_API_KEY` |
+| Openverse | sim (imagens; anônima ou OAuth) | Agrega obras Creative Commons; **cada item tem licença própria** e o Openverse não a verifica. Só aceitamos CC0/PDM/CC BY/CC BY-SA (filtro `license_type=commercial,modification`), com atribuição registrada quando exigida e nota para conferir a página de origem antes de publicar. NC/ND são rejeitados. | — |
+| OpenRouter (geração) | sim (imagem via chat/completions `modalities=[image,text]`) | Direitos conforme termos do modelo/provedor; modelo e prompt ficam registrados na proveniência. | `OPENROUTER_API_KEY` + teto > 0 |
+| Banco local | — | Licença declarada no manifesto `assets.json`; sem manifesto, indisponível. | — |
+
+## Defaults e tetos (infuráveis, por execução)
+
+| Variável | Default | Significado |
+|---|---|---|
+| `OPP_GENERATION_MAX_CALLS_PER_RUN` | **0** | geração OpenRouter desligada até Derik definir teto |
+| `OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN` | **0** | visão paga desligada |
+| `OPP_LLM_MAX_CALLS_PER_RUN` | **0** | enriquecimento LLM de títulos desligado (brief é determinístico) |
+| `OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN` | 28 | buscas em fontes licenciadas gratuitas |
+| `OPP_VISION_MAX_CALLS_PER_RUN` | 21 | avaliações Ollama local (health-check antes de consumir) |
+| `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 64 | downloads de preview p/ hash/avaliação (máx. 8 MB cada) |
+| `OPP_VISUAL_RESOLVE_TOP_N` | 3 | oportunidades com resolução visual por execução |
+| `OPP_VISION_VETO_THRESHOLD` | 60 | overall mínimo p/ selecionar asset |
+| `OPP_PACKAGE_DIR` | `opportunities` | pacotes manuais (fora do git) |
+
+Env inválida não fura teto (clamp). Falha de provedor não é retentada
+na mesma execução; retry/fallback também consome teto.
+
+## Comandos exatos
+
+Dry-run com fixture (sem rede, sem quota, sem banco de produção —
+SQLite em memória):
+
+```powershell
+python -m cloud_hub.opportunity_engine --dry-run --no-packages
+```
+
+Primeira execução real após o merge (só dado já coletado, **quota
+YouTube 0**; geração/OpenRouter/LLM em 0; busca licenciada só se houver
+chave configurada, dentro do teto; visão Ollama local se estiver no ar):
+
+```powershell
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus
+```
+
+Para zero rede também na parte visual (só briefs, planos e prompts):
+
+```powershell
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --visual-search-max-calls 0 --vision-max-calls 0
+```
+
+Listar / painel JSON / decidir / expurgar:
+
+```powershell
+python -m cloud_hub.opportunity_engine --list
+python -m cloud_hub.opportunity_engine --panel-json
+python -m cloud_hub.opportunity_engine --approve <OPPORTUNITY_ID> --note "aprovada"
+python -m cloud_hub.opportunity_engine --reject <OPPORTUNITY_ID> --note "motivo"
+python -m cloud_hub.opportunity_engine --adjust <OPPORTUNITY_ID> --note "o que ajustar"
+python -m cloud_hub.opportunity_engine --purge-expired
+```
+
+Painel admin: `GET /opportunity-engine` (Basic Auth admin, como os
+demais painéis; sem sessão de tenant). Decisão via
+`POST /admin/opportunity-engine/<id>/decision` com header
+`X-OPP-Decision: 1` (anti-CSRF).
+
+## Limites honestos
+
+- Não produz, não publica, não cria VideoJob, não renderiza vídeo.
+- Não coleta nada novo do YouTube (quota 0); depende de Scout/ACI já
+  coletados e vigentes (retenção de 30 dias).
+- Geração de imagem/vídeo e visão paga ficam desligadas até Derik
+  definir teto (e, para vídeo gerado, até haver endpoint suportado e
+  documentado).
+- Sem chaves de Pexels/Pixabay/Coverr, essas fontes ficam indisponíveis
+  declaradas; Openverse exige conferir a licença na origem antes de
+  publicar. Sem Ollama, nenhum asset é selecionado (parcial honesto).
+- Produto de afiliado por país ainda não definido: categoria pendente,
+  sem link/preço/comissão.
+- A thumbnail remodelada da Sprint 2 continua `pending_derik`; a
+  oportunidade referencia a análise VCI sem regastar provedor.
+
+## Garantias reforçadas no code review do PR #18
+
+- `--dry-run` é sempre memória + fixture: `--db-url`/`DATABASE_URL` são
+  ignorados no dry-run, que nunca semeia fixture em banco real.
+- Download de preview anti-SSRF: allowlist de CDNs das fontes
+  licenciadas, redirect validado salto a salto, content-type de imagem
+  e teto de bytes; bytes que não são imagem válida nunca selecionam
+  asset, e a visão recebe cópia reduzida (896px) sem alterar o original.
+- Candidato exige dimensões comprovadas ≥1280×720, licença coerente
+  com a fonte, atribuição + `license_url` em CC BY/BY-SA e URLs https
+  sem credencial em qualquer fonte. Preview de vídeo Pixabay é o frame
+  via `picture_id`, nunca o avatar do autor.
+- Manifesto local com traversal é rejeitado; pacote manual recusa
+  symlink em diretório/arquivo; caminho absoluto local não vai ao painel.
+- Suspeita de engajamento em qualquer país-alvo exclui o vídeo como
+  referência; run ACI interrompida/falha não apaga a última válida.
+- Decisão só em oportunidade live vigente; evidência de decisão vencida
+  é expurgada também na leitura, antes do `--purge-expired`.
+- Título sugerido por LLM só entra se original (sem quase-cópia da
+  referência) e sem promessa financeira garantida/link.

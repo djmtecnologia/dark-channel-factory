@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Opportunity Engine | Dark Factory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background: #020617; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.5); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.05); }
+    </style>
+</head>
+<body class="min-h-screen p-6 md:p-12">
+<main class="max-w-7xl mx-auto">
+    <header class="mb-8">
+        <h1 class="text-4xl font-extrabold mb-2">Opportunity <span class="text-blue-400">Engine A/B</span></h1>
+        <p class="text-gray-400">Oportunidades originais da estratégia viral (A), da demanda da audiência (B) e híbridas (A+B), com brief e plano visual de cenas profissionais.</p>
+        <p class="mt-3 inline-block px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-sm font-bold">
+            MODO SOMBRA: aprovar não produz nem publica. Oportunidade aprovada só avança para a sprint de produção.
+        </p>
+        <p class="text-gray-400 text-sm mt-3">
+            Quota YouTube hoje: {{ panel.quota_today.units }} unidades · geração OpenRouter teto {{ panel.config.generation_max_calls }} ·
+            busca visual teto {{ panel.config.visual_search_max_calls }} · visão local teto {{ panel.config.vision_max_calls }}
+        </p>
+        {% if panel.last_run %}
+        <p class="text-gray-400 text-sm">Última geração: {{ panel.last_run.status }}{% if panel.last_run.partial %} · parcial{% endif %} · criadas {{ panel.last_run.opportunities_created }} · reusadas {{ panel.last_run.opportunities_reused }} · quota {{ panel.last_run.quota_units }}</p>
+        {% endif %}
+    </header>
+
+    {% for o in panel.opportunities %}
+    <article class="glass-card rounded-3xl p-6 mb-6">
+        <div class="flex flex-wrap justify-between gap-3">
+            <div>
+                <p class="font-bold text-lg">{{ o.title_suggested }}</p>
+                <p class="text-gray-400 text-sm">{{ o.line }} · tema {{ o.theme }}{% if o.intent %} · {{ o.intent }}{% endif %} · status <strong>{{ o.status }}</strong>{% if o.partial %} · parcial{% endif %}{% if o.evidence_expired %} · evidência expurgada (retenção){% endif %}</p>
+                <ul class="list-disc ml-5 mt-2 text-sm text-gray-300">
+                    {% for t in o.brief.title_options %}<li>{{ t }}</li>{% endfor %}
+                </ul>
+                <p class="text-gray-300 text-sm mt-2">Ângulo: {{ o.brief.angle }}</p>
+                <p class="text-gray-400 text-sm">Promessa: {{ o.brief.promise }} · formato {{ o.brief.format }} · thumbnail: {{ o.brief.thumbnail_text }}</p>
+                <p class="text-gray-400 text-sm">Afiliado: {{ o.brief.affiliate.category }} ({{ o.brief.affiliate.status }}){% if o.brief.affiliate.product_name %} · {{ o.brief.affiliate.product_name }}{% endif %}</p>
+            </div>
+            <div class="text-right">
+                <p class="text-3xl font-black">{{ o.score }}</p>
+                <p class="text-gray-400 text-xs uppercase tracking-widest">opportunity score</p>
+            </div>
+        </div>
+        <p class="text-gray-400 text-xs mt-3">
+            viral {{ o.score_components.viral_strength }} · demanda {{ o.score_components.audience_demand }} ·
+            recorrência {{ o.score_components.recurrence }} · afiliado {{ o.score_components.affiliate_fit }} ·
+            esforço {{ o.score_components.production_effort }} · bônus híbrida {{ o.score_components.hybrid_bonus }} ·
+            saturação {{ o.score_components.saturation_penalty }} · evidência fraca {{ o.score_components.weak_evidence_penalty }}
+        </p>
+        {% if o.evidence.reference %}
+        <p class="text-gray-400 text-sm mt-2">Referência (estratégia, nunca cópia): {{ o.evidence.reference.title or o.evidence.reference.video_id }} · score Scout {{ o.evidence.reference.score }} · países-alvo {{ o.evidence.reference.target_countries | join(', ') }}</p>
+        {% endif %}
+        {% if o.evidence.demand %}
+        <p class="text-gray-400 text-sm mt-1">Demanda: {{ o.evidence.demand.cluster_key }} · score {{ o.evidence.demand.demand_score }} · {{ o.evidence.demand.comment_count }} comentários · {{ o.evidence.demand.total_likes }} likes</p>
+        <ul class="list-disc ml-5 mt-1 text-sm text-gray-300">
+            {% for e in o.evidence.demand.examples or [] %}<li>{{ e }}</li>{% endfor %}
+        </ul>
+        {% endif %}
+        <ul class="list-disc ml-5 mt-2 text-sm text-amber-200/80">
+            {% for r in o.brief.risks %}<li>{{ r }}</li>{% endfor %}
+        </ul>
+
+        <details class="mt-4">
+            <summary class="cursor-pointer font-bold text-sm">Plano visual de cenas ({{ o.visual_plan.scenes | length }} cenas)</summary>
+            <div class="grid md:grid-cols-2 gap-4 mt-3">
+                {% for s in o.visual_plan.scenes %}
+                <div class="rounded-2xl bg-slate-900/60 p-4">
+                    <p class="font-bold text-sm">Cena {{ s.index }} · {{ s.section }} · {{ s.duration_seconds }}s · {{ s.resolution_status }}</p>
+                    <p class="text-gray-300 text-sm mt-1">{{ s.visual_description }}</p>
+                    <p class="text-gray-400 text-xs mt-1">{{ s.framing }} · {{ s.camera_movement }} · texto: {{ s.on_screen_text }} · {{ s.preferred_asset_type }}</p>
+                    {% if s.selected_asset %}
+                    <p class="text-emerald-300 text-xs mt-2">Asset: {{ s.selected_asset.source }} · {{ s.selected_asset.license }}{% if s.selected_asset.author %} · {{ s.selected_asset.author }}{% endif %}{% if s.selected_asset.page_url %} · <a class="underline" href="{{ s.selected_asset.page_url }}" rel="noopener noreferrer" target="_blank">proveniência</a>{% endif %}</p>
+                    {% else %}
+                    <p class="text-gray-500 text-xs mt-2">Sem asset selecionado (prompt no pacote manual{% if o.package_dir %}: {{ o.package_dir }}{% endif %}).</p>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </details>
+
+        {% if o.status == 'pending_derik' %}
+        <form class="mt-4 flex flex-wrap gap-2 items-center" method="post" action="/admin/opportunity-engine/{{ o.id }}/decision" onsubmit="return submitDecision(this)">
+            <input type="text" name="note" placeholder="nota (opcional)" class="bg-slate-900/80 rounded-xl px-3 py-2 text-sm flex-1 min-w-48">
+            <button name="status" value="approved" class="px-4 py-2 rounded-xl bg-emerald-600 font-bold text-sm">Aprovar</button>
+            <button name="status" value="adjust_requested" class="px-4 py-2 rounded-xl bg-amber-600 font-bold text-sm">Pedir ajuste</button>
+            <button name="status" value="rejected" class="px-4 py-2 rounded-xl bg-rose-700 font-bold text-sm">Reprovar</button>
+        </form>
+        {% elif o.decision_note %}
+        <p class="text-gray-400 text-sm mt-3">Nota da decisão: {{ o.decision_note }}</p>
+        {% endif %}
+    </article>
+    {% else %}
+    <section class="glass-card rounded-3xl p-6">
+        <p class="text-gray-300">Nenhuma oportunidade ainda. Gere com a CLI (quota YouTube 0, só dado já coletado):</p>
+        <pre class="text-sm mt-2 overflow-x-auto">python -m cloud_hub.opportunity_engine --profile us_aibusinessus</pre>
+    </section>
+    {% endfor %}
+</main>
+<script>
+// Anti-CSRF: a decisão exige header customizado, que um form cross-site
+// com Basic Auth do navegador não consegue setar.
+async function submitDecision(form) {
+    const data = new FormData(form);
+    const status = document.activeElement && document.activeElement.value;
+    if (status) data.set('status', status);
+    const resp = await fetch(form.action, {
+        method: 'POST',
+        headers: {'X-OPP-Decision': '1'},
+        body: new URLSearchParams(data),
+    });
+    if (resp.ok) { window.location.reload(); }
+    else { alert('Decisão recusada: ' + resp.status); }
+    return false;
+}
+</script>
+</body>
+</html>

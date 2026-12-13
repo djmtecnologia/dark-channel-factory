@@ -412,6 +412,39 @@ def audience_comment_intelligence_panel(request: Request, admin: str = Depends(a
         request=request, name="audience_comment_intelligence.html",
         context={"request": request, "panel": panel})
 
+@app.get("/opportunity-engine", response_class=HTMLResponse, tags=["Intelligence"])
+def opportunity_engine_panel(request: Request, admin: str = Depends(authenticate_admin)):
+    """Painel Sprint 4 (admin): oportunidades A/B/híbridas, brief e plano
+    visual. Leitura + decisão de Derik; aprovar não produz nem publica."""
+    from cloud_hub.global_viral_scout import ScoutStore
+    from cloud_hub.opportunity_engine import OpportunityEngine
+    service = OpportunityEngine(ScoutStore(engine))
+    panel = service.panel_data("us_aibusinessus")
+    return templates.TemplateResponse(
+        request=request, name="opportunity_engine.html",
+        context={"request": request, "panel": panel})
+
+@app.post("/admin/opportunity-engine/{opportunity_id}/decision", tags=["Intelligence"])
+def opportunity_engine_decision(opportunity_id: str, request: Request,
+                                status: str = Form(...),
+                                note: str = Form(""),
+                                admin: str = Depends(authenticate_admin)):
+    """Decisão protegida (Basic Auth admin, sem sessão de tenant).
+
+    Exige header X-OPP-Decision: 1 (anti-CSRF). Aprovar NÃO produz,
+    NÃO publica e NÃO cria VideoJob (modo sombra)."""
+    if request.headers.get("x-opp-decision") != "1":
+        raise HTTPException(status_code=403,
+                            detail="Header X-OPP-Decision: 1 obrigatório")
+    from cloud_hub.global_viral_scout import ScoutStore
+    from cloud_hub.opportunity_engine import (
+        OpportunityBlocked, OpportunityEngine)
+    service = OpportunityEngine(ScoutStore(engine))
+    try:
+        return service.decide(opportunity_id, status, note or None)
+    except OpportunityBlocked as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
 @app.get("/api/health", tags=["System"])
 def health_check():
     return {"status": "healthy", "server": "vercel", "db": "connected" if engine else "error"}
