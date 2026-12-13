@@ -1,0 +1,670 @@
+"""Sprint 4 — Opportunity Engine A/B + Motor Visual (fixtures/mocks).
+
+Zero chamada live/quota/custo: busca, download, visão, geração e LLM são
+mocks injetados; banco é SQLite temporário; chaves são nomes fake em env
+de teste (valor nunca é usado em rede).
+"""
+from __future__ import annotations
+
+import json
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from cloud_hub.global_viral_scout import ScoutStore, create_scout_engine
+from cloud_hub.opportunity_engine import (
+    LINE_A, LINE_B, LINE_HYBRID, CallBudget, OpportunityBlocked,
+    OpportunityConfig, OpportunityEngine, affiliate_fit_for,
+    build_brief, build_scene_plan, fixture_search_transport,
+    fixture_seed, fixture_vision_provider, normalize_evaluation,
+    opportunity_score, opp_assets, opp_opportunities, parse_coverr,
+    parse_local_manifest, parse_openverse, parse_pexels, parse_pixabay,
+    validate_candidate,
+)
+
+NOW = datetime(2026, 12, 13, 22, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _keys(monkeypatch):
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    monkeypatch.setenv("PIXABAY_API_KEY", "test-key")
+    monkeypatch.setenv("COVERR_API_KEY", "test-key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("OPP_AFFILIATE_JSON", raising=False)
+
+
+def make_service(tmp_path, config=None, search=None, vision=None,
+                 download=None, generation=None, llm=None, seed=True):
+    engine = create_scout_engine(f"sqlite:///{tmp_path}/opp.db")
+    store = ScoutStore(engine)
+    if seed:
+        fixture_seed(store, NOW)
+    cfg = config or OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    service = OpportunityEngine(
+        store, config=cfg,
+        search_transport=search or fixture_search_transport,
+        download_transport=download or (
+            lambda url: b"preview-" + url.encode()),
+        vision_provider=vision or fixture_vision_provider,
+        generation_provider=generation, llm_provider=llm)
+    return store, service
+
+
+def generate(tmp_path, **kwargs):
+    store, service = make_service(tmp_path, **kwargs)
+    return store, service, service.generate(now=NOW)
+
+
+# ---------------------------------------------------------------- linhas
+
+def test_hybrid_ab_lines_and_suspect_expired_excluded(tmp_path):
+    _, _, result = generate(tmp_path)
+    opps = result["opportunities"]
+    lines = {o["line"] for o in opps}
+    assert LINE_HYBRID in lines and LINE_B in lines
+    refs = {o["reference_video_id"] for o in opps}
+    assert "SUSPECT1234" not in refs  # suspeito nunca é referência
+    assert "OLDVIDEO123" not in refs  # vencido fora da janela
+    hybrid = [o for o in opps if o["line"] == LINE_HYBRID]
+    # Cada cluster usado uma vez: sem duplicar híbrida+B do mesmo cluster.
+    clusters = [o["cluster_key"] for o in opps if o["cluster_key"]]
+    assert len(clusters) == len(set(clusters))
+    assert all(o["evidence"]["reference"] and o["evidence"]["demand"]
+               for o in hybrid)
+    assert result["quota_units"] == 0
+    assert result["shadow_mode"] is True
+
+
+def test_line_a_only_when_no_demands(tmp_path):
+    store, service = make_service(tmp_path)
+    from cloud_hub.audience_comment_intelligence import aci_demands, aci_runs
+    from sqlalchemy import delete
+    with store.engine.begin() as conn:
+        conn.execute(delete(aci_demands))
+        conn.execute(delete(aci_runs))
+    result = service.generate(now=NOW)
+    assert result["opportunities"]
+    assert all(o["line"] == LINE_A for o in result["opportunities"])
+    # VCI referencia análise existente sem regastar provedor.
+    top = result["opportunities"][0]
+    assert top["vci_analysis_id"] == "fixture-vci-analysis"
+    assert top["score_components"]["_demand_basis"] in (
+        "no_demand_evidence", "vci_audience_demand_proxy")
+
+
+def test_blocked_without_any_input(tmp_path):
+    _, service = make_service(tmp_path, seed=False)
+    with pytest.raises(OpportunityBlocked):
+        service.generate(now=NOW)
+
+
+def test_score_components_sum_and_caps():
+    scored = opportunity_score(
+        line=LINE_HYBRID, reference_score=84.89, demand_score=71.95,
+        recurrence_ratio=1.0, affiliate_fit=6.0, effort_score=6.0,
+        saturation_penalty=0.0, weak_evidence=False,
+        viral_basis="scout", demand_basis="aci")
+    numeric = {k: v for k, v in scored["components"].items()
+               if isinstance(v, (int, float))}
+    assert abs(sum(numeric.values()) - scored["score"]) < 0.011
+    assert scored["components"]["hybrid_bonus"] == 8.0
+    assert 0 <= scored["score"] <= 100
+    weak = opportunity_score(
+        line=LINE_B, reference_score=90, demand_score=99,
+        recurrence_ratio=1.0, affiliate_fit=10, effort_score=8,
+        saturation_penalty=0, weak_evidence=True,
+        viral_basis="proxy", demand_basis="aci")
+    assert weak["score"] <= 55.0
+    assert weak["components"]["weak_evidence_penalty"] < 0
+
+
+def test_general_and_single_comment_do_not_lead(tmp_path):
+    _, _, result = generate(tmp_path)
+    opps = result["opportunities"]
+    assert opps[0]["theme"] != "general"
+    general = [o for o in opps if o["theme"] == "general"]
+    assert general and all(o["score"] <= 55.0 for o in general)
+    single = [o for o in opps if o["cluster_key"] ==
+              "unanswered_question:cost_pricing"]
+    assert single and single[0]["evidence"]["weak_evidence"] is True
+    assert single[0]["score"] < opps[0]["score"]
+
+
+def test_affiliate_pending_category_never_invents_link(tmp_path):
+    _, _, result = generate(tmp_path)
+    for opp in result["opportunities"]:
+        affiliate = opp["brief"]["affiliate"]
+        assert affiliate["status"] == "category_pending_product"
+        assert affiliate["url"] is None
+        assert affiliate["product_name"] is None
+        assert affiliate["category"]
+    assert "http" not in json.dumps(
+        [o["brief"]["affiliate"] for o in result["opportunities"]])
+
+
+def test_affiliate_configured_product_fit():
+    cfg = OpportunityConfig(affiliate_by_country={
+        "US": {"category": "AI video software",
+               "product_name": "Produto Configurado",
+               "url": "https://example.invalid/produto"}})
+    fit = affiliate_fit_for("ai_video_tools", ["US", "GB", "CA"], cfg)
+    assert fit["status"] == "product_configured"
+    assert fit["fit_score"] == 10.0
+    # URL não-https não vira link.
+    cfg2 = OpportunityConfig(affiliate_by_country={
+        "US": {"product_name": "X", "url": "http://example.invalid"}})
+    assert affiliate_fit_for("general", ["US"], cfg2)["url"] is None
+
+
+def test_brief_structure_risks_and_original_titles(tmp_path):
+    _, _, result = generate(tmp_path)
+    money = [o for o in result["opportunities"]
+             if o["theme"] == "make_money"][0]
+    brief = money["brief"]
+    assert 2 <= len(brief["title_options"]) <= 3
+    assert [s["section"] for s in brief["structure"]] == [
+        "hook", "development", "proof", "cta_affiliate"]
+    assert brief["thumbnail_text"]
+    assert any("disclaimer" in r for r in brief["risks"])
+    transparency = [o for o in result["opportunities"]
+                    if o["theme"] == "transparency_ethics"][0]
+    assert any("transparência de IA" in r
+               for r in transparency["brief"]["risks"])
+
+
+# ------------------------------------------------------- decisão/idempotência
+
+def test_approve_reject_adjust_never_produces(tmp_path):
+    _, service, result = generate(tmp_path)
+    first, second, third = result["opportunities"][:3]
+    approved = service.decide(first["id"], "approved", "vai", now=NOW)
+    assert approved["status"] == "approved"
+    assert approved["decision_note"] == "vai"
+    assert approved["produces_or_publishes"] is False
+    assert service.decide(second["id"], "reject", now=NOW)["status"] == \
+        "rejected"
+    assert service.decide(third["id"], "adjust", "trocar ângulo",
+                          now=NOW)["status"] == "adjust_requested"
+    with pytest.raises(OpportunityBlocked):
+        service.decide(first["id"], "published", now=NOW)
+    with pytest.raises(OpportunityBlocked):
+        service.decide("inexistente", "approved", now=NOW)
+
+
+def test_idempotent_rerun_no_provider_recall(tmp_path):
+    calls = {"search": 0, "vision": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type, per_page)
+
+    def vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    store, service = make_service(tmp_path, search=search, vision=vision)
+    first = service.generate(now=NOW)
+    after_first = dict(calls)
+    assert after_first["search"] > 0
+    second = service.generate(now=NOW)
+    assert second["opportunities_created"] == 0
+    assert second["opportunities_reused"] == first["opportunities_created"]
+    assert calls == after_first  # nenhum provedor rechamado
+
+
+def test_new_aci_run_generates_new_preserving_decision(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    service.decide(top["id"], "approved", now=NOW)
+    # Nova run ACI (mesmos clusters) muda o fingerprint das linhas B/AB.
+    from cloud_hub.audience_comment_intelligence import aci_runs
+    with store.engine.begin() as conn:
+        conn.execute(aci_runs.update().values(id="fixture-aci-run-2"))
+        from cloud_hub.audience_comment_intelligence import aci_demands
+        conn.execute(aci_demands.update().values(
+            run_id="fixture-aci-run-2"))
+    second = service.generate(now=NOW)
+    assert second["opportunities_created"] > 0
+    listed = {o["id"]: o for o in service.list_opportunities(now=NOW)}
+    assert listed[top["id"]]["status"] == "approved"  # decisão preservada
+
+
+def test_rejected_theme_feeds_anti_repetition(tmp_path):
+    store, service, result = generate(tmp_path)
+    money = [o for o in result["opportunities"]
+             if o["theme"] == "make_money"][0]
+    service.decide(money["id"], "rejected", "não quero esse ângulo", now=NOW)
+    # Nova entrada do mesmo tema nasce penalizada.
+    from cloud_hub.audience_comment_intelligence import aci_demands, aci_runs
+    with store.engine.begin() as conn:
+        conn.execute(aci_runs.update().values(id="fixture-aci-run-3"))
+        conn.execute(aci_demands.update().values(run_id="fixture-aci-run-3"))
+    second = service.generate(now=NOW)
+    new_money = [o for o in second["opportunities"]
+                 if o["theme"] == "make_money"
+                 and o["id"] != money["id"]]
+    assert new_money
+    assert new_money[0]["score_components"]["saturation_penalty"] == -8.0
+    assert new_money[0]["evidence"]["saturation"]["basis"] == \
+        "decision_history"
+
+
+def test_retention_purge_scrubs_decided_deletes_pending_no_author(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    service.decide(top["id"], "approved", "ok", now=NOW)
+    blob = json.dumps(result, default=str).lower()
+    assert "author" not in blob.replace("distinct_authors", "") \
+        or "fixture author" in blob  # autor de asset licenciado é ok
+    assert "commenter" not in blob
+    counts = service.purge_expired(NOW + timedelta(days=31))
+    assert counts["scrubbed_decided"] == 1
+    assert counts["deleted_pending"] == len(result["opportunities"]) - 1
+    listed = service.list_opportunities(now=NOW + timedelta(days=31))
+    assert len(listed) == 1
+    kept = listed[0]
+    assert kept["status"] == "approved"
+    assert kept["evidence_expired"] is True
+    assert "examples" not in (kept["evidence"].get("demand") or {})
+    assert "title" not in (kept["evidence"].get("reference") or {})
+
+
+def test_concurrent_generate_no_duplicates(tmp_path):
+    engine = create_scout_engine(f"sqlite:///{tmp_path}/conc.db")
+    store = ScoutStore(engine)
+    fixture_seed(store, NOW)
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            lock_wait_seconds=30)
+    results, errors = [], []
+
+    def run():
+        try:
+            svc = OpportunityEngine(
+                store, config=cfg,
+                search_transport=fixture_search_transport,
+                download_transport=lambda url: b"p-" + url.encode(),
+                vision_provider=fixture_vision_provider)
+            results.append(svc.generate(now=NOW))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert not errors
+    total_created = sum(r["opportunities_created"] for r in results)
+    with engine.connect() as conn:
+        rows = conn.execute(select(opp_opportunities)).all()
+    assert total_created == len(rows)
+
+
+def test_persist_stale_retry_without_provider_recall(tmp_path, monkeypatch):
+    calls = {"search": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type, per_page)
+
+    _, service = make_service(tmp_path, search=search)
+    original = service._persist_once
+    state = {"failed": False}
+
+    def flaky(*args):
+        if not state["failed"]:
+            state["failed"] = True
+            from sqlalchemy.exc import OperationalError
+            raise OperationalError("SSL connection has been closed", None,
+                                   Exception("closed"))
+        return original(*args)
+
+    monkeypatch.setattr(service, "_persist_once", flaky)
+    result = service.generate(now=NOW)
+    assert result["opportunities_created"] > 0
+    # Busca aconteceu uma vez por cena resolvida; retry não rechamou.
+    assert calls["search"] == result["provider_calls"]["used"][
+        "visual_search"]
+
+
+# ------------------------------------------------------------- motor visual
+
+def test_scene_plan_from_brief_professional_standard():
+    cfg = OpportunityConfig()
+    brief = build_brief(
+        line=LINE_B, theme="skills_agents", intent="tutorial_request",
+        reference=None, cluster={"suggested_angle": "angle"}, vci=None,
+        niche="AI business",
+        affiliate=affiliate_fit_for("skills_agents", ["US"], cfg))
+    plan = build_scene_plan(brief, cfg)
+    assert len(plan["scenes"]) == 7
+    for scene in plan["scenes"]:
+        for field_name in ("narration_excerpt", "visual_description",
+                           "framing", "camera_movement", "duration_seconds",
+                           "on_screen_text", "emotion_rhythm",
+                           "preferred_asset_type", "generation_prompt",
+                           "search_query", "source_strategy"):
+            assert scene[field_name]
+        assert "logo" in scene["negative_prompt"].lower()
+    assert plan["professional_standard"]["fps"] == 30
+    assert "amarelas" in plan["professional_standard"]["subtitles"]
+    assert plan["source_order"][0] == "openrouter_generation"
+
+
+def test_selected_asset_provenance_license_hash(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    selected = [s["selected_asset"] for s in top["visual_plan"]["scenes"]
+                if s["selected_asset"]]
+    assert len(selected) == 7
+    for asset in selected:
+        assert asset["source"] in ("pexels", "pixabay", "coverr",
+                                   "openverse")
+        assert asset["license"]
+        assert asset["page_url"]
+        assert asset["sha256"] and asset["hash_basis"] == "bytes"
+        assert asset["cost_estimated"] == 0.0
+        assert asset["evaluation"]["status"] == "approved"
+    with store.engine.connect() as conn:
+        rows = [dict(r) for r in conn.execute(
+            select(opp_assets).where(
+                opp_assets.c.selected.is_(True))).mappings().all()]
+    assert rows
+    assert all(r["license"] and r["sha256"] for r in rows)
+    # Dedup: hash selecionado não repete entre oportunidades/cenas.
+    hashes = [r["sha256"] for r in rows]
+    assert len(hashes) == len(set(hashes))
+
+
+def test_source_without_key_unavailable_declared(tmp_path, monkeypatch):
+    monkeypatch.delenv("PEXELS_API_KEY")
+    monkeypatch.delenv("PIXABAY_API_KEY")
+    monkeypatch.delenv("COVERR_API_KEY")
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    availability = cfg.source_available("pexels")
+    assert availability["available"] is False
+    assert "PEXELS_API_KEY" in availability["reason"]
+    _, _, result = generate(tmp_path, config=cfg)
+    top = result["opportunities"][0]
+    unavailable = [c for s in top["visual_plan"]["scenes"]
+                   for c in s["candidates"]
+                   if c.get("status") == "source_unavailable"]
+    assert unavailable  # declarado, nunca scraping silencioso
+
+
+@pytest.mark.parametrize("candidate,needle", [
+    ({"source": "pexels", "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.jpg"}, "licença"),
+    ({"source": "pexels", "license": "cc_by_nc",
+      "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.jpg"}, "não aceita"),
+    ({"source": "pexels", "license": "pexels_license",
+      "page_url": "https://www.youtube.com/watch?v=abc",
+      "download_url": "https://i.ytimg.com/vi/abc/hq.jpg"}, "YouTube"),
+    ({"source": "coverr", "license": "coverr_license", "sponsored": True,
+      "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.mp4"}, "patrocinado"),
+    ({"source": "coverr", "license": "coverr_license", "watermark": True,
+      "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.mp4"}, "watermark"),
+    ({"source": "pexels", "license": "pexels_license",
+      "known_person_face": True, "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.jpg"}, "pessoa conhecida"),
+    ({"source": "pexels", "license": "pexels_license",
+      "logo_in_focus": True, "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.jpg"}, "logo"),
+    ({"source": "pexels", "license": "pexels_license", "width": 640,
+      "height": 360, "page_url": "https://x.invalid/a",
+      "download_url": "https://x.invalid/a.jpg"}, "resolução"),
+])
+def test_validate_candidate_rejections(candidate, needle):
+    reasons = validate_candidate(candidate)
+    assert any(needle in r for r in reasons)
+
+
+def test_parsers_licensed_sources():
+    pexels = parse_pexels({"videos": [{
+        "id": 1, "url": "https://www.pexels.com/video/1", "image": "p",
+        "width": 1920, "height": 1080, "duration": 10,
+        "user": {"name": "Ana"},
+        "video_files": [{"link": "https://v.invalid/a.mp4",
+                         "width": 1920}]}]}, "video")
+    assert pexels[0]["license"] == "pexels_license"
+    assert pexels[0]["author"] == "Ana"
+    pixabay = parse_pixabay({"hits": [{
+        "id": 2, "pageURL": "https://pixabay.com/v/2", "user": "Bob",
+        "duration": 8,
+        "videos": {"large": {"url": "https://v.invalid/b.mp4",
+                             "width": 1920, "height": 1080}}}]}, "video")
+    assert pixabay[0]["license"] == "pixabay_content_license"
+    coverr = parse_coverr({"hits": [{
+        "id": "c1", "url": "https://coverr.co/videos/c1",
+        "download_url": "https://v.invalid/c.mp4", "width": 1920,
+        "height": 1080, "sponsored": True}]}, "video")
+    assert coverr[0]["license"] == "coverr_license"
+    assert validate_candidate(coverr[0])  # patrocinado rejeitado
+    openverse = parse_openverse({"results": [
+        {"id": "o1", "license": "cc0", "creator": "Cid",
+         "foreign_landing_url": "https://x.invalid/o1",
+         "url": "https://x.invalid/o1.jpg", "width": 1920,
+         "height": 1080},
+        {"id": "o2", "license": "by-nc", "creator": "Dee",
+         "foreign_landing_url": "https://x.invalid/o2",
+         "url": "https://x.invalid/o2.jpg", "width": 1920,
+         "height": 1080}]})
+    assert openverse[0]["license"] == "cc0"
+    assert validate_candidate(openverse[0]) == []
+    assert validate_candidate(openverse[1])  # NC fora
+    local = parse_local_manifest({"assets": [
+        {"id": "l1", "path": "a.jpg", "license": "local_licensed",
+         "width": 1920, "height": 1080},
+        {"id": "l2", "path": "b.jpg", "width": 1920, "height": 1080}]},
+        "/tmp/banco")
+    assert validate_candidate(local[0]) == []
+    assert validate_candidate(local[1])  # sem licença registrada
+
+
+def test_vision_veto_tries_next_candidate(tmp_path):
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"relevance": 90, "quality": 90, "continuity": 90,
+                    "aspect_fit": 90, "has_logo_or_brand": True,
+                    "has_readable_third_party_text": False,
+                    "has_known_person_face": False, "has_watermark": False,
+                    "is_black_or_empty": False, "notes": "logo"}
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(tmp_path, vision=vision)
+    top = result["opportunities"][0]
+    first_scene = top["visual_plan"]["scenes"][0]
+    statuses = [c.get("status") for c in first_scene["candidates"]]
+    assert "vetoed" in statuses and "selected" in statuses
+    assert first_scene["selected_asset"] is not None
+
+
+def test_vision_unavailable_partial_no_invented_score(tmp_path):
+    def vision(scene, cand, image_bytes):
+        raise RuntimeError("ollama fora do ar")
+
+    _, _, result = generate(tmp_path, vision=vision)
+    top = result["opportunities"][0]
+    assert top["partial"] is True
+    for scene in top["visual_plan"]["scenes"]:
+        assert scene["selected_asset"] is None
+        for cand in scene["candidates"]:
+            evaluation = cand.get("evaluation") or {}
+            assert evaluation.get("overall") is None
+
+
+def test_normalize_evaluation_threshold_and_invalid():
+    low = normalize_evaluation(
+        {"relevance": 10, "quality": 10, "continuity": 10,
+         "aspect_fit": 10}, 60)
+    assert low["status"] == "vetoed"
+    invalid = normalize_evaluation({"relevance": "alto"}, 60)
+    assert invalid["status"] == "partial_invalid_response"
+    assert invalid["overall"] is None
+
+
+def test_openrouter_generation_zero_never_called(tmp_path):
+    calls = {"generation": 0, "llm": 0}
+
+    def generation(scene):
+        calls["generation"] += 1
+        raise AssertionError("geração desligada não pode ser chamada")
+
+    def llm(prompt):
+        calls["llm"] += 1
+        return "Título"
+
+    _, _, result = generate(tmp_path, generation=generation, llm=llm)
+    assert calls == {"generation": 0, "llm": 0}
+    assert result["provider_calls"]["used"]["generation"] == 0
+    assert result["provider_calls"]["used"]["vision_openrouter"] == 0
+    assert result["llm_status"] == "disabled"
+
+
+def test_generation_with_cap_image_only_video_skips(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    calls = []
+
+    def generation(scene):
+        calls.append(scene["index"])
+        return {"source": "openrouter_generation",
+                "source_asset_id": f"gen-{scene['index']}",
+                "asset_type": "image", "page_url": None,
+                "download_url": None, "preview_url": None,
+                "license": "generated_openrouter",
+                "license_url": "https://openrouter.ai/terms",
+                "author": "generated:fixture", "width": 1920,
+                "height": 1080, "duration_seconds": None,
+                "cost_estimated": None, "attribution_required": False,
+                "_image_bytes": b"generated-" + str(scene["index"]).encode()}
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            generation_max_calls=3, visual_resolve_top_n=1)
+    _, _, result = generate(tmp_path, config=cfg, generation=generation)
+    assert result["provider_calls"]["used"]["generation"] == 3
+    assert len(calls) == 3  # teto infurável
+    top = result["opportunities"][0]
+    generated = [s for s in top["visual_plan"]["scenes"]
+                 if (s["selected_asset"] or {}).get("source") ==
+                 "openrouter_generation"]
+    assert generated
+    assert all(s["preferred_asset_type"] != "video" for s in generated)
+
+
+def test_caps_search_and_vision_exhausted_partial(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            visual_search_max_calls=2, vision_max_calls=1,
+                            visual_resolve_top_n=1)
+    _, _, result = generate(tmp_path, config=cfg)
+    used = result["provider_calls"]["used"]
+    assert used["visual_search"] <= 2
+    assert used["vision_ollama"] <= 1
+    assert result["status"] == "partial"
+    budget = CallBudget(cfg)
+    assert budget.reserve("visual_search")
+    assert budget.reserve("visual_search")
+    assert not budget.reserve("visual_search")
+    assert "visual_search" in budget.exhausted
+
+
+def test_manual_prompt_package_written(tmp_path):
+    _, _, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    package_dir = Path(top["package_dir"])
+    assert package_dir.is_dir()
+    pack = (package_dir / "prompt-pack.md").read_text(encoding="utf-8")
+    assert "Cena 1" in pack and "Prompt de geração" in pack
+    assert "Negative prompt" in pack
+    plan = json.loads((package_dir / "scene-plan.json").read_text(
+        encoding="utf-8"))
+    assert len(plan["visual_plan"]["scenes"]) == 7
+    # Pacote fica fora do git por convenção (opportunities/ no gitignore).
+    gitignore = Path(".gitignore").read_text(encoding="utf-8")
+    assert "opportunities/" in gitignore
+
+
+def test_local_bank_requires_manifest(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            local_asset_dir=str(tmp_path / "banco"))
+    assert cfg.source_available("local")["available"] is False
+    banco = tmp_path / "banco"
+    banco.mkdir()
+    (banco / "cena.jpg").write_bytes(b"local-bytes")
+    (banco / "assets.json").write_text(json.dumps({"assets": [{
+        "id": "local-1", "path": "cena.jpg", "asset_type": "image",
+        "license": "local_licensed", "author": "Derik",
+        "width": 1920, "height": 1080,
+        "tags": ["person", "working", "laptop"]}]}), encoding="utf-8")
+    assert cfg.source_available("local")["available"] is True
+
+
+# ------------------------------------------------------------------- painel
+
+def test_panel_data_and_template_xss_escape(tmp_path):
+    _, service, result = generate(tmp_path)
+    panel = service.panel_data(now=NOW)
+    assert panel["shadow_mode"] is True
+    assert panel["opportunities"]
+    assert panel["config"]["generation_max_calls"] == 0
+    # Título malicioso de evidência não vira HTML executável.
+    panel["opportunities"][0]["title_suggested"] = \
+        "<script>alert(1)</script>"
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    env = Environment(
+        loader=FileSystemLoader("cloud_hub/templates"),
+        autoescape=select_autoescape(["html"]))
+    html = env.get_template("opportunity_engine.html").render(
+        panel=panel, request=None)
+    assert "<script>alert(1)</script>" not in html
+    assert "&lt;script&gt;" in html
+    assert "MODO SOMBRA" in html
+
+
+def test_decision_route_requires_admin_header(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import cloud_hub.main as main_module
+    from fastapi import HTTPException
+
+    store, service, result = generate(tmp_path)
+    monkeypatch.setattr(main_module, "engine", store.engine)
+    opp_id = result["opportunities"][0]["id"]
+    # Sem header anti-CSRF: 403 mesmo com admin autenticado.
+    request = SimpleNamespace(headers={})
+    with pytest.raises(HTTPException) as exc:
+        main_module.opportunity_engine_decision(
+            opp_id, request, status="approved", note="", admin="admin")
+    assert exc.value.status_code == 403
+    request = SimpleNamespace(headers={"x-opp-decision": "1"})
+    decided = main_module.opportunity_engine_decision(
+        opp_id, request, status="approved", note="ok", admin="admin")
+    assert decided["status"] == "approved"
+    # Painel exige admin (dependência authenticate_admin na rota).
+    routes = {r.path: r for r in main_module.app.routes
+              if getattr(r, "path", "").startswith("/opportunity")}
+    assert "/opportunity-engine" in routes
+    dependencies = [d.call for d in
+                    routes["/opportunity-engine"].dependant.dependencies]
+    assert main_module.authenticate_admin in dependencies
+
+
+def test_cli_dry_run_fixture_no_production_db(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    from cloud_hub.opportunity_engine import main
+    code = main(["--dry-run", "--no-packages"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["mode"] == "dry_run"
+    assert payload["quota_units"] == 0
+    assert payload["opportunities_created"] > 0
+    assert not (tmp_path / "global_viral_scout.db").exists()

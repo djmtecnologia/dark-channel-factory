@@ -133,3 +133,6 @@ jm.wav
 
 # Sprint 2: pacotes locais de thumbnail (imagem de terceiro = referência privada, nunca commitar)
 thumbnails/
+
+# Sprint 4: pacotes locais de oportunidade (prompts/assets; fora do git)
+opportunities/
