@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Viral Content Intelligence | Dark Factory</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Outfit', sans-serif; background: #020617; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.5); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.05); }
+    </style>
+</head>
+<body class="min-h-screen p-6 md:p-12">
+<main class="max-w-7xl mx-auto">
+    <header class="mb-8">
+        <h1 class="text-4xl font-extrabold mb-2">Viral Content <span class="text-blue-400">Intelligence</span></h1>
+        <p class="text-gray-400">Análise de título/thumbnail do viral legítimo de maior score e thumbnail remodelada original, com pacote manual de prompt.</p>
+        <p class="mt-3 inline-block px-3 py-1 rounded-full bg-amber-500/10 text-amber-300 text-sm font-bold">
+            MODO SOMBRA: nada é produzido/publicado e nenhuma thumbnail é oficial sem aprovação de Derik.
+        </p>
+    </header>
+
+    {% for a in panel.analyses %}
+    <section class="glass-card rounded-3xl p-6 mb-6">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+                <h2 class="font-bold text-lg">
+                    <a class="text-blue-300 hover:underline" href="{{ a.reference_url }}" target="_blank" rel="noopener">{{ a.reference_title }}</a>
+                </h2>
+                <p class="text-gray-400 text-sm">{{ a.reference_channel }} · país-alvo {{ a.target_country }} · score Scout {{ a.reference_score }}</p>
+                <p class="text-gray-300 mt-2">Novo conteúdo: <strong>{{ a.brief_title }}</strong>{% if a.brief_is_draft %} <span class="text-amber-300 text-xs font-bold">(rascunho: sugestão nº 1)</span>{% endif %}</p>
+            </div>
+            <div class="text-right">
+                <p class="text-3xl font-black">{{ a.strategy_score }}</p>
+                <p class="text-gray-400 text-xs uppercase tracking-widest">score de estratégia</p>
+                <p class="mt-2 text-sm font-bold {% if a.approval_status == 'approved_by_derik' %}text-emerald-300{% else %}text-amber-300{% endif %}">
+                    {{ a.approval_status }}{% if a.approved_variant %} · variante {{ a.approved_variant }}{% endif %}
+                </p>
+                {% if a.partial %}<p class="text-red-300 text-xs font-bold mt-1">análise parcial (sem visão)</p>{% endif %}
+            </div>
+        </div>
+        <div class="grid md:grid-cols-2 gap-6 mt-4 text-sm text-gray-300">
+            <div>
+                <p class="font-bold text-gray-100 mb-1">Padrão do título</p>
+                <p>{{ a.title_analysis.pattern if a.title_analysis else '' }} · promessa: {{ a.title_analysis.promise if a.title_analysis else '' }}</p>
+                <p class="mt-2 font-bold text-gray-100">Sugestões originais</p>
+                <ul class="list-disc ml-5">
+                    {% for s in a.title_suggestions or [] %}<li>{{ s }}</li>{% endfor %}
+                </ul>
+            </div>
+            <div>
+                <p class="font-bold text-gray-100 mb-1">Estratégia da thumbnail</p>
+                <p>{{ a.thumbnail_analysis.strategy_summary if a.thumbnail_analysis else '' }}</p>
+                <p class="mt-2">Provedor: {{ a.provider or 'nenhum (parcial)' }}{% if a.model %} · {{ a.model }}{% endif %}</p>
+                <p class="mt-2 break-all">Pacote manual: <code>{{ a.package_dir }}</code></p>
+                <p class="text-gray-500 text-xs mt-1">referencia_original.jpg é referência privada — não publicar nem copiar.</p>
+            </div>
+        </div>
+    </section>
+    {% else %}
+    <section class="glass-card rounded-3xl p-6 text-gray-300">
+        Nenhuma análise ainda. Rode via CLI:
+        <code>python -m cloud_hub.viral_content_intelligence --dry-run</code>
+        ou, com o Scout já coletado,
+        <code>python -m cloud_hub.viral_content_intelligence</code>.
+    </section>
+    {% endfor %}
+    <p class="mt-8"><a href="/global-viral-scout" class="text-blue-300 hover:underline">← Global Viral Scout</a></p>
+</main>
+</body>
+</html>

@@ -1,0 +1,1568 @@
+"""Viral Content Intelligence — Sprint 2 (modo sombra).
+
+Analisa título e thumbnail do vídeo viral legítimo de maior score do
+Global Viral Scout, remodela a ESTRATÉGIA visual para um conteúdo novo
+(composição/pessoa/texto próprios) e gera o pacote manual de prompt para
+Derik regenerar em outra IA se não gostar do resultado automático.
+
+Limites duros:
+- vídeo suspeito (engajamento anômalo) ou inelegível NUNCA vira referência;
+- thumbnail de terceiro é referência privada de análise: nunca publicar,
+  nunca copiar rosto/logo/marca/texto do criador original;
+- sem download de vídeo nem transcrição de terceiros (ToS — diagnóstico
+  §8.3): roteiro/cenas ficam marcados como indisponíveis sem autorização;
+- assinatura ChatGPT não é API: nenhuma automação dela aqui;
+- nada é produzido/publicado e nenhuma thumbnail vira oficial sem
+  aprovação de Derik (status ``pending_derik``);
+- provedor pago (OpenRouter/HF) só roda com teto de chamadas configurado
+  (>0); o default é Ollama local e fallback Pillow offline, custo zero.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import io
+import json
+import logging
+import math
+import os
+import re
+import time
+import unicodedata
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import urlparse
+
+from sqlalchemy import (
+    Boolean, Column, DateTime, Float, Index, Integer, MetaData, String,
+    Table, Text, UniqueConstraint, create_engine, inspect, select,
+)
+from sqlalchemy.engine import Engine
+
+from cloud_hub.global_viral_scout import (
+    GlobalViralScout, MonitoringProfile, ScoutStore, extract_thumbnail_url,
+    gvs_videos,
+)
+
+logger = logging.getLogger(__name__)
+
+THUMB_W, THUMB_H = 1280, 720
+ALLOWED_THUMB_HOSTS = {
+    "i.ytimg.com", "i1.ytimg.com", "i2.ytimg.com", "i3.ytimg.com",
+    "i4.ytimg.com", "img.youtube.com",
+}
+MAX_THUMB_BYTES = 2 * 1024 * 1024
+NEGATIVE_PROMPT = (
+    "Do NOT copy the reference image: no same person/face, no creator logo, "
+    "no brand marks, no original text, no watermark. Avoid blurry or "
+    "misspelled text, tiny unreadable letters, cluttered composition, low "
+    "contrast, distorted hands/faces, cropped subject at the edges."
+)
+
+
+class ReferenceBlocked(ValueError):
+    """Nenhuma referência legítima disponível (motivo explícito)."""
+
+
+class ThumbnailDownloadError(RuntimeError):
+    pass
+
+
+class ProviderUnavailable(RuntimeError):
+    pass
+
+
+# --------------------------------------------------------------------------
+# Schema aditivo/reversível — vci_analyses
+# --------------------------------------------------------------------------
+
+vci_metadata = MetaData()
+vci_analyses = Table(
+    "vci_analyses", vci_metadata,
+    Column("id", String(36), primary_key=True),
+    Column("profile_key", String(64), index=True),
+    Column("video_id", String(32), index=True),
+    Column("target_country", String(2)),
+    Column("reference_title", Text),
+    Column("reference_channel", Text),
+    Column("reference_url", String(255)),
+    Column("thumbnail_url", Text),
+    Column("thumbnail_source", String(32)),  # api|backfill_api|cdn_fallback|fixture
+    Column("reference_score", Float),
+    Column("brief_title", Text),
+    Column("brief_topic", Text),
+    Column("brief_angle", Text),
+    Column("brief_hash", String(64), index=True),
+    Column("brief_is_draft", Boolean, default=False),
+    Column("title_analysis_json", Text),
+    Column("thumbnail_analysis_json", Text),
+    Column("strategy_score", Float),
+    Column("title_suggestions_json", Text),
+    Column("prompts_json", Text),
+    Column("package_dir", Text),
+    Column("provider", String(64)),
+    Column("model", String(128)),
+    Column("partial", Boolean, default=False, index=True),
+    Column("approval_status", String(32), default="pending_derik", index=True),
+    Column("approved_variant", String(8)),
+    Column("mode", String(16), default="live"),  # live|dry_run
+    Column("quota_units", Integer, default=0),
+    Column("provider_calls", Integer, default=0),
+    Column("created_at", DateTime(timezone=True), index=True),
+    Column("updated_at", DateTime(timezone=True)),
+    Column("expires_at", DateTime(timezone=True), index=True),
+    UniqueConstraint("profile_key", "video_id", "brief_hash", "mode",
+                     name="uq_vci_analysis"),
+)
+Index("ix_vci_profile_created", vci_analyses.c.profile_key,
+      vci_analyses.c.created_at)
+VCI_TABLES = [vci_analyses]
+
+
+def upgrade(engine: Engine) -> None:
+    """Migration aditiva: cria somente vci_analyses (idempotente)."""
+    vci_metadata.create_all(engine, tables=VCI_TABLES, checkfirst=True)
+
+
+def downgrade(engine: Engine) -> None:
+    """Reverte a migration: remove somente vci_analyses."""
+    vci_metadata.drop_all(engine, tables=VCI_TABLES, checkfirst=True)
+
+
+# --------------------------------------------------------------------------
+# Configuração de provedores (envs: só nomes/valores não-secretos aqui;
+# chaves são lidas do ambiente no momento da chamada e nunca logadas)
+# --------------------------------------------------------------------------
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+@dataclass
+class ProviderConfig:
+    vision_order: List[str] = field(default_factory=lambda: [
+        p.strip().lower() for p in os.getenv(
+            "VCI_VISION_PROVIDERS", "ollama,openrouter").split(",") if p.strip()])
+    ollama_base_url: str = field(default_factory=lambda: os.getenv(
+        "OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"))
+    ollama_vision_model: str = field(default_factory=lambda: os.getenv(
+        "OLLAMA_MODEL_VISION", "llava"))
+    ollama_timeout: int = field(default_factory=lambda: _env_int(
+        "VCI_OLLAMA_TIMEOUT_SECONDS", 120))
+    openrouter_vision_model: str = field(default_factory=lambda: os.getenv(
+        "OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"))
+    openrouter_timeout: int = field(default_factory=lambda: _env_int(
+        "VCI_OPENROUTER_TIMEOUT_SECONDS", 60))
+    # Teto de chamadas de visão por execução (todos os provedores).
+    max_vision_calls: int = field(default_factory=lambda: _env_int(
+        "VCI_VISION_MAX_CALLS_PER_RUN", 2))
+    # Provedor pago: 0 = desligado (default). Só roda com teto explícito.
+    openrouter_max_calls: int = field(default_factory=lambda: _env_int(
+        "VCI_OPENROUTER_MAX_CALLS_PER_RUN", 0))
+    image_provider: str = field(default_factory=lambda: os.getenv(
+        "VCI_IMAGE_PROVIDER", "pillow").strip().lower())
+    max_image_calls: int = field(default_factory=lambda: _env_int(
+        "VCI_MAX_IMAGE_CALLS_PER_RUN", 0))
+    llm_title_enrichment: bool = field(default_factory=lambda: os.getenv(
+        "VCI_LLM_TITLE_ENRICHMENT", "0").strip() in ("1", "true", "yes"))
+    package_base: str = field(default_factory=lambda: os.getenv(
+        "VCI_PACKAGE_DIR", "thumbnails"))
+    retention_days: int = 30
+
+
+@dataclass
+class Brief:
+    title: Optional[str] = None
+    topic: Optional[str] = None
+    angle: Optional[str] = None
+
+    def normalized(self) -> Dict[str, str]:
+        return {"title": (self.title or "").strip(),
+                "topic": (self.topic or "").strip(),
+                "angle": (self.angle or "").strip()}
+
+    def hash(self) -> str:
+        raw = json.dumps(self.normalized(), sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _slug(text: str, max_len: int = 48) -> str:
+    norm = unicodedata.normalize("NFKD", text or "")
+    ascii_text = norm.encode("ascii", "ignore").decode("ascii").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", ascii_text).strip("-")
+    return (slug[:max_len].strip("-") or "novo-conteudo")
+
+
+def _norm_text(text: Any) -> str:
+    norm = unicodedata.normalize("NFKD", str(text or ""))
+    return re.sub(r"\s+", " ", norm.encode("ascii", "ignore")
+                  .decode("ascii").lower()).strip()
+
+
+# --------------------------------------------------------------------------
+# Seleção da referência
+# --------------------------------------------------------------------------
+
+def select_reference(store: ScoutStore, profile_key: str,
+                     video_id: Optional[str] = None,
+                     now: Optional[datetime] = None,
+                     retention_days: int = 30) -> Dict[str, Any]:
+    """Elegível legítimo de maior score; suspeito/inelegível bloqueia."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=retention_days)
+    with store.engine.connect() as conn:
+        rows = [dict(r) for r in conn.execute(select(gvs_videos).where(
+            gvs_videos.c.profile_key == profile_key)).mappings().all()]
+    if video_id:
+        rows = [r for r in rows if r["video_id"] == video_id]
+        if not rows:
+            raise ReferenceBlocked(
+                f"video_id {video_id} não encontrado no perfil {profile_key} "
+                "(rode o Scout antes)")
+    fresh = [r for r in rows
+             if r.get("last_seen_at") is None
+             or (r["last_seen_at"] if r["last_seen_at"].tzinfo
+                 else r["last_seen_at"].replace(tzinfo=timezone.utc)) >= cutoff]
+    eligible = [r for r in fresh if r.get("eligible")]
+    legit = [r for r in eligible if not r.get("suspicious_low_engagement")]
+    if not legit:
+        if eligible:
+            raise ReferenceBlocked(
+                "só há vídeos elegíveis suspeitos de engajamento anômalo; "
+                "nenhum pode virar referência (rode o Scout com keywords "
+                "diversas para coletar alternativas legítimas)")
+        if video_id and rows:
+            reasons = rows[0].get("ineligibility_reasons")
+            raise ReferenceBlocked(
+                f"video_id {video_id} inelegível ou vencido (motivos: "
+                f"{reasons}); referência recusada sem baixar o limiar")
+        raise ReferenceBlocked(
+            "nenhum vídeo elegível legítimo no perfil; rode o Scout "
+            "(live) antes de analisar")
+    legit.sort(key=lambda r: (r.get("score") or 0, r.get("views") or 0),
+               reverse=True)
+    return legit[0]
+
+
+# --------------------------------------------------------------------------
+# Download seguro da thumbnail pública
+# --------------------------------------------------------------------------
+
+# download_transport(url) -> {"status": int, "headers": dict, "body": bytes,
+#                             "url": final_url_apos_redirect_manual}
+DownloadTransport = Callable[[str], Dict[str, Any]]
+
+
+def validate_thumbnail_url(url: Any) -> str:
+    if not isinstance(url, str) or not url:
+        raise ThumbnailDownloadError("thumbnail_url ausente")
+    parsed = urlparse(url)
+    if parsed.scheme != "https":
+        raise ThumbnailDownloadError(f"scheme não permitido: {parsed.scheme}")
+    if parsed.hostname not in ALLOWED_THUMB_HOSTS:
+        raise ThumbnailDownloadError(
+            f"host fora da allowlist do YouTube: {parsed.hostname}")
+    if parsed.username or parsed.password:
+        raise ThumbnailDownloadError("URL com credencial recusada")
+    return url
+
+
+def _default_download_transport(url: str, timeout: int = 20,
+                                max_bytes: int = MAX_THUMB_BYTES) -> Dict[str, Any]:
+    """GET sem seguir redirect automaticamente: cada salto é validado
+    contra a allowlist antes de ser seguido (anti-SSRF)."""
+    import requests  # dependência já existente no repo
+    current = url
+    for _ in range(4):
+        validate_thumbnail_url(current)
+        resp = requests.get(current, timeout=timeout, allow_redirects=False,
+                            stream=True)
+        if resp.status_code in (301, 302, 303, 307, 308):
+            location = resp.headers.get("Location", "")
+            if not location:
+                return {"status": resp.status_code, "headers": dict(resp.headers),
+                        "body": b"", "url": current}
+            current = requests.compat.urljoin(current, location)
+            validate_thumbnail_url(current)  # redirect p/ fora = bloqueia
+            continue
+        body = resp.raw.read(max_bytes + 1, decode_content=True) \
+            if resp.raw else resp.content[:max_bytes + 1]
+        return {"status": resp.status_code, "headers": dict(resp.headers),
+                "body": body, "url": current}
+    raise ThumbnailDownloadError("redirects demais ao baixar thumbnail")
+
+
+def download_thumbnail(url: str,
+                       transport: Optional[DownloadTransport] = None,
+                       max_bytes: int = MAX_THUMB_BYTES) -> Tuple[bytes, Dict[str, Any]]:
+    validate_thumbnail_url(url)
+    result = (transport or _default_download_transport)(url)
+    status = int(result.get("status") or 0)
+    final_url = result.get("url") or url
+    validate_thumbnail_url(final_url)
+    if status != 200:
+        raise ThumbnailDownloadError(f"download da thumbnail HTTP {status}")
+    headers = {str(k).lower(): str(v) for k, v in (result.get("headers") or {}).items()}
+    content_type = headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type and not content_type.startswith("image/"):
+        raise ThumbnailDownloadError(
+            f"content-type não é imagem: {content_type}")
+    body = result.get("body") or b""
+    if not isinstance(body, (bytes, bytearray)) or not body:
+        raise ThumbnailDownloadError("thumbnail vazia")
+    if len(body) > max_bytes:
+        raise ThumbnailDownloadError(
+            f"thumbnail acima do limite ({len(body)} > {max_bytes} bytes)")
+    meta = image_metadata(bytes(body))  # valida que é imagem de verdade
+    meta.update({"source_url": url, "final_url": final_url,
+                 "content_type": content_type or meta.get("format", ""),
+                 "bytes": len(body)})
+    return bytes(body), meta
+
+
+def image_metadata(image_bytes: bytes) -> Dict[str, Any]:
+    """Metadados determinísticos via Pillow (análise degradada honesta)."""
+    from PIL import Image
+    try:
+        img = Image.open(io.BytesIO(image_bytes))
+        img.verify()
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    except Exception as exc:
+        raise ThumbnailDownloadError(f"arquivo não é imagem válida: {exc}")
+    if img.width <= 0 or img.height <= 0:
+        raise ThumbnailDownloadError("imagem com dimensões inválidas")
+    small = img.resize((64, 36))
+    pixels = list(small.get_flattened_data()) if hasattr(small, "get_flattened_data") else list(small.getdata())
+    n = len(pixels)
+    mean = tuple(sum(p[i] for p in pixels) / n for i in range(3))
+    luminance = [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in pixels]
+    mean_lum = sum(luminance) / n
+    contrast = math.sqrt(sum((x - mean_lum) ** 2 for x in luminance) / n)
+    quantized = small.quantize(colors=5).convert("RGB")
+    counts: Dict[Tuple[int, int, int], int] = {}
+    for px in (quantized.get_flattened_data() if hasattr(quantized, "get_flattened_data") else quantized.getdata()):
+        counts[px] = counts.get(px, 0) + 1
+    dominant = ["#%02x%02x%02x" % rgb for rgb, _ in
+                sorted(counts.items(), key=lambda kv: -kv[1])[:5]]
+    return {
+        "width": img.width, "height": img.height,
+        "aspect_ratio": round(img.width / img.height, 3),
+        "format": (img.format or "").lower(),
+        "dominant_colors": dominant,
+        "mean_rgb": [round(x, 1) for x in mean],
+        "brightness": round(mean_lum / 255.0, 3),
+        "contrast_stddev": round(contrast, 2),
+    }
+
+
+# --------------------------------------------------------------------------
+# Análise de título (determinística) + sugestões originais
+# --------------------------------------------------------------------------
+
+_POWER_WORDS = {
+    "secret", "secrets", "nobody", "never", "always", "stopped", "instead",
+    "lazy", "laziest", "easiest", "easy", "free", "rich", "money", "mistake",
+    "warning", "truth", "finally", "actually", "insane", "crazy", "shocking",
+    "proven", "fast", "quick", "simple", "best", "worst", "first", "only",
+    "new", "future", "dead", "killing", "replace", "over", "before", "after",
+}
+_CURIOSITY_MARKERS = (
+    "nobody", "secret", "stopped", "instead", "what they", "here's what",
+    "from scratch", "only following", "i tried", "i gave", "before",
+    "nobody tells", "the truth", "why ", "how ", "?",
+)
+_URGENCY_MARKERS = ("before", "now", "today", "years", "too late", "deadline",
+                    "urgent", "last chance", "running out")
+_EMOTION_WORDS = {"rich", "lazy", "laziest", "easiest", "crazy", "insane",
+                  "shocking", "fear", "afraid", "love", "hate", "broke",
+                  "free", "trapped", "escape"}
+
+
+def analyze_title(title: str, thumbnail_text: Optional[str] = None) -> Dict[str, Any]:
+    title = (title or "").strip()
+    words = re.findall(r"[A-Za-z0-9$%']+", title)
+    lower = [w.lower() for w in words]
+    numbers = re.findall(r"\$?\d[\d,.]*%?", title)
+    caps_words = [w for w in words if len(w) > 2 and w.isupper()]
+    power = sorted(set(lower) & _POWER_WORDS)
+    curiosity = [m.strip() for m in _CURIOSITY_MARKERS if m in title.lower()]
+    contrast = any(m in title.lower() for m in
+                   (" instead", " but ", " vs", " versus", "from scratch",
+                    "stopped", "not ", "never"))
+    first_person = bool(lower and lower[0] in ("i", "we", "my")) or " i " in \
+        f" {title.lower()} "
+    if first_person and any(m in title.lower() for m in ("tried", "gave",
+                                                         "started", "following")):
+        pattern = "first_person_experiment"
+    elif numbers and any(w in lower for w in ("month", "day", "days", "years",
+                                              "ways", "steps", "rules")):
+        pattern = "number_promise"
+    elif contrast:
+        pattern = "contrarian_contrast"
+    elif title.lower().startswith("how "):
+        pattern = "how_to"
+    elif title.lower().startswith("why "):
+        pattern = "why_explainer"
+    elif "?" in title:
+        pattern = "question_hook"
+    else:
+        pattern = "statement"
+    promise = ("resultado financeiro/tempo" if any(
+        w in lower for w in ("money", "rich", "$10,000", "income", "month"))
+        else "aprendizado/atalho" if any(
+            w in lower for w in ("advice", "learn", "guide", "ways", "how"))
+        else "curiosidade/revelação" if curiosity else "informação geral")
+    clarity = 100
+    if len(words) > 14:
+        clarity -= 25
+    if len(words) < 4:
+        clarity -= 20
+    if len(caps_words) > 2:
+        clarity -= 15
+    if title.count("!") > 1 or title.count("?") > 1:
+        clarity -= 10
+    compatibility = None
+    if thumbnail_text:
+        thumb_words = set(_norm_text(thumbnail_text).split())
+        title_words = set(_norm_text(title).split())
+        overlap = thumb_words & title_words
+        compatibility = {
+            "thumbnail_text": thumbnail_text,
+            "overlap_words": sorted(overlap),
+            "note": ("thumbnail repete palavras do título (reforço, mas "
+                     "desperdiça espaço se for cópia integral)"
+                     if len(overlap) >= 3 else
+                     "thumbnail complementa o título sem repetir — padrão "
+                     "preferido"),
+        }
+    return {
+        "title": title, "word_count": len(words), "char_count": len(title),
+        "numbers": numbers, "has_number": bool(numbers),
+        "is_question": "?" in title, "exclamations": title.count("!"),
+        "caps_words": caps_words, "power_words": power,
+        "curiosity_markers": curiosity,
+        "curiosity_gap": bool(curiosity),
+        "urgency_markers": [m for m in _URGENCY_MARKERS if m in title.lower()],
+        "emotion_words": sorted(set(lower) & _EMOTION_WORDS),
+        "contrast": contrast, "first_person": first_person,
+        "pattern": pattern, "promise": promise,
+        "clarity_score": max(clarity, 0),
+        "title_thumbnail_compatibility": compatibility,
+        "script_scenes": "indisponivel_sem_autorizacao",
+        "script_scenes_note": ("roteiro/cenas de terceiros não são baixados "
+                               "(ToS); análise limitada a metadados "
+                               "públicos, título e thumbnail"),
+    }
+
+
+def suggest_titles(topic: str, angle: Optional[str], reference_title: str,
+                   count: int = 8) -> List[str]:
+    """5–10 títulos ORIGINAIS inspirados no padrão, sem copiar o viral."""
+    topic = (topic or "AI business").strip()
+    angle_part = f" {angle.strip()}" if angle and angle.strip() else ""
+    templates = [
+        f"I Let AI Run My {topic} for 30 Days{angle_part}",
+        f"The {topic} Playbook Nobody Is Talking About",
+        f"Stop Doing {topic} the Hard Way",
+        f"How Beginners Are Winning With {topic} in 2026",
+        f"3 {topic} Mistakes That Cost You Money",
+        f"What Happens When AI Replaces Your {topic} Workflow",
+        f"The Laziest {topic} System That Actually Works",
+        f"Why Smart Founders Are Switching to {topic}",
+        f"I Tried the Easiest {topic} Strategy for a Week",
+        f"Before AI Changes {topic} Forever, Watch This",
+    ]
+    ref_norm = _norm_text(reference_title)
+    out: List[str] = []
+    for cand in templates:
+        cand = re.sub(r"\s+", " ", cand).strip()
+        if _norm_text(cand) != ref_norm and cand not in out:
+            out.append(cand)
+        if len(out) >= max(5, min(count, 10)):
+            break
+    return out
+
+
+def thumbnail_text_for(brief_title: str, topic: str) -> str:
+    """Texto curto e exato da thumbnail (2–4 palavras, legível mobile).
+
+    Deriva do tema (o assunto que o clique precisa entender) + gancho
+    numérico/de impacto do título, sem repetir o título inteiro."""
+    topic_words = [w.upper() for w in re.findall(r"[A-Za-z0-9$%]+", topic or "")
+                   if w.lower() not in ("the", "a", "an", "of", "for")]
+    words = topic_words[:3] or ["AI", "BUSINESS"]
+    title_upper = (brief_title or "").upper()
+    number = re.search(r"\b\d+\s*(DAYS|DAY|MONTH|WAYS|STEPS|RULES)\b",
+                       title_upper)
+    hook = next((w for w in ("LAZIEST", "EASIEST", "SECRET", "STOP",
+                             "NOBODY", "FREE", "RICH")
+                 if w in title_upper.split()), None)
+    if number and len(words) < 4:
+        words = words + [number.group(0)]
+    elif hook and hook not in words and len(words) < 4:
+        words = [hook] + words[:2]
+    return " ".join(words)[:32]
+
+
+# --------------------------------------------------------------------------
+# Provedores de visão (interface mínima; Provider Manager é Sprint 5)
+# --------------------------------------------------------------------------
+
+VISION_PROMPT = (
+    "You are analyzing a YouTube thumbnail ONLY to extract its creative "
+    "strategy. Reply with ONLY a JSON object, no markdown, with keys: "
+    "composition, characters, facial_expression, contrast, dominant_colors "
+    "(list of hex), typography, element_count (int), visual_hierarchy, "
+    "main_text (exact text visible, or null if unreadable - never invent), "
+    "curiosity_element, visual_focus, title_thumbnail_relation, "
+    "strategy_summary, improvement_ideas (list). Be factual; if unsure, "
+    "use null."
+)
+
+# http_post(url, json_payload, headers, timeout) -> (status, payload_dict)
+HttpPost = Callable[[str, Dict[str, Any], Dict[str, str], int],
+                    Tuple[int, Dict[str, Any]]]
+HttpGet = Callable[[str, int], Tuple[int, Dict[str, Any]]]
+
+
+def _default_http_post(url, payload, headers, timeout):
+    import requests
+    resp = requests.post(url, json=payload, headers=headers, timeout=timeout)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def _default_http_get(url, timeout):
+    import requests
+    resp = requests.get(url, timeout=timeout)
+    try:
+        data = resp.json()
+    except ValueError:
+        data = {}
+    return resp.status_code, data if isinstance(data, dict) else {}
+
+
+def _parse_json_object(text: Any) -> Dict[str, Any]:
+    if isinstance(text, dict):
+        return text
+    if not isinstance(text, str):
+        raise ProviderUnavailable("resposta do provedor sem JSON")
+    match = re.search(r"\{.*\}", text, re.S)
+    if not match:
+        raise ProviderUnavailable("resposta do provedor sem objeto JSON")
+    try:
+        data = json.loads(match.group(0))
+    except ValueError as exc:
+        raise ProviderUnavailable(f"JSON do provedor inválido: {exc}")
+    if not isinstance(data, dict):
+        raise ProviderUnavailable("JSON do provedor não é objeto")
+    return data
+
+
+_VISION_FIELDS = ("composition", "characters", "facial_expression",
+                  "contrast", "dominant_colors", "typography",
+                  "element_count", "visual_hierarchy", "main_text",
+                  "curiosity_element", "visual_focus",
+                  "title_thumbnail_relation", "strategy_summary",
+                  "improvement_ideas")
+
+
+def _sanitize_vision(data: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for key in _VISION_FIELDS:
+        value = data.get(key)
+        if isinstance(value, str):
+            out[key] = value.strip()[:1000] or None
+        elif isinstance(value, list):
+            out[key] = [str(v)[:200] for v in value[:8]]
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            out[key] = value
+        else:
+            out[key] = None
+    return out
+
+
+class OllamaVisionProvider:
+    name = "ollama"
+
+    def __init__(self, config: ProviderConfig,
+                 http_post: Optional[HttpPost] = None,
+                 http_get: Optional[HttpGet] = None,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.config = config
+        self.model = config.ollama_vision_model
+        self._post = http_post or _default_http_post
+        self._get = http_get or _default_http_get
+        self._sleep = sleep
+
+    def health(self) -> Tuple[bool, str]:
+        try:
+            status, payload = self._get(
+                f"{self.config.ollama_base_url}/api/tags", 5)
+        except Exception as exc:
+            return False, f"ollama inacessível ({type(exc).__name__})"
+        if status != 200:
+            return False, f"ollama /api/tags HTTP {status}"
+        models = [str(m.get("name", "")) for m in payload.get("models", [])
+                  if isinstance(m, dict)]
+        wanted = self.model.split(":")[0]
+        if models and not any(m.split(":")[0] == wanted for m in models):
+            return False, (f"modelo de visão '{self.model}' não instalado "
+                           f"(disponíveis: {', '.join(models[:6]) or 'nenhum'})")
+        return True, "ok"
+
+    def analyze(self, image_bytes: bytes, title: str) -> Dict[str, Any]:
+        payload = {
+            "model": self.model, "stream": False, "format": "json",
+            "messages": [{
+                "role": "user",
+                "content": VISION_PROMPT + f"\nVideo title: {title}",
+                "images": [base64.b64encode(image_bytes).decode("ascii")],
+            }],
+        }
+        last_exc: Optional[Exception] = None
+        for attempt in range(2):
+            try:
+                status, data = self._post(
+                    f"{self.config.ollama_base_url}/api/chat", payload, {},
+                    self.config.ollama_timeout)
+            except Exception as exc:  # timeout/conexão: retry limitado
+                last_exc = exc
+                if attempt == 0:
+                    self._sleep(1)
+                    continue
+                raise ProviderUnavailable(
+                    f"ollama visão falhou ({type(exc).__name__})")
+            if status == 200:
+                content = (data.get("message") or {}).get("content")
+                return _sanitize_vision(_parse_json_object(content))
+            if status in (429, 500, 502, 503) and attempt == 0:
+                self._sleep(1)
+                continue
+            raise ProviderUnavailable(f"ollama visão HTTP {status}")
+        raise ProviderUnavailable(f"ollama visão falhou: {last_exc}")
+
+    def complete_text(self, prompt: str) -> str:
+        status, data = self._post(
+            f"{self.config.ollama_base_url}/api/chat",
+            {"model": self.model, "stream": False,
+             "messages": [{"role": "user", "content": prompt}]},
+            {}, self.config.ollama_timeout)
+        if status != 200:
+            raise ProviderUnavailable(f"ollama texto HTTP {status}")
+        return str((data.get("message") or {}).get("content") or "")
+
+
+class OpenRouterVisionProvider:
+    name = "openrouter"
+
+    def __init__(self, config: ProviderConfig,
+                 http_post: Optional[HttpPost] = None,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.config = config
+        self.model = config.openrouter_vision_model
+        self._post = http_post or _default_http_post
+        self._sleep = sleep
+
+    def health(self) -> Tuple[bool, str]:
+        if self.config.openrouter_max_calls <= 0:
+            return False, ("openrouter desligado: defina "
+                           "VCI_OPENROUTER_MAX_CALLS_PER_RUN>0 (teto de custo)")
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            return False, "OPENROUTER_API_KEY ausente no ambiente"
+        return True, "ok"
+
+    def _headers(self) -> Dict[str, str]:
+        # Chave lida do ambiente só para o header; nunca logada/persistida.
+        return {"Authorization": "Bearer " + os.getenv("OPENROUTER_API_KEY", ""),
+                "Content-Type": "application/json",
+                "X-Title": "Dark Channel Factory"}
+
+    def analyze(self, image_bytes: bytes, title: str) -> Dict[str, Any]:
+        ok, reason = self.health()
+        if not ok:
+            raise ProviderUnavailable(reason)
+        data_uri = "data:image/jpeg;base64," + \
+            base64.b64encode(image_bytes).decode("ascii")
+        payload = {"model": self.model, "messages": [{
+            "role": "user", "content": [
+                {"type": "text",
+                 "text": VISION_PROMPT + f"\nVideo title: {title}"},
+                {"type": "image_url", "image_url": {"url": data_uri}},
+            ]}]}
+        for attempt in range(2):
+            try:
+                status, data = self._post(
+                    "https://openrouter.ai/api/v1/chat/completions",
+                    payload, self._headers(), self.config.openrouter_timeout)
+            except Exception as exc:
+                if attempt == 0:
+                    self._sleep(1)
+                    continue
+                raise ProviderUnavailable(
+                    f"openrouter visão falhou ({type(exc).__name__})")
+            if status == 200:
+                try:
+                    content = data["choices"][0]["message"]["content"]
+                except Exception:
+                    raise ProviderUnavailable("openrouter sem conteúdo")
+                return _sanitize_vision(_parse_json_object(content))
+            if status in (429, 500, 502, 503) and attempt == 0:
+                self._sleep(1)
+                continue
+            raise ProviderUnavailable(f"openrouter visão HTTP {status}")
+        raise ProviderUnavailable("openrouter visão falhou")
+
+    def complete_text(self, prompt: str) -> str:
+        ok, reason = self.health()
+        if not ok:
+            raise ProviderUnavailable(reason)
+        status, data = self._post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            {"model": self.model,
+             "messages": [{"role": "user", "content": prompt}]},
+            self._headers(), self.config.openrouter_timeout)
+        if status != 200:
+            raise ProviderUnavailable(f"openrouter texto HTTP {status}")
+        try:
+            return str(data["choices"][0]["message"]["content"] or "")
+        except Exception:
+            raise ProviderUnavailable("openrouter sem conteúdo")
+
+
+def degraded_thumbnail_analysis(image_bytes: bytes,
+                                reason: str) -> Dict[str, Any]:
+    """Sem provedor de visão: só metadados Pillow, marcado parcial."""
+    meta = image_metadata(image_bytes)
+    return {
+        "partial": True, "provider": None, "model": None,
+        "partial_reason": reason,
+        "composition": None, "characters": None, "facial_expression": None,
+        "contrast": ("alto" if meta["contrast_stddev"] >= 55 else
+                     "médio" if meta["contrast_stddev"] >= 35 else "baixo"),
+        "dominant_colors": meta["dominant_colors"], "typography": None,
+        "element_count": None, "visual_hierarchy": None, "main_text": None,
+        "curiosity_element": None, "visual_focus": None,
+        "title_thumbnail_relation": None,
+        "strategy_summary": ("análise visual indisponível nesta execução; "
+                             "apenas metadados da imagem (dimensões, cores, "
+                             "contraste) — nenhum elemento visual foi "
+                             "inventado"),
+        "improvement_ideas": [],
+        "image_metadata": meta,
+    }
+
+
+# --------------------------------------------------------------------------
+# Thumbnail remodelada (original) + legibilidade
+# --------------------------------------------------------------------------
+
+def _hex_to_rgb(value: str, fallback=(255, 209, 0)) -> Tuple[int, int, int]:
+    match = re.match(r"#?([0-9a-fA-F]{6})$", str(value or ""))
+    if not match:
+        return fallback
+    raw = match.group(1)
+    return tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore
+
+
+def _font(size: int):
+    from PIL import ImageFont
+    for candidate in ("C:/Windows/Fonts/arialbd.ttf",
+                      "C:/Windows/Fonts/impact.ttf",
+                      "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                      "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+        if Path(candidate).exists():
+            try:
+                return ImageFont.truetype(candidate, size)
+            except Exception:
+                pass
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+_VARIANT_STYLES = {
+    "A": {"layout": "subject_right_text_left", "accent": "#FFD100",
+          "angle": "close-up de personagem original surpreso à direita, "
+                   "texto grande à esquerda"},
+    "B": {"layout": "subject_left_text_right", "accent": "#00E5FF",
+          "angle": "personagem original apontando para o resultado à "
+                   "esquerda, texto grande à direita"},
+    "C": {"layout": "center_object_text_top", "accent": "#FF4D6D",
+          "angle": "objeto/metáfora visual central com texto no topo e "
+                   "contraste máximo"},
+}
+
+
+def variant_prompts(brief_title: str, topic: str, thumb_text: str,
+                    thumb_analysis: Dict[str, Any]) -> Dict[str, str]:
+    colors = ", ".join(thumb_analysis.get("dominant_colors") or
+                       ["#FFD100", "#0B1026"])
+    strategy = thumb_analysis.get("strategy_summary") or \
+        "alto contraste, um foco visual, texto curto e curiosidade"
+    prompts = {}
+    for letter, style in _VARIANT_STYLES.items():
+        prompts[letter] = (
+            f"Create an ORIGINAL 1280x720 (16:9) YouTube thumbnail for a "
+            f"new video titled \"{brief_title}\" about {topic}. Use the "
+            f"attached reference image ONLY as creative-strategy "
+            f"inspiration ({strategy}); remodel and improve it, do not "
+            f"copy it. Composition: {style['angle']}. Original fictional "
+            f"character (not a real creator), expressive face, cinematic "
+            f"rim light, bold colors inspired by {colors} with accent "
+            f"{style['accent']}, dark uncluttered background, strong "
+            f"contrast, one clear focal point, safe margins on all edges. "
+            f"Exact thumbnail text, large and perfectly legible on mobile: "
+            f"\"{thumb_text}\" in bold condensed sans-serif, white/yellow "
+            f"with thick black outline, occupying one side only. "
+            f"{NEGATIVE_PROMPT}")
+    return prompts
+
+
+def _draw_pillow_variant(letter: str, thumb_text: str,
+                         dominant_colors: Sequence[str]) -> bytes:
+    """Composição original offline (fallback sempre funcional).
+
+    Não usa a imagem de referência nem screenshot de cena: fundo, formas e
+    personagem abstrato são desenhados do zero a partir da estratégia
+    (contraste, foco único, texto curto)."""
+    from PIL import Image, ImageDraw
+    style = _VARIANT_STYLES[letter]
+    accent = _hex_to_rgb(style["accent"])
+    base = _hex_to_rgb((dominant_colors or ["#0B1026"])[-1], (11, 16, 38))
+    # Escurece a cor base p/ contraste do texto.
+    base = tuple(max(int(c * 0.35), 8) for c in base)
+    img = Image.new("RGB", (THUMB_W, THUMB_H), base)
+    draw = ImageDraw.Draw(img, "RGBA")
+    for y in range(THUMB_H):
+        shade = int(70 * y / THUMB_H)
+        draw.line((0, y, THUMB_W, y),
+                  fill=(min(base[0] + shade // 3, 255),
+                        min(base[1] + shade // 4, 255),
+                        min(base[2] + shade, 255), 255))
+    # Formas geométricas de energia (originais, sem copiar a referência).
+    draw.ellipse((-260, 380, 420, 1060), fill=accent + (70,))
+    draw.ellipse((980, -320, 1560, 260), fill=accent + (55,))
+    subject_right = style["layout"] != "subject_left_text_right"
+    center = style["layout"] == "center_object_text_top"
+    cx = 640 if center else (930 if subject_right else 350)
+    cy = 430 if center else 380
+    # Personagem abstrato original: cabeça + ombros + expressão de surpresa.
+    draw.ellipse((cx - 150, cy - 190, cx + 150, cy + 110),
+                 fill=(245, 200, 160, 255), outline=(20, 20, 20, 255), width=8)
+    draw.pieslice((cx - 210, cy + 90, cx + 210, cy + 430), 180, 360,
+                  fill=accent + (255,), outline=(20, 20, 20, 255), width=8)
+    for dx in (-58, 58):
+        draw.ellipse((cx + dx - 26, cy - 70, cx + dx + 26, cy - 6),
+                     fill=(255, 255, 255, 255), outline=(20, 20, 20, 255), width=5)
+        draw.ellipse((cx + dx - 10, cy - 48, cx + dx + 10, cy - 28),
+                     fill=(20, 20, 20, 255))
+    draw.ellipse((cx - 34, cy + 28, cx + 34, cy + 92),
+                 fill=(90, 30, 30, 255), outline=(20, 20, 20, 255), width=5)
+    draw.arc((cx - 95, cy - 125, cx - 15, cy - 75), 200, 340,
+             fill=(20, 20, 20, 255), width=10)
+    draw.arc((cx + 15, cy - 125, cx + 95, cy - 75), 200, 340,
+             fill=(20, 20, 20, 255), width=10)
+    # Texto exato, grande, com contorno.
+    words = thumb_text.split()
+    lines = [" ".join(words[:2]), " ".join(words[2:])] if len(words) > 2 \
+        else [thumb_text]
+    lines = [line for line in lines if line]
+    font = _font(118 if max(len(line) for line in lines) <= 12 else 92)
+    tx = 640 if center else (330 if subject_right else 950)
+    ty = 120 if center else 300
+    draw.multiline_text((tx, ty), "\n".join(lines), font=font, anchor="mm",
+                        align="center", fill=(255, 255, 255, 255),
+                        stroke_width=12, stroke_fill=(0, 0, 0, 255),
+                        spacing=10)
+    draw.rectangle((0, THUMB_H - 26, THUMB_W, THUMB_H), fill=accent + (255,))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def _overlay_text(image_bytes: bytes, thumb_text: str,
+                  accent_hex: str) -> bytes:
+    from PIL import Image, ImageDraw
+    img = Image.open(io.BytesIO(image_bytes)).convert("RGB") \
+        .resize((THUMB_W, THUMB_H))
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rectangle((0, 0, 700, THUMB_H), fill=(0, 0, 0, 105))
+    words = thumb_text.split()
+    lines = [" ".join(words[:2]), " ".join(words[2:])] if len(words) > 2 \
+        else [thumb_text]
+    font = _font(112)
+    draw.multiline_text((350, 330), "\n".join([l for l in lines if l]),
+                        font=font, anchor="mm", align="center",
+                        fill=(255, 255, 255, 255), stroke_width=12,
+                        stroke_fill=(0, 0, 0, 255), spacing=10)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return buf.getvalue()
+
+
+def legibility_report(image_bytes: bytes) -> Dict[str, Any]:
+    """Métrica simples e documentada em redução mobile.
+
+    Em 320×180 e 168×94 medimos contraste (desvio de luminância) e
+    densidade de bordas; texto grande com contorno mantém ambos altos.
+    Não é OCR: é um gate de legibilidade potencial, não prova de leitura.
+    """
+    from PIL import Image
+    img = Image.open(io.BytesIO(image_bytes)).convert("L")
+    report: Dict[str, Any] = {}
+    for label, size in (("320x180", (320, 180)), ("168x94", (168, 94))):
+        small = img.resize(size)
+        px = list(small.get_flattened_data()) if hasattr(small, "get_flattened_data") else list(small.getdata())
+        mean = sum(px) / len(px)
+        std = math.sqrt(sum((p - mean) ** 2 for p in px) / len(px))
+        edges = 0
+        w, h = size
+        for y in range(h):
+            row = px[y * w:(y + 1) * w]
+            edges += sum(1 for a, b in zip(row, row[1:]) if abs(a - b) > 40)
+        edge_density = edges / max(w * h, 1)
+        score = round(min(std / 70.0, 1.0) * 60 +
+                      min(edge_density / 0.08, 1.0) * 40, 2)
+        report[label] = {"contrast_stddev": round(std, 2),
+                         "edge_density": round(edge_density, 4),
+                         "score": score, "pass": score >= 45}
+    report["pass"] = all(report[k]["pass"] for k in ("320x180", "168x94"))
+    report["method"] = ("contraste + densidade de bordas em redução; "
+                        "gate simples, não OCR")
+    return report
+
+
+def strategy_score(title_analysis: Dict[str, Any],
+                   thumb_analysis: Dict[str, Any],
+                   reference: Dict[str, Any]) -> float:
+    score = 0.0
+    score += min((reference.get("score") or 0) / 100.0, 1.0) * 35
+    score += 15 if title_analysis.get("curiosity_gap") else 4
+    score += 10 if title_analysis.get("has_number") else 4
+    score += min(len(title_analysis.get("power_words") or []) * 3, 12)
+    score += (title_analysis.get("clarity_score") or 0) / 100.0 * 13
+    meta = thumb_analysis.get("image_metadata") or {}
+    score += min((meta.get("contrast_stddev") or 0) / 70.0, 1.0) * 15
+    if thumb_analysis.get("partial"):
+        score -= 8  # evidência visual incompleta, sem inventar análise
+    return round(max(min(score, 100.0), 0.0), 2)
+
+
+# --------------------------------------------------------------------------
+# Pacote manual
+# --------------------------------------------------------------------------
+
+def _package_markdown(reference, brief_title, topic, title_analysis,
+                      thumb_analysis, prompts, thumb_text, suggestions,
+                      variants_meta) -> Tuple[str, str]:
+    analysis_md = f"""# Análise viral — referência privada (não publicar)
+
+- Vídeo de referência: {reference.get('title')} ({reference.get('channel_title')})
+- URL: {reference.get('url')}
+- video_id: {reference.get('video_id')} · país-alvo da busca: {reference.get('target_country')} (não é país de origem)
+- Score do Scout: {reference.get('score')} · views: {reference.get('views')}
+- Novo conteúdo: {brief_title} (tema: {topic})
+- Texto exato da nova thumbnail: "{thumb_text}"
+
+## Título viral — padrão identificado
+- Padrão: {title_analysis.get('pattern')} · promessa: {title_analysis.get('promise')}
+- Curiosity gap: {title_analysis.get('curiosity_gap')} {title_analysis.get('curiosity_markers')}
+- Palavras de impacto: {title_analysis.get('power_words')}
+- Números: {title_analysis.get('numbers')} · urgência: {title_analysis.get('urgency_markers')}
+- Clareza: {title_analysis.get('clarity_score')}/100
+
+## Thumbnail viral — estratégia
+- Parcial (sem visão): {thumb_analysis.get('partial')} {thumb_analysis.get('partial_reason') or ''}
+- Composição: {thumb_analysis.get('composition')}
+- Expressão: {thumb_analysis.get('facial_expression')}
+- Contraste: {thumb_analysis.get('contrast')} · cores: {thumb_analysis.get('dominant_colors')}
+- Texto principal lido: {thumb_analysis.get('main_text')}
+- Elemento de curiosidade: {thumb_analysis.get('curiosity_element')}
+- Foco visual: {thumb_analysis.get('visual_focus')}
+- Título × imagem: {thumb_analysis.get('title_thumbnail_relation')}
+- Resumo: {thumb_analysis.get('strategy_summary')}
+- Melhorias aplicadas na remodelagem: texto mais curto e legível em mobile, um único foco, contraste reforçado, composição/pessoa/texto originais.
+
+## Sugestões de títulos originais
+""" + "\n".join(f"- {s}" for s in suggestions) + """
+
+## Regras
+A imagem `referencia_original.jpg` é só referência privada de estratégia.
+Não publique a thumbnail original nem copie rosto/logo/marca/texto do
+criador. Roteiro/cenas de terceiros: indisponível sem autorização (ToS).
+"""
+    prompt_md = f"""# Prompt manual — thumbnail remodelada
+
+Anexe `referencia_original.jpg` na IA de imagem (ChatGPT, Gemini, Google
+Flow etc.) e cole UMA das variantes abaixo. A referência serve apenas
+como estratégia visual; a nova thumbnail deve ser original.
+
+Texto exato obrigatório: "{thumb_text}" · formato 1280×720 (16:9) ·
+área segura: nada importante colado nas bordas.
+
+"""
+    for letter in "ABC":
+        meta = variants_meta.get(letter, {})
+        prompt_md += (f"## Variante {letter}\n\n{prompts[letter]}\n\n"
+                      f"Arquivo gerado automaticamente: "
+                      f"`geradas/variante_{letter}.jpg` "
+                      f"(legibilidade: {meta.get('legibility', {}).get('pass')})\n\n")
+    prompt_md += f"## Negative prompt\n\n{NEGATIVE_PROMPT}\n"
+    return analysis_md, prompt_md
+
+
+def write_package(package_dir: Path, reference: Dict[str, Any],
+                  reference_image: bytes, brief_title: str, topic: str,
+                  title_analysis: Dict[str, Any],
+                  thumb_analysis: Dict[str, Any],
+                  prompts: Dict[str, str], thumb_text: str,
+                  suggestions: List[str],
+                  variants: Dict[str, bytes],
+                  variants_meta: Dict[str, Any],
+                  provider: Optional[str], model: Optional[str],
+                  now: datetime) -> Dict[str, Any]:
+    package_dir.mkdir(parents=True, exist_ok=True)
+    (package_dir / "geradas").mkdir(exist_ok=True)
+    (package_dir / "referencia_original.jpg").write_bytes(reference_image)
+    for letter, data in variants.items():
+        (package_dir / "geradas" / f"variante_{letter}.jpg").write_bytes(data)
+    analysis_md, prompt_md = _package_markdown(
+        reference, brief_title, topic, title_analysis, thumb_analysis,
+        prompts, thumb_text, suggestions, variants_meta)
+    (package_dir / "analise.md").write_text(analysis_md, encoding="utf-8")
+    (package_dir / "prompt.md").write_text(prompt_md, encoding="utf-8")
+    manifest = {
+        "reference": {
+            "video_id": reference.get("video_id"),
+            "title": reference.get("title"),
+            "channel_title": reference.get("channel_title"),
+            "url": reference.get("url"),
+            "thumbnail_url": reference.get("thumbnail_url"),
+            "target_country": reference.get("target_country"),
+            "score": reference.get("score"),
+            "views": reference.get("views"),
+        },
+        "new_content": {"title": brief_title, "topic": topic,
+                        "thumbnail_text_exact": thumb_text},
+        "title_analysis": title_analysis,
+        "thumbnail_analysis": thumb_analysis,
+        "title_suggestions": suggestions,
+        "prompts": prompts,
+        "negative_prompt": NEGATIVE_PROMPT,
+        "dimensions": {"width": THUMB_W, "height": THUMB_H},
+        "variants": variants_meta,
+        "provider": provider, "model": model,
+        "approval_status": "pending_derik",
+        "collected_at": now.isoformat(),
+        "rights_note": ("referencia_original.jpg é material privado de "
+                        "análise; não publicar nem copiar"),
+    }
+    (package_dir / "prompt.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2, default=str),
+        encoding="utf-8")
+    return manifest
+
+
+# --------------------------------------------------------------------------
+# Serviço
+# --------------------------------------------------------------------------
+
+def _fixture_thumbnail() -> bytes:
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (1280, 720), (16, 20, 48))
+    draw = ImageDraw.Draw(img)
+    draw.ellipse((760, 120, 1160, 520), fill=(245, 200, 160))
+    draw.multiline_text((80, 240), "FIXTURE\nTHUMBNAIL", font=_font(96),
+                        fill=(255, 209, 0), stroke_width=8,
+                        stroke_fill=(0, 0, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=90)
+    return buf.getvalue()
+
+
+class ViralContentIntelligence:
+    def __init__(self, store: ScoutStore,
+                 config: Optional[ProviderConfig] = None,
+                 vision_providers: Optional[Sequence[Any]] = None,
+                 image_provider: Optional[Callable[[str], Optional[bytes]]] = None,
+                 download_transport: Optional[DownloadTransport] = None,
+                 youtube_transport=None,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.store = store
+        self.config = config or ProviderConfig()
+        self._vision_override = list(vision_providers) \
+            if vision_providers is not None else None
+        self._image_provider = image_provider
+        self._download_transport = download_transport
+        self._youtube_transport = youtube_transport
+        self._sleep = sleep
+        upgrade(store.engine)
+
+    # provedores ---------------------------------------------------------
+    def _providers(self) -> List[Any]:
+        if self._vision_override is not None:
+            return self._vision_override
+        providers = []
+        for name in self.config.vision_order:
+            if name == "ollama":
+                providers.append(OllamaVisionProvider(
+                    self.config, sleep=self._sleep))
+            elif name == "openrouter":
+                providers.append(OpenRouterVisionProvider(
+                    self.config, sleep=self._sleep))
+        return providers
+
+    def _vision_analysis(self, image_bytes: bytes, title: str,
+                         calls: Dict[str, int]) -> Dict[str, Any]:
+        reasons = []
+        for provider in self._providers():
+            if calls["vision"] >= self.config.max_vision_calls:
+                reasons.append("teto de chamadas de visão atingido")
+                break
+            if provider.name == "openrouter" and \
+                    calls.get("openrouter", 0) >= \
+                    self.config.openrouter_max_calls:
+                reasons.append("openrouter sem teto configurado (desligado)")
+                continue
+            health = getattr(provider, "health", None)
+            if health is not None:
+                ok, reason = health()
+                if not ok:
+                    reasons.append(f"{provider.name}: {reason}")
+                    continue
+            calls["vision"] += 1
+            if provider.name == "openrouter":
+                calls["openrouter"] = calls.get("openrouter", 0) + 1
+            try:
+                result = provider.analyze(image_bytes, title)
+            except Exception as exc:
+                reasons.append(f"{provider.name}: {exc}")
+                continue
+            result.update({
+                "partial": False, "provider": provider.name,
+                "model": getattr(provider, "model", None),
+                "image_metadata": image_metadata(image_bytes),
+            })
+            if not result.get("dominant_colors"):
+                result["dominant_colors"] = \
+                    result["image_metadata"]["dominant_colors"]
+            return result
+        return degraded_thumbnail_analysis(
+            image_bytes, "; ".join(reasons) or "nenhum provedor configurado")
+
+    def _enrich_titles(self, suggestions: List[str], topic: str,
+                       calls: Dict[str, int]) -> List[str]:
+        if not self.config.llm_title_enrichment:
+            return suggestions
+        for provider in self._providers():
+            if calls["vision"] >= self.config.max_vision_calls:
+                break
+            if provider.name == "openrouter" and \
+                    calls.get("openrouter", 0) >= \
+                    self.config.openrouter_max_calls:
+                continue
+            health = getattr(provider, "health", None)
+            if health is not None and not health()[0]:
+                continue
+            calls["vision"] += 1
+            if provider.name == "openrouter":
+                calls["openrouter"] = calls.get("openrouter", 0) + 1
+            try:
+                text = provider.complete_text(
+                    "Give 3 original YouTube title ideas (one per line, "
+                    f"no numbering) about {topic}. Do not copy any "
+                    "existing title.")
+            except Exception:
+                continue
+            extra = [line.strip(" -•\t") for line in text.splitlines()
+                     if line.strip()]
+            merged = list(suggestions)
+            for cand in extra:
+                if cand and cand not in merged and len(merged) < 10:
+                    merged.append(cand[:120])
+            return merged
+        return suggestions
+
+    # thumbnail_url: backfill -------------------------------------------
+    def _ensure_thumbnail_url(self, profile: MonitoringProfile,
+                              reference: Dict[str, Any], now: datetime,
+                              quota: Dict[str, int]) -> Tuple[str, str]:
+        existing = reference.get("thumbnail_url")
+        if existing:
+            validate_thumbnail_url(existing)
+            return existing, "api"
+        api_key = os.getenv("YOUTUBE_API_KEY", "").strip() or None
+        if api_key or self._youtube_transport is not None:
+            scout = GlobalViralScout(
+                self.store, api_key=api_key,
+                transport=self._youtube_transport, sleep=self._sleep)
+            payload = scout._call(  # quota ledger do Scout (1 unidade)
+                profile, "videos.list", "videos",
+                {"part": "snippet", "id": reference["video_id"]}, 1, now)
+            quota["units"] += scout.units_used
+            items = payload.get("items") or []
+            url = extract_thumbnail_url(
+                (items[0].get("snippet") or {}) if items else {})
+            if url:
+                validate_thumbnail_url(url)
+                with self.store.engine.begin() as conn:
+                    conn.execute(gvs_videos.update().where(
+                        gvs_videos.c.profile_key == profile.profile_key,
+                        gvs_videos.c.video_id == reference["video_id"],
+                    ).values(thumbnail_url=url))
+                reference["thumbnail_url"] = url
+                return url, "backfill_api"
+        # Fallback documentado: CDN pública padrão do YouTube.
+        url = f"https://i.ytimg.com/vi/{reference['video_id']}/maxresdefault.jpg"
+        validate_thumbnail_url(url)
+        reference["thumbnail_url"] = url
+        return url, "cdn_fallback"
+
+    # geração -------------------------------------------------------------
+    def _generate_variants(self, prompts: Dict[str, str], thumb_text: str,
+                           dominant_colors: Sequence[str],
+                           calls: Dict[str, int]) -> Tuple[Dict[str, bytes], Dict[str, Any]]:
+        variants: Dict[str, bytes] = {}
+        meta: Dict[str, Any] = {}
+        for letter in "ABC":
+            data: Optional[bytes] = None
+            source = "pillow"
+            if self._image_provider is not None:
+                try:
+                    raw = self._image_provider(prompts[letter])
+                except Exception:
+                    raw = None
+                if raw:
+                    data = _overlay_text(raw, thumb_text,
+                                         _VARIANT_STYLES[letter]["accent"])
+                    source = "image_provider_injected"
+            elif self.config.image_provider in ("openrouter", "hf") and \
+                    calls.get("image", 0) < self.config.max_image_calls:
+                calls["image"] = calls.get("image", 0) + 1
+                raw = self._fetch_external_image(prompts[letter])
+                if raw:
+                    data = _overlay_text(raw, thumb_text,
+                                         _VARIANT_STYLES[letter]["accent"])
+                    source = self.config.image_provider
+            if data is None:
+                data = _draw_pillow_variant(letter, thumb_text, dominant_colors)
+            variants[letter] = data
+            meta[letter] = {
+                "file": f"geradas/variante_{letter}.jpg", "source": source,
+                "width": THUMB_W, "height": THUMB_H,
+                "text_exact": thumb_text,
+                "legibility": legibility_report(data),
+                "approval_status": "pending_derik",
+            }
+        return variants, meta
+
+    def _fetch_external_image(self, prompt: str) -> Optional[bytes]:
+        """Reusa o designer existente, só com teto explícito (ver config)."""
+        try:
+            from agents.designer.thumbnail_generator import (
+                _fetch_hf_image, _fetch_openrouter_image,
+            )
+        except Exception as exc:
+            logger.warning("[VCI] designer indisponível: %s", exc)
+            return None
+        try:
+            if self.config.image_provider == "openrouter":
+                if not os.getenv("OPENROUTER_API_KEY", "").strip():
+                    return None
+                return _fetch_openrouter_image(prompt=prompt)
+            return _fetch_hf_image(prompt=prompt)
+        except Exception as exc:
+            logger.warning("[VCI] geração externa falhou: %s", exc)
+            return None
+
+    # análise principal ----------------------------------------------------
+    def analyze(self, profile_key: str = "us_aibusinessus",
+                video_id: Optional[str] = None,
+                brief: Optional[Brief] = None, force: bool = False,
+                dry_run: bool = False,
+                now: Optional[datetime] = None,
+                package_base: Optional[str] = None) -> Dict[str, Any]:
+        now = now or datetime.now(timezone.utc)
+        brief = brief or Brief()
+        profile = self.store.get_profile(profile_key) or MonitoringProfile(
+            profile_key=profile_key)
+        mode = "dry_run" if dry_run else "live"
+        if dry_run:
+            reference = {
+                "video_id": video_id or "fixtureViral1",
+                "title": "I Started Again From Scratch Only Following "
+                         "Claude's Advice",
+                "channel_title": "Fixture Channel", "target_country": "US",
+                "url": "https://www.youtube.com/watch?v=fixtureViral1",
+                "thumbnail_url": "https://i.ytimg.com/vi/fixtureViral1/"
+                                 "maxresdefault.jpg",
+                "score": 84.89, "views": 3940154, "eligible": True,
+                "suspicious_low_engagement": False,
+            }
+            thumbnail_source = "fixture"
+            reference_image = _fixture_thumbnail()
+            quota = {"units": 0}
+        else:
+            reference = select_reference(
+                self.store, profile_key, video_id=video_id, now=now,
+                retention_days=profile.retention_days)
+            quota = {"units": 0}
+        topic = (brief.topic or profile.niche or "AI business").strip()
+        title_analysis = analyze_title(reference.get("title") or "")
+        suggestions = suggest_titles(topic, brief.angle,
+                                     reference.get("title") or "")
+        brief_is_draft = not (brief.title and brief.title.strip())
+        brief_title = (brief.title or suggestions[0]).strip()
+        effective_brief = Brief(title=brief_title, topic=topic,
+                                angle=brief.angle)
+        brief_hash = effective_brief.hash()
+        existing = self._find_existing(profile_key, reference["video_id"],
+                                       brief_hash, mode)
+        if existing and not force:
+            existing["cached"] = True
+            existing["shadow_mode"] = True
+            return existing
+        calls: Dict[str, int] = {"vision": 0, "openrouter": 0, "image": 0}
+        if not dry_run:
+            thumb_url, thumbnail_source = self._ensure_thumbnail_url(
+                profile, reference, now, quota)
+            reference_image, _meta = download_thumbnail(
+                thumb_url, transport=self._download_transport)
+        suggestions = self._enrich_titles(suggestions, topic, calls) \
+            if not dry_run else suggestions
+        if dry_run:
+            thumb_analysis = degraded_thumbnail_analysis(
+                reference_image, "dry-run com fixture: sem rede/provedor")
+        else:
+            thumb_analysis = self._vision_analysis(
+                reference_image, reference.get("title") or "", calls)
+        # Compatibilidade título×thumbnail com o texto lido (se houver).
+        title_analysis["title_thumbnail_compatibility"] = analyze_title(
+            reference.get("title") or "",
+            thumb_analysis.get("main_text"))["title_thumbnail_compatibility"]
+        thumb_text = thumbnail_text_for(brief_title, topic)
+        prompts = variant_prompts(brief_title, topic, thumb_text,
+                                  thumb_analysis)
+        variants, variants_meta = self._generate_variants(
+            prompts, thumb_text,
+            thumb_analysis.get("dominant_colors") or [], calls)
+        base = Path(package_base or self.config.package_base)
+        package_dir = base / (f"{reference['video_id']}__"
+                              f"{_slug(brief_title)}"
+                              + ("__dry-run" if dry_run else ""))
+        manifest = write_package(
+            package_dir, reference, reference_image, brief_title, topic,
+            title_analysis, thumb_analysis, prompts, thumb_text,
+            suggestions, variants, variants_meta,
+            thumb_analysis.get("provider"), thumb_analysis.get("model"), now)
+        score = strategy_score(title_analysis, thumb_analysis, reference)
+        record = self._persist(
+            profile_key, reference, thumbnail_source, effective_brief,
+            brief_hash, brief_is_draft, title_analysis, thumb_analysis,
+            score, suggestions, prompts, str(package_dir), mode,
+            quota["units"], sum(calls.values()), now,
+            existing_id=existing["id"] if existing else None)
+        record.update({
+            "cached": False, "shadow_mode": True,
+            "package_dir": str(package_dir),
+            "manifest_files": ["referencia_original.jpg", "analise.md",
+                               "prompt.md", "prompt.json",
+                               "geradas/variante_A.jpg",
+                               "geradas/variante_B.jpg",
+                               "geradas/variante_C.jpg"],
+            "thumbnail_text_exact": thumb_text,
+            "variants": variants_meta,
+            "provider_calls": calls,
+            "quota_units": quota["units"],
+        })
+        return record
+
+    def _find_existing(self, profile_key, video_id, brief_hash, mode):
+        with self.store.engine.connect() as conn:
+            row = conn.execute(select(vci_analyses).where(
+                vci_analyses.c.profile_key == profile_key,
+                vci_analyses.c.video_id == video_id,
+                vci_analyses.c.brief_hash == brief_hash,
+                vci_analyses.c.mode == mode)).mappings().first()
+        return self._row_to_dict(row) if row else None
+
+    @staticmethod
+    def _row_to_dict(row) -> Dict[str, Any]:
+        data = dict(row)
+        for key in ("title_analysis_json", "thumbnail_analysis_json",
+                    "title_suggestions_json", "prompts_json"):
+            try:
+                data[key[:-5]] = json.loads(data.pop(key) or "null")
+            except (ValueError, TypeError):
+                data[key[:-5]] = None
+        return data
+
+    def _persist(self, profile_key, reference, thumbnail_source, brief,
+                 brief_hash, brief_is_draft, title_analysis, thumb_analysis,
+                 score, suggestions, prompts, package_dir, mode,
+                 quota_units, provider_calls, now, existing_id=None):
+        values = dict(
+            profile_key=profile_key, video_id=reference["video_id"],
+            target_country=reference.get("target_country"),
+            reference_title=reference.get("title"),
+            reference_channel=reference.get("channel_title"),
+            reference_url=reference.get("url"),
+            thumbnail_url=reference.get("thumbnail_url"),
+            thumbnail_source=thumbnail_source,
+            reference_score=reference.get("score"),
+            brief_title=brief.title, brief_topic=brief.topic,
+            brief_angle=brief.angle, brief_hash=brief_hash,
+            brief_is_draft=brief_is_draft,
+            title_analysis_json=json.dumps(title_analysis, ensure_ascii=False),
+            thumbnail_analysis_json=json.dumps(thumb_analysis,
+                                               ensure_ascii=False, default=str),
+            strategy_score=score,
+            title_suggestions_json=json.dumps(suggestions, ensure_ascii=False),
+            prompts_json=json.dumps(prompts, ensure_ascii=False),
+            package_dir=package_dir,
+            provider=thumb_analysis.get("provider"),
+            model=thumb_analysis.get("model"),
+            partial=bool(thumb_analysis.get("partial")),
+            approval_status="pending_derik", approved_variant=None,
+            mode=mode, quota_units=quota_units,
+            provider_calls=provider_calls, updated_at=now,
+            expires_at=now + timedelta(days=self.config.retention_days))
+        with self.store.engine.begin() as conn:
+            if existing_id:
+                conn.execute(vci_analyses.update().where(
+                    vci_analyses.c.id == existing_id).values(**values))
+                analysis_id = existing_id
+            else:
+                analysis_id = str(uuid.uuid4())
+                conn.execute(vci_analyses.insert().values(
+                    id=analysis_id, created_at=now, **values))
+            row = conn.execute(select(vci_analyses).where(
+                vci_analyses.c.id == analysis_id)).mappings().first()
+        return self._row_to_dict(row)
+
+    def list_analyses(self, profile_key: str = "us_aibusinessus",
+                      include_dry_run: bool = False,
+                      limit: int = 50) -> List[Dict[str, Any]]:
+        stmt = select(vci_analyses).where(
+            vci_analyses.c.profile_key == profile_key)
+        if not include_dry_run:
+            stmt = stmt.where(vci_analyses.c.mode == "live")
+        with self.store.engine.connect() as conn:
+            rows = conn.execute(stmt.order_by(
+                vci_analyses.c.created_at.desc()).limit(limit)).mappings().all()
+        return [self._row_to_dict(r) for r in rows]
+
+    def panel_data(self, profile_key: str = "us_aibusinessus") -> Dict[str, Any]:
+        return {"profile_key": profile_key, "shadow_mode": True,
+                "analyses": self.list_analyses(profile_key)}
+
+    def approve(self, analysis_id: str, variant: str) -> Dict[str, Any]:
+        variant = variant.upper()
+        if variant not in "ABC":
+            raise ValueError("variante deve ser A, B ou C")
+        with self.store.engine.begin() as conn:
+            row = conn.execute(select(vci_analyses).where(
+                vci_analyses.c.id == analysis_id)).mappings().first()
+            if not row:
+                raise ValueError(f"análise não encontrada: {analysis_id}")
+            conn.execute(vci_analyses.update().where(
+                vci_analyses.c.id == analysis_id).values(
+                approval_status="approved_by_derik",
+                approved_variant=variant,
+                updated_at=datetime.now(timezone.utc)))
+            row = conn.execute(select(vci_analyses).where(
+                vci_analyses.c.id == analysis_id)).mappings().first()
+        package_dir = Path(row["package_dir"] or "")
+        if package_dir.exists():
+            (package_dir / "geradas" / "APROVADA.txt").write_text(
+                f"Variante aprovada por Derik: {variant}\n"
+                f"Arquivo: variante_{variant}.jpg\n", encoding="utf-8")
+        return self._row_to_dict(row)
+
+    def purge_expired(self, now: Optional[datetime] = None) -> Dict[str, int]:
+        """Remove análises vencidas (metadados da API, retenção 30d).
+
+        O pacote local de Derik não é apagado automaticamente."""
+        from sqlalchemy import delete
+        now = now or datetime.now(timezone.utc)
+        with self.store.engine.begin() as conn:
+            res = conn.execute(delete(vci_analyses).where(
+                vci_analyses.c.expires_at < now))
+        return {"analyses": res.rowcount or 0}
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+def _engine_from_env(db_url: Optional[str]) -> Engine:
+    url = db_url or os.getenv("DATABASE_URL") or "sqlite:///global_viral_scout.db"
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    return create_engine(url, connect_args=connect_args)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Viral Content Intelligence — Sprint 2 (modo sombra: "
+                    "analisa e gera pacote; não produz/publica)")
+    parser.add_argument("--db-url", default=None)
+    parser.add_argument("--profile", default="us_aibusinessus")
+    parser.add_argument("--video-id", default=None,
+                        help="referência específica (elegível legítimo); "
+                             "sem isso usa o maior score")
+    parser.add_argument("--brief-title", default=None)
+    parser.add_argument("--brief-topic", default=None)
+    parser.add_argument("--brief-angle", default=None)
+    parser.add_argument("--package-dir", default=None,
+                        help="base dos pacotes (default: thumbnails/)")
+    parser.add_argument("--force", action="store_true",
+                        help="reanalisa mesmo se já existir (pode regastar "
+                             "provedor dentro dos tetos)")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="fixture sintética, sem rede/quota/provedor")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--panel-json", action="store_true")
+    parser.add_argument("--approve", default=None, metavar="ANALYSIS_ID")
+    parser.add_argument("--variant", default="A")
+    parser.add_argument("--purge-expired", action="store_true")
+    args = parser.parse_args(argv)
+    store = ScoutStore(_engine_from_env(args.db_url))
+    service = ViralContentIntelligence(store)
+    try:
+        if args.list or args.panel_json:
+            result: Any = service.panel_data(args.profile)
+        elif args.approve:
+            result = service.approve(args.approve, args.variant)
+        elif args.purge_expired:
+            result = service.purge_expired()
+        else:
+            result = service.analyze(
+                profile_key=args.profile, video_id=args.video_id,
+                brief=Brief(title=args.brief_title, topic=args.brief_topic,
+                            angle=args.brief_angle),
+                force=args.force, dry_run=args.dry_run,
+                package_base=args.package_dir)
+    except (ReferenceBlocked, ThumbnailDownloadError, ValueError) as exc:
+        print(json.dumps({"status": "blocked", "error": str(exc),
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

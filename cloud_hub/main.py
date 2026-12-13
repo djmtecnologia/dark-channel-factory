@@ -388,6 +388,18 @@ def trigger_global_viral_scout(request: Request, dry_run: bool = False,
                             detail="YOUTUBE_API_KEY ausente (leitura pública não exige OAuth)")
     return GlobalViralScout(store, api_key=api_key).run(profile, now=now, mode="live")
 
+@app.get("/viral-content-intelligence", response_class=HTMLResponse, tags=["Intelligence"])
+def viral_content_intelligence_panel(request: Request, admin: str = Depends(authenticate_admin)):
+    """Painel Sprint 2 somente leitura (admin): análises de título/thumbnail
+    e status de aprovação. Não produz, não publica, não aprova sozinho."""
+    from cloud_hub.global_viral_scout import ScoutStore
+    from cloud_hub.viral_content_intelligence import ViralContentIntelligence
+    service = ViralContentIntelligence(ScoutStore(engine))
+    panel = service.panel_data("us_aibusinessus")
+    return templates.TemplateResponse(
+        request=request, name="viral_content_intelligence.html",
+        context={"request": request, "panel": panel})
+
 @app.get("/api/health", tags=["System"])
 def health_check():
     return {"status": "healthy", "server": "vercel", "db": "connected" if engine else "error"}
