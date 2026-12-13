@@ -869,3 +869,134 @@ def test_reidratacao_regenera_prompts_com_paleta_corrigida(tmp_path):
     colors = fixed["thumbnail_analysis"]["dominant_colors"]
     assert len(colors) == len(set(colors)) and "#ffc0c0" not in colors
     assert fixed["thumbnail_analysis"]["model_dominant_colors"] == ["#ffc0c0"]
+
+
+# --- review PR #14 ---------------------------------------------------------
+
+def test_review_persist_package_manifesto_adulterado(tmp_path):
+    store, engine = make_store()
+    seed_video(store)
+    svc = service(store, tmp_path)
+    result = svc.analyze(now=NOW)
+    package = Path(result["package_dir"])
+    manifest = json.loads((package / "prompt.json").read_text())
+    manifest["reference"] = "não-é-objeto"
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="deve ser objeto"):
+        svc.persist_package(str(package), now=NOW)
+    manifest = json.loads((package / "prompt.json").read_text())
+    manifest["reference"] = {"video_id": "ZzDRSxx3zgY",
+                             "title": "Título\ncom injection `x`",
+                             "url": "https://evil.example/phish",
+                             "thumbnail_url": "https://evil.example/x.jpg",
+                             "score": "abc"}
+    manifest.setdefault("persist", {})["mode"] = "evil"
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="mode inválido"):
+        svc.persist_package(str(package), now=NOW)
+    manifest["persist"]["mode"] = "live"
+    manifest["persist"]["strategy_score"] = "abc"
+    manifest["persist"]["quota_units"] = "abc"
+    manifest["title_suggestions"] = "não-é-lista"
+    manifest["thumbnail_analysis"].pop("partial", None)
+    manifest["thumbnail_analysis"].pop("provider", None)
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    recovered = svc.persist_package(str(package), now=NOW)
+    assert recovered["partial"] is True       # sem provedor != completa
+    assert recovered["reference_url"].startswith("https://www.youtube.com/")
+    assert recovered["thumbnail_url"] is None  # URL fora da allowlist
+    assert recovered["title_suggestions"] == []
+    with engine.connect() as conn:
+        assert len(conn.execute(select(vci_analyses)).all()) == 1
+
+
+def test_review_persist_package_symlink_no_pai_e_gigante(tmp_path):
+    store, _ = make_store()
+    seed_video(store)
+    svc = service(store, tmp_path)
+    result = svc.analyze(now=NOW)
+    package = Path(result["package_dir"])
+    link = tmp_path / "atalho"
+    link.symlink_to(package.parent, target_is_directory=True)
+    with pytest.raises(ValueError, match="symlink"):
+        svc.persist_package(str(link / package.name), now=NOW)
+    manifest = json.loads((package / "prompt.json").read_text())
+    manifest["lixo"] = "x" * (2 * 1024 * 1024 + 10)
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    with pytest.raises(ValueError, match="grande demais"):
+        svc.persist_package(str(package), now=NOW)
+
+
+def test_review_commit_perdido_nao_duplica_nem_estoura(tmp_path,
+                                                        monkeypatch):
+    # 1ª tentativa commita mas a resposta se perde (stale); o retry
+    # colide no unique e deve devolver o registro já gravado.
+    store, engine = make_store()
+    seed_video(store)
+    vision = FakeVision()
+    svc = service(store, tmp_path, vision=[vision])
+    original = svc._persist_once
+    attempts = {"n": 0}
+
+    def commit_then_stale(values, analysis_id, is_update, now):
+        attempts["n"] += 1
+        record = original(values, analysis_id, is_update, now)
+        if attempts["n"] == 1:
+            raise _stale_error()
+        return record
+
+    monkeypatch.setattr(svc, "_persist_once", commit_then_stale)
+    result = svc.analyze(now=NOW)
+    assert result["partial"] is False
+    assert vision.calls == 1
+    with engine.connect() as conn:
+        assert len(conn.execute(select(vci_analyses)).all()) == 1
+
+
+def test_review_cli_db_url_invalida_sem_traceback(capsys):
+    rc = main(["--db-url", "://invalida", "--list"])
+    assert rc == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "blocked"
+    assert "DATABASE_URL" in out["error"]
+
+
+def test_review_engine_scheme_maiusculo_e_url_invalida():
+    engine = create_scout_engine("SQLITE:///:memory:")
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("SELECT 1").scalar() == 1
+    engine.dispose()
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        create_scout_engine("://sem-scheme")
+    with pytest.raises(ValueError, match="DATABASE_URL"):
+        create_scout_engine("")
+
+
+def test_review_visao_exif_e_transparencia():
+    img = Image.new("RGBA", (720, 1280), (255, 0, 0, 0))
+    exif = Image.Exif()
+    exif[274] = 6  # rotate 90 CW ao exibir
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", exif=exif)
+    reduced = vision_image_bytes(buf.getvalue())
+    out = Image.open(io.BytesIO(reduced))
+    assert out.size[0] > out.size[1]      # EXIF aplicado (paisagem)
+    assert max(out.size) <= 896
+    assert out.convert("RGB").getpixel((5, 5))[0] > 200  # fundo branco
+
+
+def test_review_ollama_teto_um_sem_retry_fantasma():
+    from cloud_hub.viral_content_intelligence import ProviderConfig
+    calls = {"n": 0}
+
+    def post_503(url, payload, headers, timeout):
+        calls["n"] += 1
+        return 503, {}
+
+    provider = OllamaVisionProvider(ProviderConfig(), http_post=post_503,
+                                    sleep=lambda s: None)
+    provider.max_attempts = 1
+    with pytest.raises(ProviderUnavailable, match="HTTP 503"):
+        provider.analyze(b"img", "título")
+    assert calls["n"] == 1
+    assert provider.last_attempts == 1

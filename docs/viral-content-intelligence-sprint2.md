@@ -99,6 +99,13 @@ também corrige paleta/prompts do pacote localmente):
 python -m cloud_hub.viral_content_intelligence --persist-package "thumbnails\<video_id>__<slug>"
 ```
 
+A reidratação trata o `prompt.json` como dado não confiável: valida
+tipos/tamanho, recusa symlink em qualquer componente do caminho,
+recalcula o hash do brief, só aceita URL do YouTube e preserva a
+aprovação anterior (inclusive o marcador `APROVADA.txt`). Rode na
+sessão com `DATABASE_URL` carregada do `.env`; sem isso ela grava no
+SQLite local padrão, não no banco do Scout.
+
 ## Pacote manual (obrigatório)
 
 `thumbnails/<video_id_referencia>__<slug>/` (fora do git — `.gitignore`):
