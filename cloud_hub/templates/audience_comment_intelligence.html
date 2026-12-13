@@ -27,6 +27,8 @@
         <h2 class="font-bold text-lg">Última mineração</h2>
         <p class="text-gray-300 text-sm mt-1">
             Status {{ panel.latest_run.status }}{% if panel.latest_run.partial %} · parcial{% endif %}
+            · {{ panel.latest_run.run_kind or 'collect' }}
+            · classificador {{ panel.classifier_version }}
             · quota {{ panel.latest_run.quota_units }} unidades
             · LLM {{ panel.latest_run.llm_status }}{% if panel.latest_run.provider %} ({{ panel.latest_run.provider }}{% if panel.latest_run.model %} · {{ panel.latest_run.model }}{% endif %}){% endif %}
             · {{ panel.latest_run.comments_total }} comentários
@@ -64,7 +66,8 @@
                 volume {{ d.score_components.volume }} · intensidade {{ d.score_components.intensity }} ·
                 likes {{ d.score_components.comment_likes }} · recorrência {{ d.score_components.recurrence_across_videos }} ·
                 recência {{ d.score_components.recency }} · diversidade {{ d.score_components.author_diversity }} ·
-                penalidade {{ d.score_components.spam_duplicate_penalty }}
+                penalidade {{ d.score_components.spam_duplicate_penalty }} ·
+                teto tema general {{ d.score_components.general_theme_penalty or 0 }}
             </p>
             <ul class="list-disc ml-5 mt-2 text-sm text-gray-300">
                 {% for e in d.examples %}<li>{{ e }}</li>{% endfor %}

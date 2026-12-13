@@ -18,29 +18,41 @@ republicados como conteúdo próprio.
    chamadas de resposta). Comentários desativados ou erro por vídeo viram
    estado explícito (`comments_disabled`/`error`), nunca ausência
    silenciosa nem derrubam a execução.
-3. Classifica deterministicamente (regras multilíngues en + base
-   de/es/fr/pt): pergunta não respondida, pedido de tutorial, pedido de
-   ferramenta/link, objeção/ceticismo, relato de resultado, pedido de
-   parte 2, reclamação, elogio genérico, spam/off-topic e outro.
-   Spam/bots óbvios e quase duplicados são filtrados com motivo registrado
-   e ficam fora do volume de demanda.
+3. Classifica em duas camadas (**classificador v2**, calibrado na
+   primeira coleta real de 600 comentários): determinística com
+   confiança e sinais (regras multilíngues en + base de/es/fr/pt;
+   elogio que menciona tutorial não vira pedido, pergunta retórica de
+   ceticismo vira objeção, parte 2 explícita vence tutorial, junk não
+   vira pergunta) e lote LLM local opcional só para os ambíguos
+   (`other`, confiança baixa ou demanda de tema geral), mais curtidos
+   primeiro, saída JSON validada contra intenções/temas permitidos.
+   Temas específicos incluem custo/créditos, transparência/ética
+   (influenciador fake, AI slop, promo disfarçada), Claude vs ChatGPT,
+   skills/agentes e ferramentas de vídeo. Spam/bots óbvios e quase
+   duplicados são filtrados com motivo e ficam fora do volume.
 4. Agrupa demandas em clusters intenção×tema (Claude, ChatGPT, agentes,
    automação, prompts, ferramentas, ganhar dinheiro, iniciantes, custo,
    setup/código, canal faceless, afiliado, clientes/vendas, geral) e
    calcula o **Audience Demand Score** explicável (0–100):
    volume 25 + intensidade do pedido 20 + likes nos comentários 15 +
    recorrência entre vídeos 15 + recência 10 + diversidade de
-   comentaristas 15 − penalidade de spam/duplicado até 10. Componentes
-   auditáveis são persistidos e exibidos no painel, com contagem e
-   exemplos curtos como evidência interna.
+   comentaristas 15 − penalidade de spam/duplicado até 10 − teto de tema
+   `general` (score máximo 72, para tema genérico não dominar o topo só
+   por volume+likes). Componentes auditáveis somam o total e são
+   exibidos no painel; exemplos são escolhidos por aderência ao cluster
+   (confiança) antes de likes, para provarem a demanda.
 5. Sugere um ângulo de conteúdo original por demanda (nunca cópia de
-   comentário). Enriquecimento opcional via Ollama local
-   (`ACI_OLLAMA_MODEL`, default `qwen2.5:14b`) dentro do teto
-   `ACI_LLM_MAX_CALLS_PER_RUN` (default 3, clamp 0–5); OpenRouter só com
+   comentário), específico por intenção×tema (custo real com números,
+   teste honesto com transparência, Claude vs ChatGPT, parte 2 com
+   resultado). LLM local opcional (`ACI_OLLAMA_MODEL`, default leve
+   `qwen2.5:3b`; `qwen2.5:14b` configurável) dentro do teto
+   `ACI_LLM_MAX_CALLS_PER_RUN` (default 6, clamp 0–20) **por provedor**,
+   compartilhado entre classificação em lote
+   (`ACI_LLM_BATCH_SIZE`, default 10) e ângulos; health-check do modelo
+   roda antes e não consome teto. OpenRouter só com
    `ACI_OPENROUTER_MAX_CALLS_PER_RUN > 0` (default 0 = desligado). Sem
-   LLM, o ângulo determinístico é usado e marcado como tal; falha de LLM
-   marca `llm_status=unavailable` e a análise parcial, sem inventar
-   demanda.
+   LLM, o determinístico é usado e marcado como tal; falha parcial marca
+   `llm_status=partial/unavailable` sem inventar demanda.
 6. Integração leve com a Sprint 2: a análise de título/thumbnail
    referencia a demanda nº 1 do vídeo (`audience_demand`) quando existir,
    e o brief rascunho incorpora o ângulo de maior demanda em vez do
@@ -58,7 +70,10 @@ republicados como conteúdo próprio.
 | Chamadas de resposta/run | `ACI_MAX_REPLY_CALLS_PER_RUN` | 10 | 0–30 |
 | Teto unidades/run | `ACI_RUN_UNITS_BUDGET` | 30 | 1–200 |
 | Teto unidades/dia | `ACI_DAILY_UNITS_CAP` | 100 | 1–1000 |
-| Chamadas LLM local/run | `ACI_LLM_MAX_CALLS_PER_RUN` | 3 | 0–5 |
+| Chamadas LLM local/run | `ACI_LLM_MAX_CALLS_PER_RUN` | 6 | 0–20 |
+| Comentários/lote LLM | `ACI_LLM_BATCH_SIZE` | 10 | 1–20 |
+| Modelo texto local | `ACI_OLLAMA_MODEL` | `qwen2.5:3b` | — |
+| Timeout Ollama (s) | `ACI_OLLAMA_TIMEOUT_SECONDS` | 120 | 5–600 |
 | Chamadas OpenRouter/run | `ACI_OPENROUTER_MAX_CALLS_PER_RUN` | 0 | 0–5 |
 
 Primeira execução live com defaults: 3 vídeos × 200 comentários ÷ 100 por
@@ -97,6 +112,26 @@ A segunda chamada é a live (uma vez; ~6 unidades com defaults). Para
 recoletar de propósito: `--force`. Painel admin somente leitura:
 `GET /audience-comment-intelligence`.
 
+### Reclassificar sem gastar quota
+
+Comentários já coletados podem ser reclassificados com o classificador
+atual sem chamar o YouTube (**quota 0**), gerando run nova
+(`run_kind=reclassify`) e preservando a original para comparação.
+Idempotente por versão do classificador+config; a retenção de 30 dias
+não é estendida. Aqueça o modelo leve antes para o lote LLM não pagar o
+carregamento frio:
+
+```powershell
+git pull
+ollama run qwen2.5:3b "Responda apenas: ok"
+python -m cloud_hub.audience_comment_intelligence --reclassify
+python -m cloud_hub.audience_comment_intelligence --panel-json
+```
+
+`--run-id <id>` reclassifica uma coleta específica. Rodar a análise
+comum sem `--force` com coleta vigente dos mesmos vídeos também
+reclassifica em vez de recoletar.
+
 ## Limites honestos
 
 - A API não informa país do comentarista; país-alvo é o da busca do Scout,
@@ -105,8 +140,12 @@ recoletar de propósito: `--force`. Painel admin somente leitura:
   YouTube prioriza engajamento), não a audiência inteira; `--order time`
   mostra os recentes. Vídeos com comentários desativados não geram demanda.
 - Classificação determinística é por regras: sarcasmo, gíria e idiomas
-  fora da base podem cair em `other`. O LLM só melhora o ângulo sugerido,
-  não reclassifica nem cria cluster.
+  fora da base podem cair em `other`; o lote LLM cobre só os ambíguos
+  dentro do teto (mais curtidos primeiro), então parte do `other` pode
+  continuar `other` — honestamente, sem demanda inventada. No conjunto
+  de avaliação rotulado (53 comentários parafraseados dos padrões
+  reais), a v2 mede intenção 53/53 e tema 29/29 contra 43/53 e 12/29
+  da v1; é conjunto de regressão, não garantia em dado novo.
 - Metadados/comentários expiram em 30 dias; demanda antiga some do painel
   se não for recoletada.
 
