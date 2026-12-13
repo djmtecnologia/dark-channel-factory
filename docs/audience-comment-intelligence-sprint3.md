@@ -48,7 +48,14 @@ republicados como conteúdo próprio.
    `qwen2.5:3b`; `qwen2.5:14b` configurável) dentro do teto
    `ACI_LLM_MAX_CALLS_PER_RUN` (default 6, clamp 0–20) **por provedor**,
    compartilhado entre classificação em lote
-   (`ACI_LLM_BATCH_SIZE`, default 10) e ângulos; health-check do modelo
+   (`ACI_LLM_BATCH_SIZE`, default 5) e ângulos, com saída
+   estruturada oficial do Ollama (`ACI_LLM_STRUCTURED_OUTPUT=schema`:
+   JSON schema estrito com enums de intenção/tema; fallback automático
+   para `format=json` quando o provedor recusa schema (HTTP 400 só no
+   modo schema), contando no teto; `text` é modo manual com parse
+   tolerante; temperatura 0; JSON inválido ganha
+   um único reparo contando no teto e depois o provedor para na run);
+   health-check do modelo
    roda antes e não consome teto. OpenRouter só com
    `ACI_OPENROUTER_MAX_CALLS_PER_RUN > 0` (default 0 = desligado). Sem
    LLM, o determinístico é usado e marcado como tal; falha parcial marca
@@ -71,7 +78,8 @@ republicados como conteúdo próprio.
 | Teto unidades/run | `ACI_RUN_UNITS_BUDGET` | 30 | 1–200 |
 | Teto unidades/dia | `ACI_DAILY_UNITS_CAP` | 100 | 1–1000 |
 | Chamadas LLM local/run | `ACI_LLM_MAX_CALLS_PER_RUN` | 6 | 0–20 |
-| Comentários/lote LLM | `ACI_LLM_BATCH_SIZE` | 10 | 1–20 |
+| Comentários/lote LLM | `ACI_LLM_BATCH_SIZE` | 5 | 1–20 |
+| Saída estruturada LLM | `ACI_LLM_STRUCTURED_OUTPUT` | `schema` | `schema`/`json`/`text` |
 | Modelo texto local | `ACI_OLLAMA_MODEL` | `qwen2.5:3b` | — |
 | Timeout Ollama (s) | `ACI_OLLAMA_TIMEOUT_SECONDS` | 120 | 5–600 |
 | Chamadas OpenRouter/run | `ACI_OPENROUTER_MAX_CALLS_PER_RUN` | 0 | 0–5 |
@@ -124,9 +132,14 @@ carregamento frio:
 ```powershell
 git pull
 ollama run qwen2.5:3b "Responda apenas: ok"
-python -m cloud_hub.audience_comment_intelligence --reclassify
+python -m cloud_hub.audience_comment_intelligence --reclassify --force-llm
 python -m cloud_hub.audience_comment_intelligence --panel-json
 ```
+
+`--force-llm` refaz uma run parcial por falha de LLM (ex.: JSON inválido
+do modelo local) sem gastar quota; run completa continua idempotente e
+não é duplicada. Mudar a config do LLM (modelo, lote, modo de saída)
+também muda o `config_hash` e permite nova tentativa sem a flag.
 
 `--run-id <id>` reclassifica uma coleta específica. Rodar a análise
 comum sem `--force` com coleta vigente dos mesmos vídeos também
