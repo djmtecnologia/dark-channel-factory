@@ -130,3 +130,6 @@ scratch_*.py
 referencia_*.wav
 teste_*.wav
 jm.wav
+
+# Sprint 2: pacotes locais de thumbnail (imagem de terceiro = referência privada, nunca commitar)
+thumbnails/

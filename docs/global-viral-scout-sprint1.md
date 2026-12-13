@@ -248,3 +248,12 @@ modo sombra sem produção/publicação automática.
 3. Sprint 5 (futuro): teto de custo e modelos preferidos do OpenRouter/
    Ollama. Reautorização OAuth dos canais segue necessária só para
    publicação/analytics, não para este Scout.
+
+## Sprint 2 (thumbnail_url)
+
+O Scout passou a persistir `thumbnail_url` (maior resolução de
+`snippet.thumbnails`) para a análise visual da Sprint 2 — ver
+`docs/viral-content-intelligence-sprint2.md`. Registros antigos sem URL
+usam backfill via `videos.list` contando quota, ou fallback documentado
+para a CDN pública. A imagem de terceiro é referência privada de análise:
+nunca publicar nem copiar.

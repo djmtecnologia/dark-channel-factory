@@ -308,6 +308,9 @@ gvs_videos = Table(
     Column("duration_seconds", Integer),
     Column("declared_language", String(16)),
     Column("url", String(255)),
+    # Sprint 2: URL oficial da thumbnail (snippet.thumbnails) p/ análise
+    # visual privada; nunca republicar a imagem de terceiro.
+    Column("thumbnail_url", Text),
     Column("query_keyword", Text),
     Column("eligible", Boolean, default=False, index=True),
     Column("ineligibility_reasons", Text),
@@ -377,6 +380,7 @@ _GVS_VIDEO_ADDED_COLUMNS = {
     "engagement_flag_reason": "TEXT",
     "likes_ratio": "FLOAT",
     "comments_ratio": "FLOAT",
+    "thumbnail_url": "TEXT",
 }
 
 
@@ -638,6 +642,7 @@ class ScoutStore:
                 views=video["views"], likes=video["likes"], comments=video["comments"],
                 duration_seconds=video["duration_seconds"],
                 declared_language=video["declared_language"], url=video["url"],
+                thumbnail_url=video.get("thumbnail_url"),
                 query_keyword=video["query_keyword"], eligible=video["eligible"],
                 ineligibility_reasons=json.dumps(video["reasons"]),
                 score=video["score"],
@@ -967,6 +972,26 @@ def apply_engagement_sanity(base_score: float,
     return round(cap, 2), round(cap - base_score, 2)
 
 
+def extract_thumbnail_url(snippet: Any) -> Optional[str]:
+    """Maior thumbnail oficial de ``snippet.thumbnails`` (só https).
+
+    A validação anti-SSRF completa (allowlist de hosts) fica no download
+    da Sprint 2; aqui só persistimos a URL retornada pela API oficial.
+    """
+    if not isinstance(snippet, dict):
+        return None
+    thumbs = snippet.get("thumbnails")
+    if not isinstance(thumbs, dict):
+        return None
+    for size in ("maxres", "standard", "high", "medium", "default"):
+        entry = thumbs.get(size)
+        if isinstance(entry, dict):
+            url = entry.get("url")
+            if isinstance(url, str) and url.startswith("https://"):
+                return url[:1000]
+    return None
+
+
 def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
                    now: datetime) -> Dict[str, Any]:
     if not isinstance(item, dict):
@@ -1041,6 +1066,7 @@ def evaluate_video(profile: MonitoringProfile, item: dict, query_keyword: str,
         "comments": comments, "duration_seconds": duration_seconds,
         "declared_language": declared,
         "url": f"https://www.youtube.com/watch?v={video_id}",
+        "thumbnail_url": extract_thumbnail_url(snippet),
         "query_keyword": query_keyword, "eligible": not reasons, "reasons": reasons,
         "age_days": round(age_days, 2), "velocity_views_per_day_proxy": round(velocity, 2),
         "engagement_rate": round(engagement, 6), "niche_matches": matches,
@@ -1474,7 +1500,10 @@ def fixture_transport(now: datetime) -> Transport:
                         "snippet": {"title": title, "description": "AI business",
                                     "channelId": "UCfixture", "channelTitle": "Fixture",
                                     "publishedAt": iso(age), "defaultAudioLanguage": "en",
-                                    "tags": ["AI business"]},
+                                    "tags": ["AI business"],
+                                    "thumbnails": {"high": {
+                                        "url": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
+                                        "width": 480, "height": 360}}},
                         "statistics": {"viewCount": str(views), "likeCount": "50000",
                                        "commentCount": "2000"},
                         "contentDetails": {"duration": "PT10M"}})
