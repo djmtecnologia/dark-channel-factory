@@ -1516,12 +1516,48 @@ def fixture_transport(now: datetime) -> Transport:
 # CLI
 # --------------------------------------------------------------------------
 
+def create_scout_engine(url: str) -> Engine:
+    """Engine compartilhada Scout/VCI resiliente a conexão stale.
+
+    O fluxo faz chamadas longas (API/Ollama) entre leituras e escritas
+    curtas; a conexão devolvida ao pool fica idle e o Postgres/proxy
+    (Neon etc.) pode fechá-la. Sem pool_pre_ping o checkout seguinte
+    reusava a conexão morta e o persist estourava "SSL connection has
+    been closed unexpectedly" (bug real 2026-12-13). pool_pre_ping
+    valida no checkout e pool_recycle aposenta conexões velhas; é o
+    mesmo padrão que cloud_hub/main.py já usa. SQLite local não recebe
+    args de pool (não se aplicam e quebrariam o SingletonThreadPool).
+    """
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError("DATABASE_URL ausente ou inválida; verifique o "
+                         "ambiente (valor não exibido por segurança)")
+    url = url.strip()
+    scheme, sep, rest = url.partition("://")
+    if not sep or not scheme:
+        raise ValueError("DATABASE_URL inválida; verifique o ambiente "
+                         "(valor não exibido por segurança)")
+    # Dialetos do SQLAlchemy são minúsculos: "SQLITE://..." quebraria no
+    # plugin e "Postgres://" não seria normalizado.
+    scheme = scheme.lower()
+    if scheme == "postgres":
+        scheme = "postgresql"
+    url = f"{scheme}://{rest}"
+    try:
+        if scheme.startswith("sqlite"):
+            return create_engine(
+                url, connect_args={"check_same_thread": False})
+        return create_engine(url, pool_pre_ping=True, pool_recycle=300)
+    except Exception as exc:
+        # Nunca ecoar a URL (pode conter senha) em erro/log.
+        raise ValueError(
+            "DATABASE_URL inválida ou driver indisponível "
+            f"({type(exc).__name__}); verifique o ambiente "
+            "(valor não exibido por segurança)") from None
+
+
 def _engine_from_env(db_url: Optional[str]) -> Engine:
     url = db_url or os.getenv("DATABASE_URL") or "sqlite:///global_viral_scout.db"
-    if url.startswith("postgres://"):
-        url = "postgresql://" + url[len("postgres://"):]
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args)
+    return create_scout_engine(url)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1539,7 +1575,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "já coletados, sem API e sem gastar quota")
     args = parser.parse_args(argv)
     now = datetime.now(timezone.utc)
-    store = ScoutStore(_engine_from_env(args.db_url))
+    try:
+        store = ScoutStore(_engine_from_env(args.db_url))
+    except ValueError as exc:
+        print(json.dumps({"status": "blocked", "error": str(exc)},
+                         ensure_ascii=False))
+        return 2
     if args.seed_profiles:
         store.seed_default_profiles(now)
     profile = store.get_profile(args.profile)

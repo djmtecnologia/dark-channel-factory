@@ -54,7 +54,7 @@ oficial sem aprovação de Derik (`pending_derik`).
 | `VCI_VISION_PROVIDERS` | `ollama,openrouter` | ordem de fallback da visão |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama local (existente) |
 | `OLLAMA_MODEL_VISION` | `llava` | modelo de visão local configurável |
-| `VCI_OLLAMA_TIMEOUT_SECONDS` | `120` | timeout Ollama |
+| `VCI_OLLAMA_TIMEOUT_SECONDS` | `300` | timeout Ollama (120 estourou com llava frio) |
 | `OPENROUTER_API_KEY` | — (existente) | chave OpenRouter |
 | `OPENROUTER_VISION_MODEL` | `google/gemini-2.0-flash-001` | modelo de visão OpenRouter |
 | `VCI_VISION_MAX_CALLS_PER_RUN` | `2` | teto total de chamadas de visão/execução |
@@ -66,8 +66,45 @@ oficial sem aprovação de Derik (`pending_derik`).
 
 Health check antes de chamar (Ollama: `/api/tags` + modelo instalado;
 OpenRouter: teto > 0 + chave presente, sem gastar chamada), timeout,
-1 retry em erro transitório, logging sem segredo. Assinatura ChatGPT não
-é API e não é automatizada. O Provider Manager completo é a Sprint 5.
+logging sem segredo. Timeout NÃO é retentado (repetir a chamada longa
+consumia o teto inteiro com modelo frio — bug real 2026-12-12); erro de
+conexão/5xx tem 1 retry contando no teto. O modelo recebe cópia reduzida
+da thumbnail (máx. 896px no maior lado, JPEG q85; texto grande de
+thumbnail continua legível e a inferência em laptop fica bem mais
+rápida) — `referencia_original.jpg` fica intacta em resolução cheia.
+A paleta dominante dos prompts é a MEDIDA pelo Pillow; cores devolvidas
+pelo modelo são validadas/deduplicadas e guardadas em
+`model_dominant_colors` (modelo já devolveu `#FFC0C0` repetido 3x).
+Assinatura ChatGPT não é API e não é automatizada. O Provider Manager
+completo é a Sprint 5.
+
+## Conexão com o banco (bug real 2026-12-13)
+
+A análise dura minutos (Ollama) entre leituras e o persist final; a
+conexão devolvida ao pool ficava idle e o Postgres/proxy a fechava —
+o persist estourava `SSL connection has been closed unexpectedly` com a
+análise boa já pronta e o pacote em disco. Correções: engine
+compartilhada Scout/VCI com `pool_pre_ping=True` + `pool_recycle=300`
+no Postgres (mesmo padrão do `cloud_hub/main.py`; SQLite sem args de
+pool), nenhuma conexão/transação aberta durante download/provedor/
+geração, persist com retry limitado em conexão stale (descarta o pool,
+conexão nova, sem rechamar provedor/quota) e erro claro sem traceback
+se o banco continuar fora.
+
+Recuperação sem custo: se o pacote foi gerado mas o banco não
+atualizou, reidrate a partir do pacote (sem provedor, sem quota;
+também corrige paleta/prompts do pacote localmente):
+
+```powershell
+python -m cloud_hub.viral_content_intelligence --persist-package "thumbnails\<video_id>__<slug>"
+```
+
+A reidratação trata o `prompt.json` como dado não confiável: valida
+tipos/tamanho, recusa symlink em qualquer componente do caminho,
+recalcula o hash do brief, só aceita URL do YouTube e preserva a
+aprovação anterior (inclusive o marcador `APROVADA.txt`). Rode na
+sessão com `DATABASE_URL` carregada do `.env`; sem isso ela grava no
+SQLite local padrão, não no banco do Scout.
 
 ## Pacote manual (obrigatório)
 
@@ -95,7 +132,9 @@ python -m cloud_hub.viral_content_intelligence --dry-run
 python -m cloud_hub.viral_content_intelligence --brief-topic "AI business"
 #    ou com brief completo:
 python -m cloud_hub.viral_content_intelligence --brief-title "I Let AI Run My Business for 30 Days" --brief-topic "AI business" --brief-angle "experimento de 30 dias"
-# 3) Listar / aprovar:
+# 3) Se o banco falhou após gerar o pacote (recuperação custo zero):
+python -m cloud_hub.viral_content_intelligence --persist-package "thumbnails\<video_id>__<slug>"
+# 4) Listar / aprovar:
 python -m cloud_hub.viral_content_intelligence --list
 python -m cloud_hub.viral_content_intelligence --approve <ANALYSIS_ID> --variant A
 ```

@@ -16,7 +16,26 @@ def _get_default_engine():
     if not db_url:
         print("❌ DATABASE_URL não configurada no ambiente. Abortando.")
         raise SystemExit(1)
-    return create_engine(db_url)
+    # pool_pre_ping/recycle: mesma proteção contra conexão stale do
+    # cloud_hub/Scout (Postgres remoto fecha conexão idle).
+    url = db_url.strip()
+    scheme, sep, rest = url.partition("://")
+    if not sep or not scheme:
+        print("❌ DATABASE_URL inválida (valor não exibido). Abortando.")
+        raise SystemExit(1)
+    scheme = scheme.lower()
+    if scheme == "postgres":
+        scheme = "postgresql"
+    url = f"{scheme}://{rest}"
+    try:
+        if scheme.startswith("sqlite"):
+            return create_engine(
+                url, connect_args={"check_same_thread": False})
+        return create_engine(url, pool_pre_ping=True, pool_recycle=300)
+    except Exception as exc:  # nunca ecoar a URL (pode conter senha)
+        print(f"❌ DATABASE_URL inválida ou driver indisponível "
+              f"({type(exc).__name__}; valor não exibido). Abortando.")
+        raise SystemExit(1) from None
 
 MIGRATIONS = [
     # Migração 001 — scheduled_at (anterior)
