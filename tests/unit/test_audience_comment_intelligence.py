@@ -215,7 +215,7 @@ def test_config_clamps():
     assert cfg.daily_units_cap == 1000
     assert cfg.llm_max_calls == 20
     assert AudienceConfig().ollama_model == "qwen2.5:3b"
-    assert AudienceConfig().llm_batch_size == 10
+    assert AudienceConfig().llm_batch_size == 5
     assert cfg.openrouter_max_calls == 5
     assert cfg.order == "relevance"
     assert AudienceConfig().openrouter_max_calls == 0
@@ -635,10 +635,10 @@ def test_review_openrouter_fallback_after_ollama_failure():
     cfg = AudienceConfig(llm_max_calls=3, openrouter_max_calls=1)
     svc = service(store, FakeYouTube(), cfg)
     svc._ollama_health = lambda: None
-    svc._ollama_complete = lambda p: (_ for _ in ()).throw(
+    svc._ollama_complete = lambda p, **kw: (_ for _ in ()).throw(
         RuntimeError("down"))
     called = []
-    svc._openrouter_complete = lambda p: called.append(1) or json.dumps(
+    svc._openrouter_complete = lambda p, **kw: called.append(1) or json.dumps(
         {"tutorial_request:claude": "Original Claude setup angle"})
     demands = [{"cluster_key": "tutorial_request:claude",
                 "intent": "tutorial_request", "theme": "claude",
@@ -1094,7 +1094,7 @@ def test_ollama_health_failure_costs_zero_calls():
     svc._ollama_health = lambda: (_ for _ in ()).throw(
         RuntimeError("modelo qwen2.5:3b não instalado"))
     called = []
-    svc._ollama_complete = lambda p: called.append(1) or "{}"
+    svc._ollama_complete = lambda p, **kw: called.append(1) or "{}"
     result = svc.analyze(now=NOW)
     assert called == []            # health falhou antes de consumir teto
     assert result["provider_calls"] == 0
@@ -1230,9 +1230,13 @@ def test_review_llm_garbage_json_does_not_burn_cap():
     llm = BatchLLM(garbage=True)
     cfg = AudienceConfig(llm_max_calls=6, llm_batch_size=10)
     result = service(store, fake, cfg, llm=llm).analyze(now=NOW)
-    assert llm.calls == 1
+    # 1 chamada + 1 reparo único; depois o provedor para (não queima o
+    # teto lote a lote).
+    assert llm.calls == 2
     assert result["partial"] is True
     assert result["llm_status"] in ("unavailable", "partial")
+    assert "JSON de classificação inválido após reparo" in (
+        result["error"] or "")
 
 
 def test_review_parse_classifications_adversarial():
@@ -1277,3 +1281,213 @@ def test_review_analyze_recollects_when_collection_config_changes():
     result = service(store, fake, cfg).analyze(now=NOW)
     assert result["run_kind"] == "collect"
     assert len(fake.calls) > 1
+
+
+# ---------------------------------------------------------------------------
+# JSON estruturado do LLM (evidência real: qwen2.5:3b devolveu JSON
+# inválido no --reclassify dos 600 comentários, lote 10 sem schema)
+# ---------------------------------------------------------------------------
+
+def test_ollama_payload_structured_schema_json_text():
+    from cloud_hub.audience_comment_intelligence import (
+        classification_schema)
+    schema = classification_schema()
+    payload = AudienceCommentIntelligence._ollama_payload(
+        "qwen2.5:3b", "prompt", schema=schema, output_mode="schema",
+        max_tokens=384)
+    assert payload["format"] == schema
+    assert payload["options"] == {"num_predict": 384, "temperature": 0}
+    intent_enum = schema["properties"]["results"]["items"]["properties"][
+        "intent"]["enum"]
+    assert "unanswered_question" in intent_enum
+    assert "spam_off_topic" not in intent_enum  # spam nunca via LLM
+    as_json = AudienceCommentIntelligence._ollama_payload(
+        "qwen2.5:3b", "prompt", schema=schema, output_mode="json")
+    assert as_json["format"] == "json"
+    as_text = AudienceCommentIntelligence._ollama_payload(
+        "qwen2.5:3b", "prompt", schema=schema, output_mode="text")
+    assert "format" not in as_text
+    # Default novo: lote 5 + schema; config inválida volta p/ schema.
+    assert AudienceConfig().llm_structured_output == "schema"
+    assert AudienceConfig(llm_structured_output="bogus"
+                          ).llm_structured_output == "schema"
+
+
+class SequenceLLM:
+    name = "ollama"
+    model = "qwen2.5:3b"
+
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.calls = 0
+        self.prompts = []
+
+    def __call__(self, prompt):
+        self.calls += 1
+        self.prompts.append(prompt)
+        reply = self.replies.pop(0) if self.replies else "{}"
+        if reply == "ANGLES":
+            import re as _re
+            keys = _re.findall(r'"cluster_key": "([^"]+)"', prompt)
+            return json.dumps({k: "Original angle from audience demand"
+                               for k in keys})
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+VALID_BATCH = json.dumps({"results": [
+    {"i": 0, "intent": "unanswered_question", "theme": "skills_agents",
+     "confidence": 0.9}]})
+
+
+def test_llm_invalid_json_single_repair_then_applies():
+    store, engine = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [AMBIGUOUS]})
+    llm = SequenceLLM(["Sure! Here is the classification: [broken",
+                       VALID_BATCH, "ANGLES"])
+    cfg = AudienceConfig(llm_max_calls=3)
+    result = service(store, fake, cfg, llm=llm).analyze(now=NOW)
+    assert llm.calls == 3  # inválido + reparo + ângulos
+    assert result["llm_status"] == "ok"
+    assert result["partial"] is False
+    with engine.connect() as conn:
+        rows = {r["comment_id"]: dict(r) for r in conn.execute(
+            select(aci_comments)).mappings().all()}
+    assert rows["a1"]["classification_source"] == "ollama"
+    assert rows["a1"]["theme"] == "skills_agents"
+
+
+def test_llm_repair_counts_against_cap():
+    store, _ = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [AMBIGUOUS]})
+    llm = SequenceLLM(["garbage", VALID_BATCH])
+    cfg = AudienceConfig(llm_max_calls=1)
+    result = service(store, fake, cfg, llm=llm).analyze(now=NOW)
+    assert llm.calls == 1  # teto 1: sem reparo além do teto
+    assert result["provider_calls"] == 1
+    assert result["partial"] is True
+
+
+def test_parse_classifications_fences_list_and_truncated():
+    parse = AudienceCommentIntelligence._parse_classifications
+    fenced = "```json\n" + VALID_BATCH + "\n```"
+    assert parse(fenced, 2) == {0: ("unanswered_question",
+                                    "skills_agents", 0.9)}
+    as_list = json.dumps([{"i": 1, "intent": "other", "theme": "general",
+                           "confidence": 0.7}])
+    assert parse("prefix " + as_list, 2) == {1: ("other", "general", 0.7)}
+    assert parse('{"results":[{"i":0,"intent":"oth', 2) == {}
+    assert parse("no json here", 2) == {}
+    angles = AudienceCommentIntelligence._parse_angles(
+        '```json\n{"angles":{"tutorial_request:claude":'
+        '"Claude setup from zero, honestly"}}\n```',
+        [{"cluster_key": "tutorial_request:claude", "examples": ["how?"]}])
+    assert angles == {"tutorial_request:claude":
+                      "Claude setup from zero, honestly"}
+
+
+def test_schema_refused_fallback_counts_cap():
+    from cloud_hub.audience_comment_intelligence import LlmSchemaRefused
+    store, _ = make_store()
+    cfg = AudienceConfig(llm_max_calls=3, openrouter_max_calls=0)
+    svc = service(store, FakeYouTube(), cfg)
+    svc._ollama_health = lambda: None
+    modes = []
+
+    def fake_complete(prompt, *, schema=None, output_mode="schema",
+                      max_tokens=320):
+        modes.append(output_mode)
+        if output_mode == "schema":
+            raise LlmSchemaRefused("ollama HTTP 400 com format=schema")
+        return json.dumps({"tutorial_request:claude":
+                           "Claude setup from zero, honestly"})
+    svc._ollama_complete = fake_complete
+    demands = [{"cluster_key": "tutorial_request:claude",
+                "intent": "tutorial_request", "theme": "claude",
+                "comment_count": 5, "examples": ["how?"],
+                "suggested_angle": "x", "angle_source": "deterministic"}]
+    budget = svc._new_llm_budget()
+    svc._llm_angles(demands, "AI business", budget)
+    result = svc._llm_summary(budget)
+    assert modes == ["schema", "json"]  # fallback documentado
+    assert result["calls"] == 2         # fallback conta no teto
+    assert "schema recusado" in (result["error"] or "")
+    assert demands[0]["angle_source"] == "ollama"
+
+
+def test_ollama_http_400_raises_schema_refused(monkeypatch):
+    import sys
+    import types
+    from cloud_hub.audience_comment_intelligence import LlmSchemaRefused
+    store, _ = make_store()
+    svc = service(store, FakeYouTube(), AudienceConfig(llm_max_calls=1))
+    sent = {}
+
+    class Resp:
+        status_code = 400
+
+        def json(self):
+            return {}
+
+    fake_requests = types.SimpleNamespace(
+        post=lambda url, json=None, timeout=None: sent.update(json) or Resp())
+    monkeypatch.setitem(sys.modules, "requests", fake_requests)
+    with pytest.raises(LlmSchemaRefused):
+        svc._ollama_complete("prompt", schema={"type": "object"},
+                             output_mode="schema")
+    assert sent["format"] == {"type": "object"}
+
+
+def test_reclassify_force_llm_after_partial_no_quota_no_duplicate():
+    store, engine = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [AMBIGUOUS]})
+    cfg = AudienceConfig(llm_max_calls=3)
+    service(store, fake, cfg, llm=BatchLLM()).analyze(now=NOW)
+    # Reclassify com LLM quebrado: parcial (como a evidência real).
+    broken = SequenceLLM(["garbage", "still garbage"])
+    partial = service(store, fake, cfg, llm=broken).reclassify(now=NOW)
+    assert partial["partial"] is True
+    assert partial["quota_units"] == 0
+    assert "JSON de classificação inválido" in (partial["error"] or "")
+    # Sem --force-llm: cache parcial é servido (idempotente).
+    cached = service(store, fake, cfg, llm=BatchLLM()).reclassify(now=NOW)
+    assert cached["cached"] is True and cached["id"] == partial["id"]
+    # Com --force-llm: refaz sem quota e classifica.
+    fixed = SequenceLLM([VALID_BATCH, "ANGLES"])
+    redone = service(store, fake, cfg, llm=fixed).reclassify(
+        now=NOW, force_llm=True)
+    assert redone["cached"] is False
+    assert redone["quota_units"] == 0
+    assert redone["llm_status"] == "ok"
+    # Run completa não duplica nem regasta com --force-llm.
+    again_llm = SequenceLLM([VALID_BATCH])
+    again = service(store, fake, cfg, llm=again_llm).reclassify(
+        now=NOW, force_llm=True)
+    assert again["cached"] is True and again["id"] == redone["id"]
+    assert again_llm.calls == 0
+    with engine.connect() as conn:
+        runs = conn.execute(select(aci_runs)).mappings().all()
+    assert len(runs) == 3  # coleta + parcial + refeita
+
+
+def test_reclassify_config_change_invalidates_partial_cache():
+    store, _ = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [AMBIGUOUS]})
+    service(store, fake, AudienceConfig(llm_max_calls=0)).analyze(now=NOW)
+    partial = service(
+        store, fake, AudienceConfig(llm_max_calls=3),
+        llm=SequenceLLM(["garbage", "garbage"])).reclassify(now=NOW)
+    assert partial["partial"] is True
+    # Mudar a config do LLM muda o config_hash: nova tentativa sem flag.
+    redone = service(
+        store, fake,
+        AudienceConfig(llm_max_calls=3, llm_batch_size=3),
+        llm=SequenceLLM([VALID_BATCH, "ANGLES"])).reclassify(now=NOW)
+    assert redone["cached"] is False
+    assert redone["llm_status"] == "ok"
+    assert redone["quota_units"] == 0
