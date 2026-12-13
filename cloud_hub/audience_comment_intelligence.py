@@ -437,10 +437,7 @@ def spam_reason(text: str) -> Optional[str]:
                     any(w in folded for w in ("tool", "link", "ferramenta")):
                 continue
             return reason
-    letters = [c for c in text if c.isalpha()]
-    if len(letters) >= 20 and \
-            sum(1 for c in letters if c.isupper()) / len(letters) > 0.85:
-        return "caixa alta excessiva"
+    # Caixa alta sozinha NÃO é spam: pedido legítimo em caps é comum.
     if re.search(r"(.)\1{9,}", folded):
         return "caracteres repetidos"
     words = folded.split()
@@ -459,9 +456,6 @@ def classify_comment(text: str) -> Dict[str, Any]:
     cleaned = clean_comment_text(text)
     folded = _fold(cleaned)
     reason = spam_reason(cleaned)
-    if reason:
-        return {"intent": INTENT_SPAM, "theme": detect_theme(cleaned),
-                "is_spam": True, "spam_reason": reason}
     def _any(patterns) -> bool:
         return any(re.search(p, folded) for p in patterns)
     asks_link = bool(re.search(
@@ -491,8 +485,15 @@ def classify_comment(text: str) -> Dict[str, Any]:
         intent = INTENT_PRAISE
     else:
         intent = INTENT_OTHER
+    if reason:
+        # underlying_intent (efêmero) permite atribuir a penalidade de
+        # spam ao cluster de demanda que o spam tentava inflar.
+        return {"intent": INTENT_SPAM, "theme": detect_theme(cleaned),
+                "is_spam": True, "spam_reason": reason,
+                "underlying_intent": intent}
     return {"intent": intent, "theme": detect_theme(cleaned),
-            "is_spam": False, "spam_reason": None}
+            "is_spam": False, "spam_reason": None,
+            "underlying_intent": intent}
 
 
 # --------------------------------------------------------------------------
@@ -582,12 +583,12 @@ def demand_score(cluster_comments: List[Dict[str, Any]], *,
     count = len(cluster_comments)
     if count == 0:
         return {"score": 0.0, "components": {}}
-    volume = 25.0 * math.log1p(count) / math.log1p(50)
+    volume = min(25.0, 25.0 * math.log1p(count) / math.log1p(50))
     intensity = 20.0 * (sum(DEMAND_INTENTS.get(c["intent"], 0.0)
                             for c in cluster_comments) / count)
     total_likes = sum(max(int(c.get("likes") or 0), 0)
                       for c in cluster_comments)
-    likes = 15.0 * math.log1p(total_likes) / math.log1p(1000)
+    likes = min(15.0, 15.0 * math.log1p(total_likes) / math.log1p(1000))
     videos = {c["video_id"] for c in cluster_comments}
     recurrence = 15.0 * len(videos) / max(videos_collected, 1)
     recency_values = []
@@ -629,9 +630,10 @@ def build_demands(comments: List[Dict[str, Any]], *, videos_collected: int,
     clusters: Dict[str, List[Dict[str, Any]]] = {}
     excluded: Dict[str, int] = {}
     for c in comments:
-        if c["intent"] not in DEMAND_INTENTS:
+        intent = c.get("_underlying_intent") or c["intent"]
+        if intent not in DEMAND_INTENTS:
             continue
-        key = f"{c['intent']}:{c['theme']}"
+        key = f"{intent}:{c['theme']}"
         if c.get("is_spam") or c.get("is_duplicate"):
             excluded[key] = excluded.get(key, 0) + 1
             continue
@@ -727,6 +729,7 @@ def _parse_comment(item: Any, video_id: str, *,
         "is_duplicate": False,
         "duplicate_reason": None,
         "_author_key": _author_key(snippet),
+        "_underlying_intent": classified.get("underlying_intent"),
         "_total_reply_count": snippet.get("totalReplyCount"),
     }
 
@@ -846,7 +849,18 @@ class AudienceCommentIntelligence:
         fresh = [r for r in rows
                  if r.get("last_seen_at") is not None
                  and _aware(r["last_seen_at"]) >= cutoff]
-        eligible = [r for r in fresh if r.get("eligible")]
+        # Revalida o filtro duro AGORA: a flag eligible é da coleta do
+        # Scout; vídeo pode ter saído da janela de 90d desde então.
+        window_days = profile.window_days if profile else 90
+        min_views = profile.min_views if profile and \
+            getattr(profile, "min_views", None) else 1_000_000
+        window_start = now - timedelta(days=window_days)
+        def _still_eligible(r) -> bool:
+            published = _aware(r.get("published_at"))
+            return bool(r.get("eligible")) and \
+                (r.get("views") or 0) > min_views and \
+                published is not None and window_start <= published <= now
+        eligible = [r for r in fresh if _still_eligible(r)]
         legit = [r for r in eligible
                  if not r.get("suspicious_low_engagement")]
         if video_id and not legit:
@@ -862,9 +876,13 @@ class AudienceCommentIntelligence:
             raise AudienceBlocked(
                 "nenhum vídeo elegível legítimo no perfil; rode o Scout "
                 "(live) antes de minerar comentários")
-        legit.sort(key=lambda r: (r.get("score") or 0, r.get("views") or 0,
-                                  str(r.get("published_at") or "")),
-                   reverse=True)
+        def _published_ts(r) -> float:
+            published = _aware(r.get("published_at"))
+            return published.timestamp() if published else 0.0
+        legit.sort(key=lambda r: (-(r.get("score") or 0),
+                                  -(r.get("views") or 0),
+                                  -_published_ts(r),
+                                  str(r.get("video_id") or "")))
         chosen: List[Dict[str, Any]] = []
         seen = set()
         for row in legit:
@@ -950,10 +968,16 @@ class AudienceCommentIntelligence:
         comments: List[Dict[str, Any]] = []
         seen_ids = set()
         page_token: Optional[str] = None
+        seen_tokens = set()
         top_level = 0
         replies = 0
         try:
             while top_level < self.config.comments_per_video:
+                if page_token is not None:
+                    if page_token in seen_tokens:
+                        break  # token repetido: sem progresso, não gasta
+                    seen_tokens.add(page_token)
+                before_page = top_level
                 params: Dict[str, Any] = {
                     "part": "snippet,replies" if self.config.include_replies
                             else "snippet",
@@ -1009,7 +1033,9 @@ class AudienceCommentIntelligence:
                             parsed["comment_id"], now, comments, seen_ids)
                 page_token = payload.get("nextPageToken") \
                     if isinstance(payload, dict) else None
-                if not page_token:
+                if not page_token or top_level == before_page:
+                    # Sem token ou página sem comentário novo (duplicados/
+                    # inválidos): parar em vez de queimar quota paginando.
                     break
         except QuotaBudgetExceeded as exc:
             # Teto local atingido antes da chamada: estado explícito do
@@ -1105,14 +1131,15 @@ class AudienceCommentIntelligence:
                                  self._openrouter_complete))
         calls = 0
         last_error = None
+        calls_by_provider: Dict[str, int] = {}
         for name, model, fn in attempts:
+            # Teto POR provedor: falha do Ollama não consome o teto do
+            # OpenRouter (fallback pago autorizado continua possível).
             cap = self.config.openrouter_max_calls if name == "openrouter" \
                 else max(self.config.llm_max_calls, 1)
-            if calls >= cap and name == "openrouter":
+            if calls_by_provider.get(name, 0) >= cap:
                 continue
-            if calls >= max(self.config.llm_max_calls, 1) and \
-                    name != "openrouter":
-                break
+            calls_by_provider[name] = calls_by_provider.get(name, 0) + 1
             calls += 1
             try:
                 text = fn(prompt)
@@ -1151,9 +1178,10 @@ class AudienceCommentIntelligence:
         for key, value in data.items():
             if key not in by_key or not isinstance(value, str):
                 continue
-            angle = re.sub(r"[\x00-\x1f\x7f\"`]+", " ", value)
+            angle = re.sub(r"[\x00-\x1f\x7f\"`<>\[\](){}|\\]+", " ", value)
             angle = re.sub(r"\s+", " ", angle).strip()[:120]
-            if len(angle) < 8:
+            if len(angle) < 8 or re.search(
+                    r"https?://|www\.", angle, flags=re.IGNORECASE):
                 continue
             # Ângulo não pode copiar exemplo de comentarista.
             angle_tokens = _token_set(angle)
@@ -1367,8 +1395,11 @@ class AudienceCommentIntelligence:
             "duplicates_filtered": sum(
                 1 for c in all_comments if c.get("is_duplicate")),
         }
+        record["finished_at"] = datetime.now(timezone.utc)
         try:
-            self._persist(record, all_comments, now)
+            # Dry-run é fixture: NÃO grava no banco (produção inclusive).
+            if not dry_run:
+                self._persist(record, all_comments, now)
         except OperationalError as exc:
             raise AudiencePersistError(
                 "mineração concluída, mas o banco não foi atualizado "
@@ -1496,15 +1527,26 @@ class AudienceCommentIntelligence:
     # leitura / cache / painel ---------------------------------------------
     def _find_cached(self, profile_key, mode, config_hash, now):
         with self.store.engine.connect() as conn:
-            row = conn.execute(select(aci_runs).where(
+            rows = conn.execute(select(aci_runs).where(
                 aci_runs.c.profile_key == profile_key,
                 aci_runs.c.mode == mode,
                 aci_runs.c.config_hash == config_hash,
                 aci_runs.c.expires_at > now).order_by(
-                aci_runs.c.started_at.desc())).mappings().first()
-        if not row:
-            return None
-        return self._load_run(dict(row))
+                aci_runs.c.started_at.desc()).limit(10)).mappings().all()
+            for row in rows:
+                # Run interrompido (quota/auth/falha) NÃO é cache: rerun
+                # comum deve tentar de novo, não devolver o erro por 30d.
+                if row["status"] in ("stopped_quota", "stopped_auth",
+                                     "failed"):
+                    continue
+                states = [r[0] for r in conn.execute(
+                    select(aci_video_results.c.state).where(
+                        aci_video_results.c.run_id == row["id"])).all()]
+                if any(s in ("quota_stopped", "not_attempted")
+                       for s in states):
+                    continue
+                return self._load_run(dict(row))
+        return None
 
     def _load_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
         with self.store.engine.connect() as conn:
@@ -1632,19 +1674,25 @@ def top_demand_for_video(engine: Engine, profile_key: str, video_id: str,
 
     Somente leitura; retorna None se não há mineração live vigente."""
     now = _aware(now) or datetime.now(timezone.utc)
-    upgrade(engine)
+    from sqlalchemy import inspect as _inspect
+    if not _inspect(engine).has_table("aci_runs"):
+        return None  # leitura não cria tabela; migration é do upgrade
     with engine.connect() as conn:
-        run = conn.execute(select(aci_runs).where(
+        runs = conn.execute(select(aci_runs).where(
             aci_runs.c.profile_key == profile_key,
             aci_runs.c.mode == "live",
             aci_runs.c.expires_at > now).order_by(
-            aci_runs.c.started_at.desc())).mappings().first()
-        if not run:
-            return None
-        rows = conn.execute(select(aci_demands).where(
-            aci_demands.c.run_id == run["id"]).order_by(
-            aci_demands.c.demand_score.desc())).mappings().all()
-    for row in rows:
+            aci_runs.c.started_at.desc()).limit(10)).mappings().all()
+        rows = []
+        for run in runs:
+            # Última mineração pode ser de outro vídeo; procura nas
+            # recentes até achar demanda deste vídeo.
+            run_rows = conn.execute(select(aci_demands).where(
+                aci_demands.c.run_id == run["id"]).order_by(
+                aci_demands.c.demand_score.desc())).mappings().all()
+            for r in run_rows:
+                rows.append((run, r))
+    for run, row in rows:
         try:
             video_ids = json.loads(row.get("video_ids_json") or "[]")
         except (ValueError, TypeError):

@@ -584,3 +584,133 @@ def test_admin_panel_route_registered_with_admin_auth():
     assert "GET" in route.methods
     deps = [d.call for d in route.dependant.dependencies]
     assert cloud_hub_main.authenticate_admin in deps
+
+
+# ---------------------------------------------------------------------------
+# Regressões do code review PR #15
+# ---------------------------------------------------------------------------
+
+def test_review_score_components_capped_and_sum_to_score():
+    comments = [{"video_id": "v1", "intent": "tutorial_request",
+                 "theme": "claude", "likes": 5000, "published_at": NOW,
+                 "_author_key": str(i)} for i in range(300)]
+    scored = demand_score(comments, videos_collected=1, now=NOW)
+    assert scored["components"]["volume"] <= 25
+    assert scored["components"]["comment_likes"] <= 15
+    assert abs(sum(scored["components"].values())
+               - scored["score"]) < 0.05
+
+
+def test_review_spam_penalty_applies_and_caps_not_spam():
+    assert classify_comment(
+        "HOW DO I SET UP CLAUDE AGENTS STEP BY STEP PLEASE"
+    )["intent"] == "tutorial_request"
+    comments = []
+    for i in range(10):
+        comments.append({
+            "video_id": "v1", "intent": "tutorial_request",
+            "theme": "claude", "likes": 1, "published_at": NOW,
+            "text": f"how do i use claude step {i}", "is_spam": False,
+            "is_duplicate": False, "_author_key": str(i)})
+    for i in range(10):
+        classified = classify_comment(
+            "How do I use Claude? Check my channel https://spam.example")
+        comments.append({
+            "video_id": "v1", "intent": classified["intent"],
+            "theme": classified["theme"], "likes": 0, "published_at": NOW,
+            "text": "spam", "is_spam": True, "is_duplicate": False,
+            "_author_key": f"s{i}",
+            "_underlying_intent": classified["underlying_intent"]})
+    demands = build_demands(comments, videos_collected=1, now=NOW)
+    assert demands[0]["score_components"]["spam_duplicate_penalty"] < 0
+
+
+def test_review_openrouter_fallback_after_ollama_failure():
+    store, _ = make_store()
+    cfg = AudienceConfig(llm_max_calls=3, openrouter_max_calls=1)
+    svc = service(store, FakeYouTube(), cfg)
+    svc._ollama_complete = lambda p: (_ for _ in ()).throw(
+        RuntimeError("down"))
+    called = []
+    svc._openrouter_complete = lambda p: called.append(1) or json.dumps(
+        {"tutorial_request:claude": "Original Claude setup angle"})
+    demands = [{"cluster_key": "tutorial_request:claude",
+                "intent": "tutorial_request", "theme": "claude",
+                "comment_count": 5, "examples": ["how?"],
+                "suggested_angle": "x", "angle_source": "deterministic"}]
+    result = svc._llm_angles(demands, "AI business")
+    assert called and result["status"] == "ok"
+    assert result["provider"] == "openrouter"
+    assert demands[0]["angle_source"] == "openrouter"
+
+
+def test_review_stopped_run_not_served_from_cache():
+    store, _ = make_store()
+    seed_video(store)
+    err = FakeYouTube(errors={"ZzDRSxx3zgY": (
+        403, {"error": {"errors": [{"reason": "quotaExceeded"}]}})})
+    first = service(store, err).analyze(now=NOW)
+    assert first["status"] == "stopped_quota"
+    ok = FakeYouTube(pages={"ZzDRSxx3zgY": [SAMPLE]})
+    second = service(store, ok).analyze(now=NOW)
+    assert second["status"] == "completed"
+    assert second["cached"] is False
+    assert len(ok.calls) == 1
+
+
+def test_review_dry_run_does_not_persist_fixture():
+    store, engine = make_store()
+    result = service(store).analyze(dry_run=True, now=NOW)
+    assert result["demands"]
+    with engine.connect() as conn:
+        assert conn.execute(select(aci_runs)).all() == []
+        assert conn.execute(select(aci_comments)).all() == []
+
+
+def test_review_selection_revalidates_window_and_views():
+    store, _ = make_store()
+    profile = MonitoringProfile()
+    store.upsert_profile(profile, NOW)
+    store.upsert_video("run-1", profile, "US", {
+        "video_id": "oldVideo123", "title": "Old", "channel_id": "UCx",
+        "channel_title": "C", "published_at": NOW - timedelta(days=200),
+        "views": 500, "likes": 10, "comments": 5,
+        "duration_seconds": 600, "declared_language": "en",
+        "url": "https://www.youtube.com/watch?v=oldVideo123",
+        "thumbnail_url": None, "query_keyword": "AI business",
+        "eligible": True, "reasons": [], "score": 99.0,
+        "score_components": {}, "suspicious_low_engagement": False}, NOW)
+    with pytest.raises(AudienceBlocked):
+        service(store).select_references("us_aibusinessus", now=NOW)
+    with pytest.raises(AudienceBlocked, match="inelegível ou vencido"):
+        service(store).select_references(
+            "us_aibusinessus", video_id="oldVideo123", now=NOW)
+
+
+def test_review_pagination_no_progress_stops():
+    store, _ = make_store()
+    seed_video(store)
+    class Loop:
+        def __init__(self):
+            self.calls = 0
+        def __call__(self, url, params):
+            self.calls += 1
+            return 200, {"items": [comment_item(
+                "c1", "How do I set up Claude step by step?", 10)],
+                "nextPageToken": "same"}
+    loop = Loop()
+    cfg = AudienceConfig(llm_max_calls=0, comments_per_video=200)
+    result = service(store, loop, cfg).analyze(now=NOW)
+    assert loop.calls <= 2
+    assert result["quota_units"] <= 2
+    assert result["videos"][0]["state"] == "collected"
+
+
+def test_review_llm_angle_html_and_link_rejected():
+    demands = [{"cluster_key": "tutorial_request:claude",
+                "examples": ["how do i"]}]
+    angles = AudienceCommentIntelligence._parse_angles(json.dumps({
+        "tutorial_request:claude":
+            "<script>alert(1)</script> [click](https://evil.example) now"}),
+        demands)
+    assert angles == {}
