@@ -1158,3 +1158,122 @@ def test_upgrade_adds_columns_to_sprint3_schema(tmp_path):
     with engine.connect() as conn:
         assert conn.execute(select(aci_runs.c.id)).first()[0] == "run-old"
     upgrade(engine)  # idempotente
+
+
+# ---------------------------------------------------------------------------
+# Review PR #16: held-out (frases diferentes das regras/eval) + regressões
+# ---------------------------------------------------------------------------
+
+HELD_OUT_CASES = [
+    ("Great video, but can you show exactly how you set up the skill?",
+     "tutorial_request", None),
+    ("¿Puedes hacer un tutorial paso a paso de Claude? ¡Gracias!",
+     "tutorial_request", "claude"),
+    ("Kannst du bitte eine Anleitung für Claude Agenten machen?",
+     "tutorial_request", None),
+    ("Tu peux faire un tutoriel pas à pas sur les agents Claude ?",
+     "tutorial_request", None),
+    ("This is not a tutorial, it's just an ad for Higgsfield, right?",
+     "objection_skepticism", "transparency_ethics"),
+    ("Not transparent at all. He never disclosed the Higgsfield "
+     "sponsorship.", "objection_skepticism", "transparency_ethics"),
+    ("Ele nunca falou quanto custou, isso é propaganda escondida",
+     "objection_skepticism", "transparency_ethics"),
+    ("I made my first sale yesterday using this workflow, thank you!",
+     "result_report", None),
+    ("Where do I download the template you mentioned?",
+     "tool_link_request", None),
+    ("Tutorial?", "other", None),
+    ("link?", "other", None),
+    ("why", "other", None),
+    ("Part 2?", "part2_request", None),
+    ("Is Claude worth paying for if I have no money?",
+     "unanswered_question", "cost_pricing"),
+    ("Amazing tutorial! I finally understand agents now.",
+     "generic_praise", None),
+    ("PLEASE MAKE A TUTORIAL ON CLAUDE SKILLS!!!",
+     "tutorial_request", None),
+]
+
+
+def test_review_held_out_classifier_cases():
+    for text, intent, theme in HELD_OUT_CASES:
+        result = classify_comment(text)
+        assert result["intent"] == intent, (text, result)
+        if theme:
+            assert result["theme"] == theme, (text, result)
+
+
+def test_review_llm_provider_failure_not_retried_per_batch():
+    # Provedor que falha (timeout) não é retentado lote a lote.
+    store, _ = make_store()
+    seed_video(store)
+    many = [comment_item(f"m{i}", f"Random thought number {i} about stuff",
+                         10 + i, author=f"U{i}", channel=f"UC{i}")
+            for i in range(35)]
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [many]})
+    llm = BatchLLM(fail=True)
+    cfg = AudienceConfig(llm_max_calls=6, llm_batch_size=10)
+    result = service(store, fake, cfg, llm=llm).analyze(now=NOW)
+    assert llm.calls == 1
+    assert result["llm_status"] == "unavailable"
+    assert result["partial"] is True
+
+
+def test_review_llm_garbage_json_does_not_burn_cap():
+    store, _ = make_store()
+    seed_video(store)
+    many = [comment_item(f"m{i}", f"Random thought number {i} about stuff",
+                         10 + i, author=f"U{i}", channel=f"UC{i}")
+            for i in range(35)]
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [many]})
+    llm = BatchLLM(garbage=True)
+    cfg = AudienceConfig(llm_max_calls=6, llm_batch_size=10)
+    result = service(store, fake, cfg, llm=llm).analyze(now=NOW)
+    assert llm.calls == 1
+    assert result["partial"] is True
+    assert result["llm_status"] in ("unavailable", "partial")
+
+
+def test_review_parse_classifications_adversarial():
+    parse = AudienceCommentIntelligence._parse_classifications
+    # Texto ao redor do JSON e chaves depois não quebram o parse.
+    ok = parse('here: {"results":[{"i":0,"intent":"other",'
+               '"theme":"general","confidence":0.9}]} done {extra}', 2)
+    assert ok == {0: ("other", "general", 0.9)}
+    # Bool não é índice/confiança; duplicado mantém o primeiro; NaN fora.
+    bad = parse(json.dumps({"results": [
+        {"i": True, "intent": "other", "theme": "general",
+         "confidence": 0.9},
+        {"i": 0, "intent": "other", "theme": "general",
+         "confidence": True},
+        {"i": 1, "intent": "other", "theme": "general",
+         "confidence": 0.9},
+        {"i": 1, "intent": "tutorial_request", "theme": "general",
+         "confidence": 0.99},
+    ]}), 2)
+    assert bad == {1: ("other", "general", 0.9)}
+
+
+def test_review_reclassify_rejects_reclassify_source():
+    store, _ = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [REALISH]})
+    svc = service(store, fake)
+    svc.analyze(now=NOW)
+    again = svc.reclassify(now=NOW)
+    with pytest.raises(AudienceBlocked):
+        svc.reclassify(now=NOW, run_id=again["id"], force=True)
+
+
+def test_review_analyze_recollects_when_collection_config_changes():
+    store, _ = make_store()
+    seed_video(store)
+    fake = FakeYouTube(pages={"ZzDRSxx3zgY": [REALISH]})
+    service(store, fake).analyze(now=NOW)
+    assert len(fake.calls) == 1
+    # Pedir mais comentários por vídeo não pode reusar a amostra antiga.
+    cfg = AudienceConfig(comments_per_video=500)
+    result = service(store, fake, cfg).analyze(now=NOW)
+    assert result["run_kind"] == "collect"
+    assert len(fake.calls) > 1

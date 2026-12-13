@@ -386,7 +386,9 @@ _THEMES: List[Tuple[str, Tuple[str, ...]]] = [
         "fake person", "fake people", "fake character", "fake influencer",
         "ai influencer", "ai slop", "slop", "not transparent",
         "transparency", "transparent about", "promo video", "hidden ad",
-        "undisclosed", "sponsored", "moral", "ethical", "unethical",
+        "undisclosed", "sponsored", "sponsorship", "hidden sponsorship",
+        "just an ad", "propaganda escondida", "versteckte werbung",
+        "moral", "ethical", "unethical",
         "ethics", "scam", "clickbait", "misleading", "deceptive",
         "golpe", "transparencia", "etica", "estafa", "arnaque", "betrug")),
     ("cost_pricing", (
@@ -438,7 +440,8 @@ ALLOWED_INTENTS = {
 def _theme_scores(folded: str) -> List[Tuple[str, int]]:
     scores = []
     for theme, words in _THEMES:
-        weight = 2 if theme in ("claude", "chatgpt", "ai_video_tools") else 1
+        weight = 2 if theme in ("claude", "chatgpt", "ai_video_tools",
+                                "transparency_ethics", "cost_pricing") else 1
         # Fronteira de palavra: 'agent' não conta de novo dentro de
         # 'agents' (substring inflava skills_agents sobre Claude).
         hits = weight * sum(1 for w in words
@@ -493,7 +496,7 @@ def spam_reason(text: str) -> Optional[str]:
 _TOOL_PATTERNS = (
     r"\b(link|url)\b.*\b(please|pls|share|drop|send)\b",
     r"\b(share|drop|send|post|link)\b.*\b(link|url|video)\b",
-    r"\b(where (can i|to) (find|get|download)|what (tool|app|software|"
+    r"\b(where (can i|do i|to) (find|get|download)|what (tool|app|software|"
     r"platform|model)|which (tool|app|software|platform|model)|"
     r"name of the (tool|app|software))\b",
     r"\b(qual (ferramenta|site|app)|manda o link|link por favor)\b",
@@ -517,15 +520,19 @@ _OBJECTION_PATTERNS = (
     r"misleading|nobody (actually|really)|in reality|realistically|"
     r"skeptical|i doubt|prove it|not transparent|promo video|"
     r"hidden ad|undisclosed|unethical|how can this be moral|"
+    r"just an ad|hidden sponsorship|never disclosed|"
     r"fake (person|people|character|influencer)|paying fake|"
     r"why would anyone pay|does it actually work|fake sales)\b",
-    r"\b(golpe|mentira|nao funciona|perda de tempo|engana|falso)\b",
+    r"\b(golpe|mentira|nao funciona|perda de tempo|engana|falso|"
+    r"propaganda escondida|publicidade escondida)\b",
     r"\b(estafa|no funciona|engano|falso)\b",
     r"\b(arnaque|ne marche pas|mensonge|faux)\b",
-    r"\b(betrug|funktioniert nicht|lugt|fake)\b",
+    r"\b(betrug|funktioniert nicht|lugt|fake|versteckte werbung)\b",
 )
 _TUTORIAL_REQUEST_PATTERNS = (
     r"\b(please (make|do|show|create)|make a tutorial|tutorial please|"
+    r"(can|could|would) you (show|make|do|create|explain|teach)|"
+    r"show (exactly|step by step) how|"
     r"any tutorial|show (us|me) how|teach (us|me)|walkthrough|"
     r"full breakdown|step by step (tutorial|guide|please)|"
     r"without skipping|from zero|from scratch tutorial)\b",
@@ -533,15 +540,18 @@ _TUTORIAL_REQUEST_PATTERNS = (
     r"automate|do|get|sell|grow))\b",
     r"\b(como (fazer|usar|criar|comecar)|passo a passo|ensina|"
     r"explica como|tutorial por favor)\b",
-    r"\b(cómo|como) (hacer|usar|crear)\b|\bpaso a paso\b",
-    r"\b(comment (faire|utiliser|creer)|tutoriel|pas a pas)\b",
+    r"\b(como) (hacer|usar|crear)\b|\bpaso a paso\b|"
+    r"\bpuedes (hacer|mostrar|explicar|ensenar)\b",
+    r"\b(comment (faire|utiliser|creer)|tutoriel|pas a pas|"
+    r"pouvez[- ]vous (faire|montrer|expliquer))\b",
     r"\b(wie (macht|kann|geht|richtet)|anleitung|schritt fur schritt)\b",
 )
 _TUTORIAL_MENTION = re.compile(
     r"\b(tutorial|step by step|step-by-step|guide|breakdown)\b")
 _REQUEST_MARKERS = re.compile(
     r"\b(please|pls|can you|could you|would you|make|show|teach|"
-    r"how do i|how can i|any tutorial|por favor|bitte|svp)\b")
+    r"how do i|how can i|any tutorial|por favor|bitte|svp|"
+    r"puedes|pode|pouvez|kannst du)\b")
 _PRAISE_PATTERNS = (
     r"\b(great (video|breakdown|content)|amazing|awesome|love this|"
     r"thank you|thanks|excellent|brilliant|fantastic|well done|"
@@ -637,7 +647,7 @@ def classify_comment(text: str) -> Dict[str, Any]:
     if _any(_COMPLAINT_PATTERNS):
         scores[INTENT_COMPLAINT] = 0.85
         signals.append("complaint")
-    if praise and not has_request:
+    if praise and not has_request and INTENT_RESULT not in scores:
         # Elogio sem pedido vence menção a tutorial/passo a passo.
         scores[INTENT_PRAISE] = 0.9
         scores.pop(INTENT_TUTORIAL, None)
@@ -645,6 +655,13 @@ def classify_comment(text: str) -> Dict[str, Any]:
     elif praise:
         scores[INTENT_PRAISE] = 0.55
         signals.append("praise_weak")
+    # Pergunta de uma/duas palavras sem sinal forte é junk/ambígua,
+    # não demanda ("Tutorial?", "link?", "why"): vai p/ other/LLM.
+    if len(folded.split()) <= 2 and not any(
+            k in scores for k in (INTENT_TOOL, INTENT_PART2,
+                                  INTENT_OBJECTION, INTENT_TUTORIAL)):
+        scores = {INTENT_OTHER: 0.4}
+        signals.append("short_junk")
     if is_question and INTENT_OTHER not in scores:
         # Pergunta real: dúvida com conteúdo, não junk nem só elogio.
         scores.setdefault(INTENT_QUESTION, 0.75)
@@ -1406,6 +1423,10 @@ class AudienceCommentIntelligence:
             except Exception as exc:
                 budget["failures"] += 1
                 budget["errors"].append(f"{name}: {type(exc).__name__}")
+                # Provedor que falhou (timeout/fora do ar) não é
+                # retentado a cada lote: repetiria o desperdício de
+                # ~5 min da coleta real. Fallback segue p/ o próximo.
+                budget["unavailable"].add(name)
                 continue
             budget["successes"] += 1
             budget["provider"], budget["model"] = name, model
@@ -1468,7 +1489,10 @@ class AudienceCommentIntelligence:
                 budget["failures"] += 1
                 budget["errors"].append(f"{name}: JSON de classificação "
                                          "inválido")
-                continue
+                # JSON inválido tende a repetir: não queima o teto
+                # lote a lote com o mesmo provedor.
+                budget["unavailable"].add(name)
+                break
             for idx, (intent, theme, confidence) in parsed.items():
                 comment = batch[idx]
                 if confidence < 0.6:
@@ -1486,11 +1510,11 @@ class AudienceCommentIntelligence:
                                ) -> Dict[int, Tuple[str, str, float]]:
         if not isinstance(text, str):
             return {}
-        match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-        if not match:
+        start = text.find("{")
+        if start < 0:
             return {}
         try:
-            data = json.loads(match.group(0))
+            data, _ = json.JSONDecoder().raw_decode(text[start:])
         except ValueError:
             return {}
         rows = data.get("results") if isinstance(data, dict) else None
@@ -1502,13 +1526,18 @@ class AudienceCommentIntelligence:
                 continue
             idx = row.get("i")
             intent, theme = row.get("intent"), row.get("theme")
-            if not isinstance(idx, int) or not 0 <= idx < batch_len:
+            if isinstance(idx, bool) or not isinstance(idx, int) \
+                    or not 0 <= idx < batch_len or idx in out:
                 continue
             if intent not in ALLOWED_INTENTS or theme not in ALLOWED_THEMES:
+                continue
+            if isinstance(row.get("confidence"), bool):
                 continue
             try:
                 confidence = float(row.get("confidence"))
             except (TypeError, ValueError):
+                continue
+            if confidence != confidence:  # NaN não é confiança
                 continue
             out[idx] = (intent, theme,
                         round(max(0.0, min(1.0, confidence)), 2))
@@ -1550,11 +1579,11 @@ class AudienceCommentIntelligence:
                       ) -> Dict[str, str]:
         if not isinstance(text, str):
             return {}
-        match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-        if not match:
+        start = text.find("{")
+        if start < 0:
             return {}
         try:
-            data = json.loads(match.group(0))
+            data, _ = json.JSONDecoder().raw_decode(text[start:])
         except ValueError:
             return {}
         if not isinstance(data, dict):
@@ -1592,8 +1621,7 @@ class AudienceCommentIntelligence:
         models = [str(m.get("name") or "") for m in
                   (health.json().get("models") or []) if isinstance(m, dict)]
         wanted = self.config.ollama_model
-        if models and wanted not in models and \
-                f"{wanted}:latest" not in models:
+        if wanted not in models and f"{wanted}:latest" not in models:
             raise RuntimeError(
                 f"modelo {wanted} não instalado no Ollama "
                 f"(disponíveis: {', '.join(models[:8])}); rode "
@@ -1849,6 +1877,12 @@ class AudienceCommentIntelligence:
                         f"run {run_id} não encontrada no perfil "
                         f"{profile_key}")
                 source = dict(row)
+                if (source.get("run_kind") or "collect") != "collect" or \
+                        source["status"] in ("stopped_quota",
+                                             "stopped_auth", "failed"):
+                    raise AudienceBlocked(
+                        "run indicada não é uma coleta original válida "
+                        "para reclassificar (reclassificação/interrompida)")
             else:
                 rows = conn.execute(select(aci_runs).where(
                     aci_runs.c.profile_key == profile_key,
@@ -2175,8 +2209,31 @@ class AudienceCommentIntelligence:
                 stored_ids = json.loads(row.get("video_ids_json") or "[]")
             except (ValueError, TypeError):
                 continue
-            if stored_ids == list(video_ids):
-                return row["id"]
+            if stored_ids != list(video_ids):
+                continue
+            # Só reusa se os parâmetros de COLETA são os mesmos: pedir
+            # mais comentários/outra ordem exige recoletar, não
+            # reclassificar a amostra antiga fingindo config nova.
+            try:
+                stored_cfg = json.loads(row.get("config_json") or "{}")
+            except (ValueError, TypeError):
+                stored_cfg = {}
+            if not isinstance(stored_cfg, dict):
+                continue
+            collect_keys = ("top_videos", "comments_per_video", "order",
+                            "include_replies", "max_reply_calls_per_run")
+            current = self.config.public_dict()
+            if any(stored_cfg.get(k) != current.get(k)
+                   for k in collect_keys if k in stored_cfg):
+                continue
+            with self.store.engine.connect() as conn:
+                states = [r[0] for r in conn.execute(
+                    select(aci_video_results.c.state).where(
+                        aci_video_results.c.run_id == row["id"])).all()]
+            if any(st in ("quota_stopped", "not_attempted")
+                   for st in states):
+                continue
+            return row["id"]
         return None
 
     def _load_run(self, run: Dict[str, Any]) -> Dict[str, Any]:
