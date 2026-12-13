@@ -50,7 +50,7 @@ na Sprint 5, definir teto de custo e modelos preferidos.
 | Janela | últimos 90 dias, borda inclusiva: `publicado >= agora-90d` |
 | Views | estritamente `> 1.000.000` (1.000.000 exato é inelegível) |
 | Elegíveis | até 20/país/execução |
-| Keywords de busca | `AI business`, `AI tools`, `AI automation` (só primárias vão ao `search.list`; secundárias servem ao filtro de nicho) |
+| Keywords de busca | `AI business`, `make money with AI`, `AI agents business`, `AI side hustle`, `AI automation business`, `Claude AI business` (só primárias vão ao `search.list`; secundárias servem ao filtro de nicho). Default v2 da correção 2026-12-12; ver abaixo |
 | Frequência | 24h (config; agendamento automático fora do escopo) |
 | Orçamento | execução: 18 `search.list` + 100 unidades dos demais métodos; dia: 30 buscas + 1.000 unidades (bem abaixo do teto de 100 buscas/dia/projeto; `search.list` tem bucket próprio e não consome unidades) |
 
@@ -60,17 +60,30 @@ Os outros 3 canais (`@KIBusiness-AL`, `@NegociosconIA-ES`,
 
 ## Como funciona
 
-1. Por país-alvo e keyword primária: `search.list` oficial com
+1. Alocação de keywords dentro do orçamento: as 18 buscas da execução
+   são divididas igualmente entre os países (6/país) e cada país roda
+   1 página de cada keyword planejada antes de qualquer 2ª página
+   (rodadas intercaladas; diversidade antes de profundidade). Keywords
+   são deduplicadas (case/espaço-insensível) e a mesma query nunca roda
+   duas vezes no mesmo país/execução. Se há mais keywords que
+   slots/país, uma janela rotativa persistida (`gvs_state`, cursor por
+   perfil) cobre o conjunto ao longo das execuções sem repetir keyword
+   antes de cobrir todas; a rotação só avança se algum país foi varrido.
+   Por país-alvo e keyword: `search.list` oficial com
    `publishedAfter=agora-90d`, `regionCode=<país-alvo>`,
-   `relevanceLanguage=en`, `order=viewCount`, paginação até
-   `max_pages_per_keyword` (2) e teto de candidatos (100/país).
+   `relevanceLanguage=en`, `order=viewCount`, teto de candidatos
+   300/país (6 keywords x 50). Trade-off: 50 candidatos/keyword/país
+   (sem 2ª página no default) em troca de cobertura de subnichos;
+   `videos.list` fica em até ~18 unidades/execução, dentro do orçamento.
 2. `videos.list` (lotes de 50) para `statistics/contentDetails/snippet`.
 3. Filtro duro local: janela, views `>1M`, compatibilidade de nicho
    (keyword/nicho/subnicho em título/descrição/tags, sem termos
    excluídos) e idioma declarado quando presente.
 4. Score de potencial editorial explicável (0–100): views (log) 40 +
    velocidade proxy views/dia 30 + engajamento 15 + recência 10 +
-   match de nicho 5; componentes persistidos. Não é Audience Demand.
+   match de nicho 5, com teto de sanidade de engajamento (abaixo);
+   componentes persistidos, incluindo `engagement_sanity_penalty`
+   (<=0), somando o score final. Não é Audience Demand.
 5. Proveniência registrada: país-**alvo** da busca (a API não fornece
    país de origem; `regionCode` = pode ser assistido naquele país),
    idioma declarado, canal de origem (id/nome), datas, views/likes/
@@ -79,6 +92,60 @@ Os outros 3 canais (`@KIBusiness-AL`, `@NegociosconIA-ES`,
    limiar, queries, candidatos avaliados, motivo) **sem baixar o limiar**.
 
 Sem scraping, sem download de vídeo/transcrição de terceiros.
+
+## Correção score/keywords (2026-12-12, pós-1ª execução live)
+
+A 1ª execução live revelou dois problemas: (1) a query `AI business`
+rodava duas vezes por país — a 1ª keyword consumia as 2 páginas e o
+teto de 100 candidatos, e as demais keywords nunca rodavam; (2) o score
+premiava views/velocidade e quase ignorava engajamento, ranqueando alto
+vídeos com engajamento quase zero (provável view promovida/comprada).
+
+### Sanidade de engajamento
+
+Faixas calibradas nos dados reais da execução (legítimos com
+likes/views de ~0,8–1,7%: Mark Tilbury 1,58% e 1,71%, Jay E 1,09%;
+suspeitos com <=0,011%: 10,5M views/1.173 likes, 1,67M/1 like,
+2,69M/121 likes):
+
+| likes/views | Classificação | Efeito |
+|---|---|---|
+| `< 0,1%` | forte — `suspicious_low_engagement` | teto de score 35 (30 se duração <=60s) |
+| `0,1–0,3%` | moderado — `low_engagement` | teto de score 55 |
+| `>= 0,3%` | ok | sem ajuste |
+
+- Vídeo anômalo **continua elegível** (filtro duro 90d/>1M intacto), mas
+  é sinalizado (`engagement_flag`, motivo e ratios persistidos e
+  visíveis no painel/JSON) e rebaixado pelo teto — nunca excluído ou
+  apagado silenciosamente.
+- Comentários quase zero (`comments/views < 0,01%`; legítimos
+  observados >=0,03%) corroboram: faixa moderada sobe para forte.
+  Comentários null/desativados sozinhos não condenam.
+- Likes ocultos/ausentes = sanidade desconhecida: sem flag, sem
+  penalidade, sem inventar zero. Likes=0 com >1M views é evidência.
+  Estatística malformada (negativa, bool, NaN) também é desconhecido,
+  nunca evidência nem componente negativo de score.
+- Comentários altos (`comments/views >= 0,1%`) atenuam: vídeo polêmico
+  legítimo com poucos likes e muita conversa não é esmagado — faixa
+  moderada é limpa e forte cai para moderada. View comprada não gera
+  conversa (suspeitos observados <=0,0009% comments/views).
+- Duração curta só reforça o motivo de um sinal existente; Short com
+  engajamento normal não é punido.
+- `--rescore` reaplica a sanidade sobre os componentes base já
+  persistidos, sem chamada à API (quota zero); snapshots históricos
+  são preservados como coletados.
+
+### Keywords diversas
+
+Default v2 com 6 keywords primárias diversas (acima), alocação
+6 keywords x 3 países x 1 página = 18 buscas (orçamento da execução,
+teto diário 30 intacto), dedup de keywords (case/espaço/acento),
+rotação persistida quando há mais keywords que slots/país (só avança
+com todos os países varridos sem erro; falha parcial não pula keyword)
+e proveniência pela 1ª keyword que
+encontrou o vídeo (achado por duas keywords não duplica). O seed
+atualiza o perfil US salvo somente se ele ainda for exatamente o
+default antigo v1; customização nunca é sobrescrita.
 
 ## Quota, cache e retenção
 
@@ -100,7 +167,9 @@ Sem scraping, sem download de vídeo/transcrição de terceiros.
   baixar as regras duras (janela >90d, limiar <1.000.000, >20
   elegíveis/país, teto diário de busca >100, retenção >30d são
   recusados). Perfil inativo não coleta sem opt-in explícito.
-  `--seed-profiles` semeia defaults sem sobrescrever customizações.
+  `--seed-profiles` semeia defaults sem sobrescrever customizações —
+  única exceção: perfil US ainda idêntico ao default antigo v1 (nunca
+  customizado) é atualizado para o default v2.
 - Dry-run usa fixtures e **não grava** vídeos/ausências/perfil nem
   expurga dados reais; só registra a execução (`mode=dry_run`), que o
   painel ignora. Fixture nunca aparece no ranking.
@@ -109,7 +178,7 @@ Sem scraping, sem download de vídeo/transcrição de terceiros.
 
 Tabelas novas aditivas `gvs_profiles`, `gvs_runs`,
 `gvs_country_results`, `gvs_videos`, `gvs_snapshots`,
-`gvs_quota_ledger`, `gvs_api_cache` (índices + uniques de
+`gvs_quota_ledger`, `gvs_api_cache`, `gvs_state` (índices + uniques de
 idempotência). Migration reversível: `upgrade(engine)` /
 `downgrade(engine)` em `global_viral_scout.py`, ligadas ao
 `migrate_db.migrate()/downgrade()` existentes. Nenhuma tabela existente
@@ -130,7 +199,14 @@ python -m cloud_hub.global_viral_scout --panel-json
 python -m cloud_hub.global_viral_scout --purge-expired
 
 # Live (usa DATABASE_URL do ambiente ou --db-url; exige YOUTUBE_API_KEY):
+# ATENÇÃO: --seed-profiles sozinho já dispara a execução live na sequência.
 python -m cloud_hub.global_viral_scout --seed-profiles
+
+# Reavaliar score/flag dos vídeos já coletados SEM API/quota (aplica a
+# correção de sanidade ao ranking atual; --seed-profiles aqui só atualiza
+# o default antigo, NÃO dispara live porque --rescore retorna antes):
+python -m cloud_hub.global_viral_scout --seed-profiles --rescore
+python -m cloud_hub.global_viral_scout --panel-json
 ```
 
 Leitura pública via API key **não exige OAuth** nem reautorização dos
@@ -146,8 +222,13 @@ chama API, teto diário, `quotaExceeded`, auth, retry contando quota,
 concorrência no ledger), paginação/tetos duros, migration up/down,
 retenção 30d, dry-run sem quota real e sem poluir ranking/painel,
 validação de perfil, payload malformado, cache entre execuções, erro
-parcial por país e escape XSS do template. Fixtures sintéticas;
-nenhuma chamada real nos testes.
+parcial por país e escape XSS do template. Correção 2026-12-12: os 6
+exemplos reais da 1ª execução live (legítimos acima dos suspeitos),
+bordas das faixas de likes/views, likes ausentes, comentários null,
+Short legítimo, dedup/alocação/rotação de keywords dentro de 18 buscas,
+seed atualizando default antigo sem tocar customização, rescore sem API
+e migration de colunas em banco antigo. Fixtures sintéticas; nenhuma
+chamada real nos testes.
 
 ## Critério de aceite
 
@@ -157,9 +238,13 @@ modo sombra sem produção/publicação automática.
 
 ## Pendências de Derik
 
-1. Confirmar países-alvo (default US/GB/CA) e keywords/nicho do perfil US.
-2. Confirmar `YOUTUBE_API_KEY`/quota do projeto para a primeira execução
-   live (validação live depende disso; testes/dry-run não gastam quota).
+1. Países US/GB/CA, keywords e chave confirmados em 11/12/2026; 1ª
+   execução live feita em 12/12/2026 (6 buscas; elegíveis US 13/GB 15/
+   CA 14, quase os mesmos vídeos nos 3 países).
+2. Após o merge da correção score/keywords: `git pull` local e
+   `python -m cloud_hub.global_viral_scout --seed-profiles --rescore`
+   (quota zero) para o ranking atual refletir flag/teto; a próxima
+   execução live já usa as keywords diversas.
 3. Sprint 5 (futuro): teto de custo e modelos preferidos do OpenRouter/
    Ollama. Reautorização OAuth dos canais segue necessária só para
    publicação/analytics, não para este Scout.

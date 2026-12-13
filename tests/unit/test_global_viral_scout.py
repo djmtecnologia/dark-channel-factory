@@ -9,8 +9,9 @@ from sqlalchemy import create_engine, inspect, select
 
 from cloud_hub.global_viral_scout import (
     GlobalViralScout, MonitoringProfile, ScoutStore, downgrade,
-    evaluate_video, fixture_transport, gvs_country_results, gvs_quota_ledger,
-    gvs_snapshots, gvs_videos, upgrade,
+    engagement_sanity, evaluate_video, fixture_transport,
+    gvs_country_results, gvs_quota_ledger, gvs_snapshots, gvs_videos,
+    legacy_default_us_profile, main, upgrade,
 )
 
 NOW = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
@@ -309,7 +310,11 @@ def test_score_e_proveniencia():
     import json
     components = json.loads(row["score_components_json"])
     assert set(components) == {"views_log", "velocity_proxy", "engagement",
-                               "recency", "niche_match"}
+                               "recency", "niche_match",
+                               "engagement_sanity_penalty"}
+    assert components["engagement_sanity_penalty"] == 0  # legítimo: sem teto
+    assert row["engagement_flag"] is None
+    assert not row["suspicious_low_engagement"]
 
 
 # --- Regressões do code review do PR #11 ---
@@ -482,3 +487,362 @@ def test_review_template_escape_xss_e_cli():
     empty = dict(panel, ranking={})
     html_empty = env.get_template("global_viral_scout.html").render(panel=empty)
     assert "python -m cloud_hub.global_viral_scout --dry-run" in html_empty
+
+
+# --- Correção score/keywords (1ª execução live 2026-12-12) ---
+
+# Exemplos reais da execução live: legítimos ~1,1–1,7% likes/views;
+# suspeitos <=0,011% (provável view promovida/comprada).
+REAL_EXAMPLES = [
+    # (id, título, views, likes, comments, dias, duração, suspeito?)
+    ("tilburyClaude", "I Started Again From Scratch Only Following Claude's Advice",
+     3_940_154, "62429", "5045", 25, "PT27M30S", False),
+    ("tilburyLazy", "I Tried The LAZIEST Way to Make Money With AI",
+     11_633_071, "198888", "14794", 81, "PT33M19S", False),
+    ("jayAnthropic", "Anthropic's Engineers Stopped Building AI Agents",
+     1_535_827, "16818", "458", 18, "PT16M34S", False),
+    ("lipskyX", "Starting a Solo AI Business Using The New X Subscription",
+     10_546_701, "1173", "89", 43, "PT16M39S", True),
+    ("aiJourney", "Dmitry Chernyshenko: AI Agents Are Changing How Business Grows",
+     1_671_944, "1", "0", 13, "PT29S", True),
+    ("bizInsider", "How AI Agents Are Changing Business Decision-Making",
+     2_687_938, "121", None, 78, "PT4M3S", True),
+]
+
+
+def _real_item(spec):
+    vid, title, views, likes, comments, days, duration, _ = spec
+    it = item(vid, title, views, days, likes=likes, comments=comments)
+    it["contentDetails"]["duration"] = duration
+    return it
+
+
+def test_fix_exemplos_reais_legitimos_acima_dos_suspeitos():
+    evaluated = [evaluate_video(profile(), _real_item(s), "AI business", NOW)
+                 for s in REAL_EXAMPLES]
+    by_id = {v["video_id"]: v for v in evaluated}
+    for spec in REAL_EXAMPLES:
+        v = by_id[spec[0]]
+        assert v["eligible"]  # suspeito continua elegível, só sinalizado
+        if spec[7]:
+            assert v["suspicious_low_engagement"]
+            assert v["engagement_flag"] == "suspicious_low_engagement"
+            assert v["engagement_flag_reason"]
+            assert v["score"] <= 35
+            assert v["score_components"]["engagement_sanity_penalty"] < 0
+        else:
+            assert v["engagement_flag"] is None
+            assert v["score_components"]["engagement_sanity_penalty"] == 0
+        # score explicável: componentes somam o score final
+        assert abs(sum(v["score_components"].values()) - v["score"]) < 0.01
+    ranking = sorted(evaluated, key=lambda v: -v["score"])
+    assert [v["video_id"] for v in ranking[:3]] == [
+        "tilburyClaude", "tilburyLazy", "jayAnthropic"]
+    assert all(v["suspicious_low_engagement"] for v in ranking[3:])
+    assert by_id["aiJourney"]["score"] <= 30  # curto + anômalo reforça
+
+
+def test_fix_bordas_faixas_engajamento():
+    views = 2_000_000
+    # comentários em 0,05% (nem corroboram nem resgatam) isolam a faixa
+    assert engagement_sanity(views, 1999, 1000)["level"] == "strong"    # 0,09995%
+    assert engagement_sanity(views, 2000, 1000)["level"] == "moderate"  # 0,1% exato
+    assert engagement_sanity(views, 5999, 1000)["level"] == "moderate"  # 0,29995%
+    assert engagement_sanity(views, 6000, 1000)["level"] == "ok"        # 0,3% exato
+    assert engagement_sanity(views, 0, 0)["level"] == "strong"           # likes=0 é evidência
+    # moderado + comentários quase zero corrobora -> forte
+    assert engagement_sanity(views, 4000, 10)["level"] == "strong"
+    # moderado + comentários normais fica moderado (teto 55)
+    s = engagement_sanity(views, 4000, 1000)
+    assert s["level"] == "moderate" and s["score_cap"] == 55
+    assert s["flag"] == "low_engagement"
+
+
+def test_fix_likes_ausentes_e_comentarios_null_nao_condenam():
+    sem_likes = item("v1", "AI business", 2_000_000, 10, likes=None)
+    v = evaluate_video(profile(), sem_likes, "AI business", NOW)
+    assert v["eligible"] and v["engagement_flag"] is None
+    assert v["engagement_sanity"]["level"] == "unknown"
+    assert v["score_components"]["engagement_sanity_penalty"] == 0
+    sem_comentarios = item("v2", "AI business", 2_000_000, 10,
+                           likes="50000", comments=None)
+    v2 = evaluate_video(profile(), sem_comentarios, "AI business", NOW)
+    assert v2["eligible"] and v2["engagement_flag"] is None
+
+
+def test_fix_short_legitimo_nao_punido():
+    short = item("v1", "AI business", 2_000_000, 10, likes="50000")
+    short["contentDetails"]["duration"] = "PT29S"
+    v = evaluate_video(profile(), short, "AI business", NOW)
+    assert v["eligible"] and v["engagement_flag"] is None
+    assert v["score_components"]["engagement_sanity_penalty"] == 0
+
+
+def test_fix_dedup_keywords():
+    p = profile(primary_keywords=["AI business", " ai  BUSINESS ",
+                                  "AI tools", "AI TOOLS"])
+    assert p.search_keywords() == ["AI business", "AI tools"]
+
+
+def test_fix_alocacao_default_18_buscas_sem_duplicar():
+    store, _ = make_store()
+    p = MonitoringProfile()  # default: 6 keywords, US/GB/CA, orçamento 18
+    assert len(p.search_keywords()) == 6
+    assert len(set(k.casefold() for k in p.search_keywords())) == 6
+    result = GlobalViralScout(store, transport=fixture_transport(NOW)).run(
+        p, now=NOW, mode="dry_run")
+    assert result["status"] == "completed"
+    assert result["quota_search_calls"] == 18  # 6 keywords x 3 países
+    assert result["search_slots_per_country"] == {"US": 6, "GB": 6, "CA": 6}
+    for country in ("US", "GB", "CA"):
+        queries = result["countries"][country]["queries"]
+        assert queries == result["keywords_planned"]  # diversas, sem repetir
+
+
+def test_fix_rotacao_keywords_cobre_conjunto():
+    store, _ = make_store()
+    seen = []
+
+    def transport(url, params):
+        if url.endswith("/search"):
+            seen.append(params["q"])
+            return 200, {"items": []}
+        return 200, {"items": []}
+
+    p = profile(target_countries=["US", "GB"], run_search_budget=4,
+                primary_keywords=["kw1", "kw2", "kw3", "kw4"])
+    scout = GlobalViralScout(store, transport=transport)
+    r1 = scout.run(p, now=NOW)
+    r2 = scout.run(p, now=NOW + timedelta(hours=7))   # após TTL do cache
+    r3 = scout.run(p, now=NOW + timedelta(hours=14))
+    assert r1["keywords_planned"] == ["kw1", "kw2"]
+    assert r2["keywords_planned"] == ["kw3", "kw4"]  # cobre sem repetir
+    assert r3["keywords_planned"] == ["kw1", "kw2"]  # só repete após cobrir
+    assert r1["quota_search_calls"] == r2["quota_search_calls"] == 4
+    assert seen == ["kw1", "kw2", "kw1", "kw2",
+                    "kw3", "kw4", "kw3", "kw4",
+                    "kw1", "kw2", "kw1", "kw2"]
+
+
+def test_fix_video_achado_por_duas_keywords_nao_duplica():
+    store, engine = make_store()
+    cat = {"v1": item("v1", "AI business tools", 2_000_000, 30)}
+
+    def transport(url, params):
+        if url.endswith("/search"):
+            return 200, {"items": [{"id": {"videoId": "v1"}}]}
+        return 200, {"items": [cat["v1"]]}
+
+    p = profile(primary_keywords=["AI business", "make money with AI"])
+    result = GlobalViralScout(store, transport=transport).run(p, now=NOW)
+    assert result["countries"]["US"]["candidates_found"] == 1
+    with engine.connect() as conn:
+        rows = conn.execute(select(gvs_videos)).mappings().all()
+    assert len(rows) == 1
+    assert rows[0]["query_keyword"] == "AI business"  # 1ª que encontrou
+
+
+def test_fix_seed_atualiza_default_antigo_mas_nao_customizacao():
+    store, _ = make_store()
+    store.upsert_profile(legacy_default_us_profile(), NOW)
+    store.seed_default_profiles(NOW)
+    loaded = store.get_profile("us_aibusinessus")
+    assert loaded.config_version == 2
+    assert loaded.search_keywords() == MonitoringProfile().search_keywords()
+    assert loaded.max_candidates_per_country == 300
+    # customização (qualquer diferença do default antigo) é preservada
+    store2, _ = make_store()
+    custom = legacy_default_us_profile()
+    custom.primary_keywords = ["keyword do Derik"]
+    store2.upsert_profile(custom, NOW)
+    store2.seed_default_profiles(NOW)
+    assert store2.get_profile("us_aibusinessus").primary_keywords == [
+        "keyword do Derik"]
+
+
+def test_fix_rescore_sem_api_rebaixa_suspeito():
+    store, engine = make_store()
+    cat = {s[0]: _real_item(s) for s in REAL_EXAMPLES}
+    GlobalViralScout(store, transport=transport_for(cat)).run(profile(), now=NOW)
+    # simula o estado pré-correção: suspeito no topo, sem flag
+    import json as _json
+    with engine.begin() as conn:
+        conn.execute(gvs_videos.update().where(
+            gvs_videos.c.video_id == "lipskyX").values(
+            score=76.8, suspicious_low_engagement=False, engagement_flag=None,
+            engagement_flag_reason=None, likes_ratio=None,
+            score_components_json=_json.dumps(
+                {"views_log": 40.0, "velocity_proxy": 30.0,
+                 "engagement": 0.04, "recency": 5.09, "niche_match": 1.67})))
+    usage_before = store.quota_usage(NOW)
+    out = store.rescore_profile("us_aibusinessus")
+    assert out["rescored"] == 6 and out["flagged"] == 3
+    assert store.quota_usage(NOW) == usage_before  # quota zero
+    ranking = store.ranking("us_aibusinessus")["US"]
+    assert ranking[0]["video_id"] == "tilburyClaude"
+    lipsky = [v for v in ranking if v["video_id"] == "lipskyX"][0]
+    assert lipsky["score"] <= 35 and lipsky["suspicious_low_engagement"]
+    assert lipsky["engagement_flag"] == "suspicious_low_engagement"
+    assert lipsky["eligible"]  # continua elegível e visível
+    panel = store.panel_data("us_aibusinessus", NOW)
+    assert panel["ranking"]["US"][0]["engagement_flag"] is None
+
+
+def test_fix_cli_seed_rescore_sem_live(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+    db = tmp_path / "gvs.db"
+    engine = create_engine(f"sqlite:///{db}")
+    store = ScoutStore(engine)
+    store.upsert_profile(legacy_default_us_profile(), NOW)
+    cat = {s[0]: _real_item(s) for s in REAL_EXAMPLES[:4]}
+    GlobalViralScout(store, transport=transport_for(cat)).run(
+        legacy_default_us_profile(), now=NOW)
+    # --seed-profiles --rescore: atualiza default antigo e reavalia,
+    # sem chave e sem disparar execução live
+    rc = main(["--db-url", f"sqlite:///{db}", "--seed-profiles", "--rescore"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert '"quota_search_calls": 0' in out
+    loaded = store.get_profile("us_aibusinessus")
+    assert loaded.config_version == 2
+    assert len(loaded.search_keywords()) == 6
+
+
+def test_fix_migration_adiciona_colunas_em_banco_antigo():
+    engine = create_engine("sqlite:///:memory:")
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TABLE gvs_videos (id VARCHAR(36) PRIMARY KEY, "
+            "profile_key VARCHAR(64), video_id VARCHAR(32), "
+            "target_country VARCHAR(2), score FLOAT)")
+    upgrade(engine)
+    cols = {c["name"] for c in inspect(engine).get_columns("gvs_videos")}
+    assert {"suspicious_low_engagement", "engagement_flag",
+            "engagement_flag_reason", "likes_ratio",
+            "comments_ratio"} <= cols
+    assert "gvs_state" in inspect(engine).get_table_names()
+    upgrade(engine)  # idempotente
+
+
+def test_fix_template_mostra_flag_escapada():
+    from pathlib import Path
+    from jinja2 import Environment, FileSystemLoader, select_autoescape
+    templates = Path(__file__).resolve().parents[2] / "cloud_hub" / "templates"
+    env = Environment(loader=FileSystemLoader(str(templates)),
+                      autoescape=select_autoescape(["html"]))
+    panel = {"last_run": None, "quota_today": {"search_calls": 0, "units": 0},
+             "profile_key": "us_aibusinessus", "absences": [],
+             "ranking": {"US": [{"url": "https://www.youtube.com/watch?v=v1",
+                                  "title": "AI business", "channel_title": "X",
+                                  "views": 10546701, "published_at": "2026-10-29",
+                                  "score": 35.0, "query_keyword": "AI business",
+                                  "likes_ratio": 0.000111,
+                                  "engagement_flag": "suspicious_low_engagement",
+                                  "engagement_flag_reason": "<b>likes/views 0.011%</b>"}]}}
+    html = env.get_template("global_viral_scout.html").render(panel=panel)
+    assert "suspicious_low_engagement" in html
+    assert "<b>likes/views" not in html and "&lt;b&gt;" in html
+
+
+# --- Code review PR #12: regressões ---
+
+def test_review_estatistica_malformada_nao_quebra_score():
+    # likes/comments negativos são malformados (desconhecido), não
+    # evidência: nada de componente -75 nem flag por ratio negativo.
+    neg = item("v1", "AI business", 2_000_000, 10,
+               likes="-500000", comments="-100")
+    v = evaluate_video(profile(), neg, "AI business", NOW)
+    assert v["likes"] is None and v["comments"] is None
+    assert v["engagement_flag"] is None
+    assert v["engagement_sanity"]["level"] == "unknown"
+    assert all(0 <= c <= 40 for c in v["score_components"].values())
+    assert abs(sum(v["score_components"].values()) - v["score"]) < 0.01
+    assert engagement_sanity(-100, 10, 10)["level"] == "unknown"
+    assert engagement_sanity(2_000_000, True, 10)["level"] == "unknown"
+    assert engagement_sanity(0, 0, 0)["level"] == "unknown"
+    assert engagement_sanity(2_000_000, 100, 0, duration_seconds=-5)["score_cap"] == 35
+
+
+def test_review_comentarios_altos_atenuam_sinal():
+    views = 2_000_000
+    # polêmico legítimo: likes moderados + conversa alta -> sem flag
+    assert engagement_sanity(views, 4000, 40000)["level"] == "ok"
+    # borda exata do resgate: comments/views 0,1%
+    assert engagement_sanity(views, 4000, 2000)["level"] == "ok"
+    assert engagement_sanity(views, 4000, 1999)["level"] == "moderate"
+    # forte + conversa alta atenua para moderado (não limpa de vez)
+    s = engagement_sanity(views, 1000, 40000)
+    assert s["level"] == "moderate" and s["score_cap"] == 55
+    assert s["flag"] == "low_engagement" and "atenuam" in s["reason"]
+    # suspeito real (Lipsky) segue forte: comentários ~0,0008%
+    assert engagement_sanity(10_546_701, 1173, 89)["level"] == "strong"
+
+
+def test_review_dedup_keywords_sem_acento():
+    p = profile(primary_keywords=["Inteligência Artificial",
+                                  "inteligencia artificial", "AI business"])
+    assert p.search_keywords() == ["Inteligência Artificial", "AI business"]
+
+
+def test_review_rotacao_nao_avanca_em_falha_parcial():
+    store, _ = make_store()
+
+    def transport(url, params):
+        if url.endswith("/search") and params.get("regionCode") == "GB":
+            return 500, {"error": {"errors": [{"reason": "backendError"}]}}
+        return 200, {"items": []}
+
+    p = profile(target_countries=["US", "GB"], run_search_budget=2,
+                primary_keywords=["kw1", "kw2", "kw3", "kw4"])
+    scout = GlobalViralScout(store, transport=transport, sleep=lambda s: None)
+    r = scout.run(p, now=NOW)
+    assert r["status"] == "partial"
+    # GB nunca cobriu kw1: cursor não pode pular para kw2
+    assert store.get_state("keyword_cursor:us_aibusinessus") is None
+
+
+def test_review_teto_elegiveis_nao_gasta_unidade_em_lote_novo():
+    store, _ = make_store()
+    calls = []
+
+    def transport(url, params):
+        calls.append(url)
+        items = [item(vid, "AI business", 2_000_000, 10)
+                 for vid in params["id"].split(",")]
+        return 200, {"items": items}
+
+    p = profile(max_eligible_per_country=1)
+    scout = GlobalViralScout(store, transport=transport)
+    eligible = []
+    ids = [f"v{i}" for i in range(120)]
+    scout._evaluate_batch(p, "US", "run1", NOW, ids,
+                          {i: "AI business" for i in ids}, eligible)
+    assert len(eligible) == 1
+    assert scout.units_used == 1  # 1 lote, não 3
+
+
+def test_review_rescore_componentes_malformados_e_idempotente():
+    store, engine = make_store()
+    import json as _json
+    with engine.begin() as conn:
+        conn.execute(gvs_videos.insert().values(
+            id="x1", profile_key="us_aibusinessus", video_id="v1",
+            target_country="US", title="AI business", views=10_546_701,
+            likes=1173, comments=89, duration_seconds=999, eligible=True,
+            score=76.8, last_seen_at=NOW,
+            score_components_json=_json.dumps(
+                {"views_log": 40.0, "velocity_proxy": 30.0, "junk": True,
+                 "txt": "50", "nan": float("nan")})))
+    out1 = store.rescore_profile("us_aibusinessus")
+    with engine.connect() as conn:
+        row1 = dict(conn.execute(select(gvs_videos)).mappings().first())
+    out2 = store.rescore_profile("us_aibusinessus")
+    with engine.connect() as conn:
+        row2 = dict(conn.execute(select(gvs_videos)).mappings().first())
+    assert out1["flagged"] == out2["flagged"] == 1
+    assert row1["score"] == row2["score"] <= 35  # idempotente
+    assert row1["suspicious_low_engagement"]
+    comps = _json.loads(row2["score_components_json"])
+    assert abs(sum(v for v in comps.values()
+                   if isinstance(v, (int, float))
+                   and not isinstance(v, bool)) - row2["score"]) < 0.01
