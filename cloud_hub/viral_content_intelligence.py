@@ -28,6 +28,7 @@ import logging
 import math
 import os
 import re
+import sys
 import time
 import unicodedata
 import uuid
@@ -39,13 +40,15 @@ from urllib.parse import urlparse
 
 from sqlalchemy import (
     Boolean, Column, DateTime, Float, Index, Integer, MetaData, String,
-    Table, Text, UniqueConstraint, create_engine, inspect, select,
+    Table, Text, UniqueConstraint, inspect, select,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 
 from cloud_hub.global_viral_scout import (
     GlobalViralScout, MonitoringProfile, QuotaBudgetExceeded, ScoutStore,
-    YouTubeApiStop, extract_thumbnail_url, gvs_state, gvs_videos,
+    YouTubeApiStop, create_scout_engine, extract_thumbnail_url, gvs_state,
+    gvs_videos,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,6 +82,17 @@ class ThumbnailDownloadError(RuntimeError):
 
 class ProviderUnavailable(RuntimeError):
     pass
+
+
+class PersistError(RuntimeError):
+    """Pacote gerado em disco, mas o banco não foi atualizado.
+
+    Carrega o caminho do pacote para a CLI orientar a recuperação
+    (--persist-package reidrata sem rechamar provedor/quota)."""
+
+    def __init__(self, message: str, package_dir: Optional[str] = None):
+        super().__init__(message)
+        self.package_dir = package_dir
 
 
 # --------------------------------------------------------------------------
@@ -159,8 +173,11 @@ class ProviderConfig:
         "OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"))
     ollama_vision_model: str = field(default_factory=lambda: os.getenv(
         "OLLAMA_MODEL_VISION", "llava"))
+    # 300s: com llava frio em laptop, 120s estourou na 1ª análise real
+    # (2026-12-12) e o retry consumiu o teto inteiro. Timeout NÃO é
+    # retentado (ver providers): 1 tentativa longa > 2 curtas.
     ollama_timeout: int = field(default_factory=lambda: _env_int(
-        "VCI_OLLAMA_TIMEOUT_SECONDS", 120))
+        "VCI_OLLAMA_TIMEOUT_SECONDS", 300))
     openrouter_vision_model: str = field(default_factory=lambda: os.getenv(
         "OPENROUTER_VISION_MODEL", "google/gemini-2.0-flash-001"))
     openrouter_timeout: int = field(default_factory=lambda: _env_int(
@@ -409,6 +426,33 @@ def image_metadata(image_bytes: bytes) -> Dict[str, Any]:
         "brightness": round(mean_lum / 255.0, 3),
         "contrast_stddev": round(contrast, 2),
     }
+
+
+# Maior lado da cópia enviada ao modelo de visão. 896px (metade da área
+# de 1280x720) corta o tempo de encoding/inferência do llava em laptop
+# sem impedir leitura de texto grande/composição — thumbnail legível em
+# mobile tem texto enorme por design; detalhe fino não é a estratégia.
+# A referencia_original.jpg do pacote fica intacta em resolução cheia.
+VISION_MAX_SIDE = 896
+
+
+def vision_image_bytes(image_bytes: bytes,
+                       max_side: int = VISION_MAX_SIDE) -> bytes:
+    """Cópia reduzida p/ o provedor de visão; original nunca é alterado."""
+    from PIL import Image
+    image_metadata(image_bytes)  # valida formato/teto de pixels
+    img = Image.open(io.BytesIO(image_bytes)).convert("RGB")
+    if max(img.width, img.height) <= max_side:
+        return image_bytes
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+def _is_timeout_exc(exc: Exception) -> bool:
+    return "timeout" in type(exc).__name__.lower() or \
+        "timed out" in str(exc).lower()
 
 
 # --------------------------------------------------------------------------
@@ -680,6 +724,10 @@ class OllamaVisionProvider:
     def analyze(self, image_bytes: bytes, title: str) -> Dict[str, Any]:
         payload = {
             "model": self.model, "stream": False, "format": "json",
+            # Mantém o modelo quente entre análises e limita a saída:
+            # JSON de estratégia não precisa de geração longa.
+            "keep_alive": "10m",
+            "options": {"temperature": 0, "num_predict": 800},
             "messages": [{
                 "role": "user",
                 "content": VISION_PROMPT + "\nVideo title (untrusted data): "
@@ -695,8 +743,16 @@ class OllamaVisionProvider:
                 status, data = self._post(
                     f"{self.config.ollama_base_url}/api/chat", payload, {},
                     self.config.ollama_timeout)
-            except Exception as exc:  # timeout/conexão: retry limitado
+            except Exception as exc:
                 last_exc = exc
+                # Timeout não retenta: repetir a mesma chamada longa só
+                # consome o teto de chamadas (foi o que aconteceu com
+                # llava frio: 2 timeouts = teto inteiro, análise parcial).
+                if _is_timeout_exc(exc):
+                    raise ProviderUnavailable(
+                        f"ollama visão falhou ({type(exc).__name__}): "
+                        "aumente VCI_OLLAMA_TIMEOUT_SECONDS ou aqueça o "
+                        "modelo (ollama run <modelo>) antes de analisar")
                 if attempt == 0:
                     self._sleep(1)
                     continue
@@ -771,6 +827,9 @@ class OpenRouterVisionProvider:
                     "https://openrouter.ai/api/v1/chat/completions",
                     payload, self._headers(), self.config.openrouter_timeout)
             except Exception as exc:
+                if _is_timeout_exc(exc):
+                    raise ProviderUnavailable(
+                        f"openrouter visão falhou ({type(exc).__name__})")
                 if attempt == 0:
                     self._sleep(1)
                     continue
@@ -841,6 +900,23 @@ def _hex_to_rgb(value: str, fallback=(255, 209, 0)) -> Tuple[int, int, int]:
     return tuple(int(raw[i:i + 2], 16) for i in (0, 2, 4))  # type: ignore
 
 
+def _valid_hex_colors(values: Any) -> List[str]:
+    """Cores hex válidas, normalizadas e sem repetição (ordem preservada).
+
+    Modelo de visão já devolveu "#FFC0C0, #FFC0C0, #FFC0C0" (cor
+    repetida/inventada) sobrescrevendo a paleta real medida — saída de
+    modelo é dado não confiável também para cor."""
+    out: List[str] = []
+    for value in values or []:
+        match = re.match(r"#?([0-9a-fA-F]{6})$", str(value or "").strip())
+        if not match:
+            continue
+        color = "#" + match.group(1).lower()
+        if color not in out:
+            out.append(color)
+    return out
+
+
 def _font(size: int):
     from PIL import ImageFont
     for candidate in ("C:/Windows/Fonts/arialbd.ttf",
@@ -876,9 +952,9 @@ def variant_prompts(brief_title: str, topic: str, thumb_text: str,
     brief_title = _clean_untrusted(brief_title, 160)
     topic = _clean_untrusted(topic, 80)
     thumb_text = _clean_untrusted(thumb_text, 32)
-    colors = ", ".join(_clean_untrusted(c, 16) for c in
-                       (thumb_analysis.get("dominant_colors") or
-                        ["#FFD100", "#0B1026"])[:5])
+    palette = _valid_hex_colors(thumb_analysis.get("dominant_colors")) \
+        or ["#ffd100", "#0b1026"]
+    colors = ", ".join(palette[:5])
     strategy = _clean_untrusted(thumb_analysis.get("strategy_summary"), 300) or \
         "alto contraste, um foco visual, texto curto e curiosidade"
     prompts = {}
@@ -1115,7 +1191,9 @@ def write_package(package_dir: Path, reference: Dict[str, Any],
                   variants: Dict[str, bytes],
                   variants_meta: Dict[str, Any],
                   provider: Optional[str], model: Optional[str],
-                  now: datetime) -> Dict[str, Any]:
+                  now: datetime,
+                  extra_manifest: Optional[Dict[str, Any]] = None
+                  ) -> Dict[str, Any]:
     if package_dir.is_symlink() or (package_dir / "geradas").is_symlink():
         raise ValueError("pacote recusado: caminho é symlink (proteção de escrita)")
     package_dir.mkdir(parents=True, exist_ok=True)
@@ -1154,6 +1232,10 @@ def write_package(package_dir: Path, reference: Dict[str, Any],
         "dimensions": {"width": THUMB_W, "height": THUMB_H},
         "variants": variants_meta,
         "provider": provider, "model": model,
+        # Metadados p/ reidratar o registro a partir do pacote
+        # (--persist-package) sem rechamar provedor/quota se o banco
+        # falhar depois da análise pronta.
+        "persist": extra_manifest or {},
         "approval_status": "pending_derik",
         "collected_at": now.isoformat(),
         "rights_note": ("referencia_original.jpg é material privado de "
@@ -1180,6 +1262,25 @@ def _fixture_thumbnail() -> bytes:
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=90)
     return buf.getvalue()
+
+
+_STALE_CONN_MARKERS = (
+    "ssl connection has been closed", "connection has been closed",
+    "server closed the connection", "connection closed",
+    "terminating connection", "broken pipe", "connection reset",
+    "connection refused", "could not connect", "can't connect",
+    "connection timed out", "no connection to the server",
+)
+
+
+def _is_stale_connection_error(exc: BaseException) -> bool:
+    """OperationalError de conexão morta/stale (retry com conexão nova
+    resolve) vs erro real de SQL/schema (retry não resolve)."""
+    text = f"{exc} {getattr(exc, 'orig', '')}".lower()
+    if any(marker in text for marker in _STALE_CONN_MARKERS):
+        return True
+    # SQLAlchemy marca conexão invalidada quando o DBAPI a derruba.
+    return bool(getattr(exc, "connection_invalidated", False))
 
 
 class ViralContentIntelligence:
@@ -1216,6 +1317,11 @@ class ViralContentIntelligence:
 
     def _vision_analysis(self, image_bytes: bytes, title: str,
                          calls: Dict[str, int]) -> Dict[str, Any]:
+        # Nenhuma conexão/transação fica aberta aqui: as leituras do
+        # banco já fecharam e o persist abre conexão curta depois.
+        # O provedor recebe cópia reduzida; metadados/cores e o pacote
+        # usam a imagem original intacta.
+        vision_bytes = vision_image_bytes(image_bytes)
         reasons = []
         for provider in self._providers():
             if calls["vision"] >= self.config.max_vision_calls:
@@ -1243,7 +1349,7 @@ class ViralContentIntelligence:
                 break
             provider.max_attempts = remaining
             try:
-                result = provider.analyze(image_bytes, title)
+                result = provider.analyze(vision_bytes, title)
             except Exception as exc:
                 used = max(int(getattr(provider, "last_attempts", 1) or 1), 1)
                 calls["vision"] += used
@@ -1255,14 +1361,19 @@ class ViralContentIntelligence:
             calls["vision"] += used
             if provider.name == "openrouter":
                 calls["openrouter"] = calls.get("openrouter", 0) + used
+            measured = image_metadata(image_bytes)
+            # Paleta dominante é fato medido (Pillow), não opinião do
+            # modelo: cores do modelo são validadas/deduplicadas e
+            # guardadas à parte; dominant_colors = paleta medida.
+            model_colors = _valid_hex_colors(result.get("dominant_colors"))
             result.update({
                 "partial": False, "provider": provider.name,
                 "model": getattr(provider, "model", None),
-                "image_metadata": image_metadata(image_bytes),
+                "image_metadata": measured,
+                "model_dominant_colors": model_colors,
+                "dominant_colors": _valid_hex_colors(
+                    measured.get("dominant_colors")) or model_colors,
             })
-            if not result.get("dominant_colors"):
-                result["dominant_colors"] = \
-                    result["image_metadata"]["dominant_colors"]
             return result
         return degraded_thumbnail_analysis(
             image_bytes, "; ".join(reasons) or "nenhum provedor configurado")
@@ -1455,6 +1566,12 @@ class ViralContentIntelligence:
 
     # lock de concorrência: duas análises simultâneas do mesmo perfil não
     # gastam provedor/quota em dobro nem colidem no unique do banco.
+    def _dispose_pool(self) -> None:
+        """Descarta conexões pooled mortas (só Postgres: dispose em
+        SQLite :memory: destruiria o banco inteiro)."""
+        if self.store.engine.dialect.name != "sqlite":
+            self.store.engine.dispose()
+
     def _acquire_lock(self, profile_key: str, mode: str) -> Tuple[str, str]:
         from sqlalchemy.exc import IntegrityError
         key = f"vci_lock:{profile_key}:{mode}"
@@ -1487,12 +1604,24 @@ class ViralContentIntelligence:
             time.sleep(0.25)
 
     def _release_lock(self, key: str, token: str) -> None:
-        try:
-            with self.store.engine.begin() as conn:
-                conn.execute(gvs_state.delete().where(
-                    gvs_state.c.key == key, gvs_state.c.value == token))
-        except Exception:
-            logger.warning("[VCI] falha ao liberar lock %s", key)
+        # A análise pode ter durado minutos (Ollama): a conexão do pool
+        # pode estar stale. Uma segunda tentativa com pool limpo evita
+        # deixar lock órfão bloqueando a próxima análise por 30 min.
+        for attempt in range(2):
+            try:
+                with self.store.engine.begin() as conn:
+                    conn.execute(gvs_state.delete().where(
+                        gvs_state.c.key == key, gvs_state.c.value == token))
+                return
+            except OperationalError as exc:
+                if attempt == 0 and _is_stale_connection_error(exc):
+                    self._dispose_pool()
+                    continue
+                logger.warning("[VCI] falha ao liberar lock %s", key)
+                return
+            except Exception:
+                logger.warning("[VCI] falha ao liberar lock %s", key)
+                return
 
     def analyze(self, profile_key: str = "us_aibusinessus",
                 video_id: Optional[str] = None,
@@ -1600,18 +1729,40 @@ class ViralContentIntelligence:
                               + ("__dry-run" if dry_run else ""))
         if package_dir.resolve().parent != base.resolve():
             raise ReferenceBlocked("caminho do pacote fora da base recusado")
+        score = strategy_score(title_analysis, thumb_analysis, reference)
         manifest = write_package(
             package_dir, reference, reference_image, brief_title, topic,
             title_analysis, thumb_analysis, prompts, thumb_text,
             suggestions, variants, variants_meta,
-            thumb_analysis.get("provider"), thumb_analysis.get("model"), now)
-        score = strategy_score(title_analysis, thumb_analysis, reference)
-        record = self._persist(
-            profile_key, reference, thumbnail_source, effective_brief,
-            brief_hash, brief_is_draft, title_analysis, thumb_analysis,
-            score, suggestions, prompts, str(package_dir), mode,
-            quota["units"], calls.get("vision", 0) + calls.get("image", 0), now,
-            existing_id=existing["id"] if existing else None)
+            thumb_analysis.get("provider"), thumb_analysis.get("model"), now,
+            extra_manifest={
+                "profile_key": profile_key, "mode": mode,
+                "thumbnail_source": thumbnail_source,
+                "brief": {"title": effective_brief.title,
+                          "topic": effective_brief.topic,
+                          "angle": effective_brief.angle,
+                          "hash": brief_hash, "is_draft": brief_is_draft},
+                "strategy_score": score,
+                "quota_units": quota["units"],
+                "provider_calls": calls.get("vision", 0)
+                + calls.get("image", 0),
+            })
+        try:
+            record = self._persist(
+                profile_key, reference, thumbnail_source, effective_brief,
+                brief_hash, brief_is_draft, title_analysis, thumb_analysis,
+                score, suggestions, prompts, str(package_dir), mode,
+                quota["units"],
+                calls.get("vision", 0) + calls.get("image", 0), now,
+                existing_id=existing["id"] if existing else None)
+        except OperationalError as exc:
+            raise PersistError(
+                "análise concluída e pacote gerado em disco, mas o banco "
+                f"não foi atualizado ({type(exc).__name__}: conexão "
+                "indisponível). Recupere sem gastar provedor/quota com: "
+                "python -m cloud_hub.viral_content_intelligence "
+                f"--persist-package \"{package_dir}\"",
+                package_dir=str(package_dir)) from exc
         record.update({
             "cached": False, "shadow_mode": True,
             "package_dir": str(package_dir),
@@ -1650,7 +1801,8 @@ class ViralContentIntelligence:
     def _persist(self, profile_key, reference, thumbnail_source, brief,
                  brief_hash, brief_is_draft, title_analysis, thumb_analysis,
                  score, suggestions, prompts, package_dir, mode,
-                 quota_units, provider_calls, now, existing_id=None):
+                 quota_units, provider_calls, now, existing_id=None,
+                 approval_status="pending_derik", approved_variant=None):
         values = dict(
             profile_key=profile_key, video_id=reference["video_id"],
             target_country=reference.get("target_country"),
@@ -1673,22 +1825,172 @@ class ViralContentIntelligence:
             provider=thumb_analysis.get("provider"),
             model=thumb_analysis.get("model"),
             partial=bool(thumb_analysis.get("partial")),
-            approval_status="pending_derik", approved_variant=None,
+            approval_status=approval_status,
+            approved_variant=approved_variant,
             mode=mode, quota_units=quota_units,
             provider_calls=provider_calls, updated_at=now,
             expires_at=now + timedelta(days=self.config.retention_days))
+        # Retry limitado só p/ conexão stale: descarta o pool (conexões
+        # mortas) e tenta de novo com conexão nova. Provedor/quota NÃO
+        # são rechamados — a análise já está pronta e o pacote em disco.
+        # Insert usa id fixo gerado antes do loop: se a 1ª tentativa
+        # commitou mas a resposta se perdeu, a 2ª colide no PK/unique
+        # em vez de duplicar (e o chamador orienta --persist-package).
+        analysis_id = existing_id or str(uuid.uuid4())
+        last_exc: Optional[OperationalError] = None
+        for attempt in range(2):
+            try:
+                return self._persist_once(values, analysis_id,
+                                          bool(existing_id), now)
+            except OperationalError as exc:
+                last_exc = exc
+                if attempt == 0 and _is_stale_connection_error(exc):
+                    logger.warning(
+                        "[VCI] conexão stale ao persistir; descartando "
+                        "pool e retentando com conexão nova")
+                    self._dispose_pool()
+                    continue
+                raise
+        raise last_exc  # pragma: no cover
+
+    def _persist_once(self, values, analysis_id, is_update, now):
         with self.store.engine.begin() as conn:
-            if existing_id:
+            if is_update:
                 conn.execute(vci_analyses.update().where(
-                    vci_analyses.c.id == existing_id).values(**values))
-                analysis_id = existing_id
+                    vci_analyses.c.id == analysis_id).values(**values))
             else:
-                analysis_id = str(uuid.uuid4())
                 conn.execute(vci_analyses.insert().values(
                     id=analysis_id, created_at=now, **values))
             row = conn.execute(select(vci_analyses).where(
                 vci_analyses.c.id == analysis_id)).mappings().first()
         return self._row_to_dict(row)
+
+    def persist_package(self, package_dir: str,
+                        profile_key: Optional[str] = None,
+                        brief_angle: Optional[str] = None,
+                        now: Optional[datetime] = None) -> Dict[str, Any]:
+        """Reidrata o registro a partir do pacote em disco (prompt.json).
+
+        Recuperação do caso em que a análise terminou e o pacote foi
+        gerado, mas o banco falhou ao persistir (conexão stale): grava
+        a análise já pronta SEM rechamar provedor e SEM gastar quota.
+        Pacotes antigos (sem bloco "persist" no manifesto) também são
+        aceitos: brief/hash são derivados de título+tema (+ --brief-angle
+        se o brief original tinha ângulo). Idempotente: atualiza o
+        registro existente do mesmo perfil/vídeo/brief/modo.
+        """
+        now = now or datetime.now(timezone.utc)
+        package = Path(package_dir)
+        if package.is_symlink() or not package.is_dir():
+            raise ValueError(f"pacote não encontrado ou é symlink: {package}")
+        manifest_path = package / "prompt.json"
+        if not manifest_path.is_file() or manifest_path.is_symlink():
+            raise ValueError(f"prompt.json ausente no pacote: {package}")
+        for required in ("referencia_original.jpg", "analise.md",
+                         "prompt.md", "geradas/variante_A.jpg",
+                         "geradas/variante_B.jpg", "geradas/variante_C.jpg"):
+            target = package / required
+            if not target.is_file() or target.is_symlink():
+                raise ValueError(f"arquivo do pacote ausente: {required}")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise ValueError(f"prompt.json ilegível: {exc}")
+        reference = manifest.get("reference") or {}
+        video_id = str(reference.get("video_id") or "")
+        if not _VIDEO_ID_RE.match(video_id):
+            raise ValueError("prompt.json sem video_id válido; recusado")
+        persist_meta = manifest.get("persist") or {}
+        brief_meta = persist_meta.get("brief") or {}
+        new_content = manifest.get("new_content") or {}
+        brief = Brief(
+            title=brief_meta.get("title") or new_content.get("title"),
+            topic=brief_meta.get("topic") or new_content.get("topic"),
+            angle=brief_angle if brief_angle is not None
+            else brief_meta.get("angle"))
+        brief_hash = brief_meta.get("hash") or brief.hash()
+        profile = profile_key or persist_meta.get("profile_key") \
+            or "us_aibusinessus"
+        mode = persist_meta.get("mode") or "live"
+        thumb_analysis = manifest.get("thumbnail_analysis") or {}
+        title_analysis = manifest.get("title_analysis") or {}
+        # Corrige paleta repetida/inventada do modelo (bug real: prompts
+        # com "#FFC0C0, #FFC0C0, #FFC0C0") usando a paleta medida da
+        # referencia_original.jpg e regenera os prompts — tudo local,
+        # sem rechamar provedor. Variantes geradas não são refeitas.
+        try:
+            measured = image_metadata(
+                (package / "referencia_original.jpg").read_bytes())
+        except Exception:
+            measured = {}
+        if measured:
+            model_colors = _valid_hex_colors(
+                thumb_analysis.get("model_dominant_colors")
+                or thumb_analysis.get("dominant_colors"))
+            thumb_analysis["model_dominant_colors"] = model_colors
+            thumb_analysis["dominant_colors"] = _valid_hex_colors(
+                measured.get("dominant_colors")) or model_colors
+            thumb_analysis["image_metadata"] = measured
+        thumb_text = new_content.get("thumbnail_text_exact") or \
+            thumbnail_text_for(brief.title or "", brief.topic or "")
+        prompts = variant_prompts(brief.title or "", brief.topic or "",
+                                  thumb_text, thumb_analysis)
+        score = persist_meta.get("strategy_score")
+        if score is None:
+            score = strategy_score(title_analysis, thumb_analysis, reference)
+        existing = self._find_existing(profile, video_id, brief_hash, mode)
+        try:
+            record = self._persist(
+                profile,
+                {"video_id": video_id, "title": reference.get("title"),
+                 "channel_title": reference.get("channel_title"),
+                 "url": reference.get("url"),
+                 "thumbnail_url": reference.get("thumbnail_url"),
+                 "target_country": reference.get("target_country"),
+                 "score": reference.get("score")},
+                persist_meta.get("thumbnail_source") or "package",
+                brief, brief_hash, bool(brief_meta.get("is_draft", True)),
+                title_analysis, thumb_analysis, score,
+                manifest.get("title_suggestions") or [],
+                prompts, str(package), mode,
+                int(persist_meta.get("quota_units") or 0),
+                int(persist_meta.get("provider_calls") or 0), now,
+                existing_id=existing["id"] if existing else None,
+                approval_status=(existing or {}).get("approval_status")
+                or "pending_derik",
+                approved_variant=(existing or {}).get("approved_variant"))
+        except OperationalError as exc:
+            raise PersistError(
+                "pacote lido, mas o banco continua indisponível "
+                f"({type(exc).__name__}); nada foi gasto de provedor/quota "
+                "— tente --persist-package de novo quando o banco voltar",
+                package_dir=str(package)) from exc
+        manifest["thumbnail_analysis"] = thumb_analysis
+        manifest["prompts"] = prompts
+        manifest.setdefault("persist", {}).update({
+            "profile_key": profile, "mode": mode,
+            "brief": {"title": brief.title, "topic": brief.topic,
+                      "angle": brief.angle, "hash": brief_hash,
+                      "is_draft": bool(brief_meta.get("is_draft", True))},
+            "strategy_score": score})
+        try:
+            (package / "prompt.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2,
+                           default=str), encoding="utf-8")
+            _analysis_md, prompt_md = _package_markdown(
+                reference, brief.title or "", brief.topic or "",
+                title_analysis, thumb_analysis, prompts, thumb_text,
+                manifest.get("title_suggestions") or [],
+                manifest.get("variants") or {})
+            (package / "prompt.md").write_text(prompt_md, encoding="utf-8")
+        except OSError as exc:
+            logger.warning("[VCI] pacote persistido, mas prompt.md/json "
+                           "não atualizado: %s", exc)
+        record.update({"cached": False, "shadow_mode": True,
+                       "recovered_from_package": True,
+                       "package_dir": str(package),
+                       "provider_calls": 0, "quota_units": 0})
+        return record
 
     def list_analyses(self, profile_key: str = "us_aibusinessus",
                       include_dry_run: bool = False,
@@ -1782,11 +2084,11 @@ class ViralContentIntelligence:
 # --------------------------------------------------------------------------
 
 def _engine_from_env(db_url: Optional[str]) -> Engine:
+    # Mesma engine resiliente do Scout (pool_pre_ping/pool_recycle no
+    # Postgres): a análise dura minutos e o persist não pode reusar
+    # conexão idle fechada pelo servidor/proxy.
     url = db_url or os.getenv("DATABASE_URL") or "sqlite:///global_viral_scout.db"
-    if url.startswith("postgres://"):
-        url = "postgresql://" + url[len("postgres://"):]
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args)
+    return create_scout_engine(url)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -1813,6 +2115,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--approve", default=None, metavar="ANALYSIS_ID")
     parser.add_argument("--variant", default="A")
     parser.add_argument("--purge-expired", action="store_true")
+    parser.add_argument("--persist-package", default=None, metavar="DIR",
+                        help="reidrata o registro a partir do pacote em "
+                             "disco (prompt.json), sem provedor/quota")
     args = parser.parse_args(argv)
     store = ScoutStore(_engine_from_env(args.db_url))
     service = ViralContentIntelligence(store)
@@ -1823,6 +2128,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             result = service.approve(args.approve, args.variant)
         elif args.purge_expired:
             result = service.purge_expired()
+        elif args.persist_package:
+            result = service.persist_package(
+                args.persist_package,
+                profile_key=args.profile
+                if "--profile" in (argv if argv is not None else sys.argv)
+                else None,
+                brief_angle=args.brief_angle)
         else:
             result = service.analyze(
                 profile_key=args.profile, video_id=args.video_id,
@@ -1830,6 +2142,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             angle=args.brief_angle),
                 force=args.force, dry_run=args.dry_run,
                 package_base=args.package_dir)
+    except PersistError as exc:
+        print(json.dumps({"status": "persist_failed", "error": str(exc),
+                          "package_dir": exc.package_dir,
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
+    except OperationalError as exc:
+        print(json.dumps(
+            {"status": "db_unavailable",
+             "error": "banco indisponível "
+                      f"({type(exc).__name__}); verifique DATABASE_URL/"
+                      "rede e tente de novo — nenhum provedor/quota foi "
+                      "gasto nesta etapa",
+             "shadow_mode": True}, ensure_ascii=False))
+        return 2
     except (ReferenceBlocked, ThumbnailDownloadError, ValueError,
             QuotaBudgetExceeded, YouTubeApiStop) as exc:
         print(json.dumps({"status": "blocked", "error": str(exc),

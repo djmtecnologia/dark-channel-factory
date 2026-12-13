@@ -16,7 +16,14 @@ def _get_default_engine():
     if not db_url:
         print("❌ DATABASE_URL não configurada no ambiente. Abortando.")
         raise SystemExit(1)
-    return create_engine(db_url)
+    # pool_pre_ping/recycle: mesma proteção contra conexão stale do
+    # cloud_hub/Scout (Postgres remoto fecha conexão idle).
+    url = db_url
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    if url.startswith("sqlite"):
+        return create_engine(url)
+    return create_engine(url, pool_pre_ping=True, pool_recycle=300)
 
 MIGRATIONS = [
     # Migração 001 — scheduled_at (anterior)

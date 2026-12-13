@@ -1516,12 +1516,29 @@ def fixture_transport(now: datetime) -> Transport:
 # CLI
 # --------------------------------------------------------------------------
 
-def _engine_from_env(db_url: Optional[str]) -> Engine:
-    url = db_url or os.getenv("DATABASE_URL") or "sqlite:///global_viral_scout.db"
+def create_scout_engine(url: str) -> Engine:
+    """Engine compartilhada Scout/VCI resiliente a conexão stale.
+
+    O fluxo faz chamadas longas (API/Ollama) entre leituras e escritas
+    curtas; a conexão devolvida ao pool fica idle e o Postgres/proxy
+    (Neon etc.) pode fechá-la. Sem pool_pre_ping o checkout seguinte
+    reusava a conexão morta e o persist estourava "SSL connection has
+    been closed unexpectedly" (bug real 2026-12-13). pool_pre_ping
+    valida no checkout e pool_recycle aposenta conexões velhas; é o
+    mesmo padrão que cloud_hub/main.py já usa. SQLite local não recebe
+    args de pool (não se aplicam e quebrariam o SingletonThreadPool).
+    """
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
-    return create_engine(url, connect_args=connect_args)
+    if url.startswith("sqlite"):
+        return create_engine(
+            url, connect_args={"check_same_thread": False})
+    return create_engine(url, pool_pre_ping=True, pool_recycle=300)
+
+
+def _engine_from_env(db_url: Optional[str]) -> Engine:
+    url = db_url or os.getenv("DATABASE_URL") or "sqlite:///global_viral_scout.db"
+    return create_scout_engine(url)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:

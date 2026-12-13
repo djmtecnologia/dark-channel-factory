@@ -13,14 +13,17 @@ from PIL import Image
 from sqlalchemy import create_engine, inspect, select
 
 from cloud_hub.global_viral_scout import (
-    MonitoringProfile, ScoutStore, evaluate_video, gvs_videos,
+    MonitoringProfile, ScoutStore, create_scout_engine, evaluate_video,
+    gvs_videos,
 )
 from cloud_hub.viral_content_intelligence import (
-    Brief, OllamaVisionProvider, OpenRouterVisionProvider, ProviderConfig,
+    Brief, OllamaVisionProvider, OpenRouterVisionProvider, PersistError,
+    ProviderConfig,
     ProviderUnavailable, ReferenceBlocked, ThumbnailDownloadError,
     ViralContentIntelligence, analyze_title, download_thumbnail, downgrade,
     legibility_report, main, select_reference, suggest_titles,
     thumbnail_text_for, upgrade, vci_analyses, validate_thumbnail_url,
+    vision_image_bytes,
 )
 
 NOW = datetime(2026, 12, 12, 21, 0, tzinfo=timezone.utc)
@@ -239,7 +242,7 @@ def test_ollama_visao_mock_sucesso_e_health():
     assert calls[0][1]["messages"][0]["images"]  # base64 enviado
 
 
-def test_ollama_modelo_ausente_e_timeout_com_retry():
+def test_ollama_modelo_ausente_e_timeout_sem_retry():
     provider = OllamaVisionProvider(
         ProviderConfig(),
         http_get=lambda url, t: (200, {"models": [{"name": "llama3"}]}),
@@ -257,7 +260,9 @@ def test_ollama_modelo_ausente_e_timeout_com_retry():
                                      sleep=lambda s: None)
     with pytest.raises(ProviderUnavailable):
         provider2.analyze(jpeg_bytes(), "T")
-    assert attempts["n"] == 2  # 1 retry limitado
+    # Timeout NÃO retenta: repetir a chamada longa consumia o teto
+    # inteiro com modelo frio (bug real 2026-12-12, 2 timeouts de 120s).
+    assert attempts["n"] == 1
 
 
 def test_openrouter_desligado_sem_teto_e_mock_com_teto(monkeypatch):
@@ -471,16 +476,17 @@ def test_review_url_porta_e_bomba_de_pixels():
 
 
 def test_review_retry_conta_no_teto_de_visao(tmp_path):
-    # Ollama falha com retry (2 chamadas HTTP) e teto total é 2:
-    # OpenRouter NÃO pode ser chamado depois (seria a 3ª/4ª chamada).
+    # Timeout do Ollama = 1 chamada (sem retry): sobra teto p/ o
+    # fallback. Erro transitório com retry continua contando cada
+    # tentativa no teto (provedor recebe o orçamento restante).
     store, _ = make_store()
     seed_video(store)
     http_calls = {"n": 0}
-    def flaky(url, payload, headers, timeout):
+    def slow(url, payload, headers, timeout):
         http_calls["n"] += 1
         raise TimeoutError("slow")
     ollama = OllamaVisionProvider(
-        ProviderConfig(), http_post=flaky,
+        ProviderConfig(), http_post=slow,
         http_get=lambda u, t: (200, {"models": [{"name": "llava"}]}),
         sleep=lambda s: None)
     fallback = FakeVision()
@@ -490,10 +496,31 @@ def test_review_retry_conta_no_teto_de_visao(tmp_path):
         store, config=config, vision_providers=[ollama, fallback],
         download_transport=download_ok, sleep=lambda s: None)
     result = svc.analyze(now=NOW)
-    assert http_calls["n"] == 2
-    assert fallback.calls == 0
-    assert result["partial"] is True
+    assert http_calls["n"] == 1
+    assert fallback.calls == 1
+    assert result["partial"] is False
     assert result["provider_calls"]["vision"] == 2
+
+    # Erro de conexão (não timeout) retenta 1x e consome o teto inteiro.
+    store2, _ = make_store()
+    seed_video(store2)
+    http_calls2 = {"n": 0}
+    def flaky(url, payload, headers, timeout):
+        http_calls2["n"] += 1
+        raise ConnectionError("refused")
+    ollama2 = OllamaVisionProvider(
+        ProviderConfig(), http_post=flaky,
+        http_get=lambda u, t: (200, {"models": [{"name": "llava"}]}),
+        sleep=lambda s: None)
+    fallback2 = FakeVision()
+    svc2 = ViralContentIntelligence(
+        store2, config=config, vision_providers=[ollama2, fallback2],
+        download_transport=download_ok, sleep=lambda s: None)
+    result2 = svc2.analyze(now=NOW)
+    assert http_calls2["n"] == 2
+    assert fallback2.calls == 0
+    assert result2["partial"] is True
+    assert result2["provider_calls"]["vision"] == 2
 
 
 def test_review_imagem_externa_respeita_teto_e_legibilidade(tmp_path, monkeypatch):
@@ -598,3 +625,247 @@ def test_review_purge_preserva_aprovada(tmp_path):
     purged = svc.purge_expired(now=NOW + timedelta(days=60))
     assert purged["analyses"] == 0
     assert len(svc.list_analyses()) == 1
+
+
+# --- bug real 2026-12-13: conexão stale ao persistir -----------------------
+
+def _stale_error():
+    from sqlalchemy.exc import OperationalError
+    return OperationalError(
+        "UPDATE vci_analyses ...", {},
+        Exception("SSL connection has been closed unexpectedly"))
+
+
+def test_engine_postgres_pool_pre_ping_e_sqlite_ok():
+    pg = create_scout_engine("postgresql+psycopg2://user:pass@localhost:5432/db")
+    assert pg.pool._pre_ping is True
+    assert pg.pool._recycle == 300
+    pg.dispose()
+    sqlite = create_scout_engine("sqlite:///:memory:")
+    with sqlite.connect() as conn:
+        assert conn.exec_driver_sql("SELECT 1").scalar() == 1
+    sqlite.dispose()
+
+
+def test_persist_retry_conexao_stale_sem_regastar_provedor(tmp_path,
+                                                            monkeypatch):
+    store, engine = make_store()
+    seed_video(store)
+    vision = FakeVision()
+    svc = service(store, tmp_path, vision=[vision])
+    original = svc._persist_once
+    attempts = {"n": 0}
+
+    def flaky(values, analysis_id, is_update, now):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise _stale_error()
+        return original(values, analysis_id, is_update, now)
+
+    monkeypatch.setattr(svc, "_persist_once", flaky)
+    result = svc.analyze(now=NOW)
+    assert attempts["n"] == 2          # retry com conexão nova
+    assert vision.calls == 1           # provedor NÃO rechamado
+    assert result["partial"] is False
+    assert Path(result["package_dir"], "prompt.json").exists()
+    with engine.connect() as conn:
+        rows = conn.execute(select(vci_analyses)).all()
+    assert len(rows) == 1              # sem duplicar registro
+
+
+def test_persist_falha_definitiva_erro_claro_e_pacote_recuperavel(
+        tmp_path, monkeypatch, capsys):
+    store, engine = make_store()
+    seed_video(store)
+    vision = FakeVision()
+    svc = service(store, tmp_path, vision=[vision])
+
+    def always_stale(values, analysis_id, is_update, now):
+        raise _stale_error()
+
+    monkeypatch.setattr(svc, "_persist_once", always_stale)
+    with pytest.raises(PersistError) as excinfo:
+        svc.analyze(now=NOW)
+    package = Path(excinfo.value.package_dir)
+    assert (package / "prompt.json").exists()       # pacote em disco
+    assert "--persist-package" in str(excinfo.value)
+    with engine.connect() as conn:
+        assert conn.execute(select(vci_analyses)).all() == []
+
+    # Recuperação: reidrata do pacote sem provedor/quota, registro único.
+    monkeypatch.undo()
+    recovered = svc.persist_package(str(package), now=NOW)
+    assert recovered["recovered_from_package"] is True
+    assert recovered["provider_calls"] == 0
+    assert recovered["quota_units"] == 0
+    assert recovered["partial"] is False
+    assert vision.calls == 1           # não rechamou o provedor
+    again = svc.persist_package(str(package), now=NOW)
+    assert again["id"] == recovered["id"]   # idempotente, sem duplicar
+    with engine.connect() as conn:
+        assert len(conn.execute(select(vci_analyses)).all()) == 1
+
+
+def test_persist_package_pacote_antigo_sem_bloco_persist(tmp_path):
+    # Pacote gerado antes deste fix (caso real do Derik): manifesto sem
+    # "persist". Reidratação deriva brief/hash de título+tema.
+    store, engine = make_store()
+    seed_video(store)
+    svc = service(store, tmp_path)
+    result = svc.analyze(now=NOW)
+    package = Path(result["package_dir"])
+    manifest = json.loads((package / "prompt.json").read_text())
+    manifest.pop("persist", None)
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    with engine.begin() as conn:  # simula banco ainda com registro parcial
+        conn.execute(vci_analyses.update().values(
+            partial=True, provider=None, strategy_score=71.71))
+    recovered = svc.persist_package(str(package), now=NOW)
+    assert recovered["id"] == result["id"]      # atualiza o mesmo registro
+    assert recovered["partial"] is False
+    assert recovered["provider"] == "fake"
+    with engine.connect() as conn:
+        assert len(conn.execute(select(vci_analyses)).all()) == 1
+
+
+def test_persist_package_invalido_recusa(tmp_path):
+    store, _ = make_store()
+    svc = service(store, tmp_path)
+    with pytest.raises(ValueError, match="não encontrado"):
+        svc.persist_package(str(tmp_path / "nao-existe"))
+    empty = tmp_path / "vazio"
+    empty.mkdir()
+    with pytest.raises(ValueError, match="prompt.json ausente"):
+        svc.persist_package(str(empty))
+
+
+def test_cli_persist_falha_sem_traceback(tmp_path, capsys, monkeypatch):
+    db = tmp_path / "vci.db"
+    engine = create_engine(f"sqlite:///{db}")
+    store = ScoutStore(engine)
+    seed_video(store)
+    engine.dispose()
+    import cloud_hub.viral_content_intelligence as vci
+    original = vci.ViralContentIntelligence._persist_once
+
+    def always_stale(self, values, analysis_id, is_update, now):
+        raise _stale_error()
+
+    monkeypatch.setattr(vci.ViralContentIntelligence, "_persist_once",
+                        always_stale)
+    rc = main(["--db-url", f"sqlite:///{db}", "--brief-topic", "AI business",
+               "--package-dir", str(tmp_path / "thumbnails")])
+    assert rc == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["status"] == "persist_failed"
+    assert out["package_dir"]
+    assert "Traceback" not in json.dumps(out)
+    # E a recuperação pela CLI funciona com custo zero.
+    monkeypatch.setattr(vci.ViralContentIntelligence, "_persist_once",
+                        original)
+    rc = main(["--db-url", f"sqlite:///{db}",
+               "--persist-package", out["package_dir"]])
+    assert rc == 0
+    recovered = json.loads(capsys.readouterr().out)
+    assert recovered["recovered_from_package"] is True
+    assert recovered["quota_units"] == 0
+
+
+def test_conexao_fechada_durante_provedor(tmp_path):
+    # Nenhuma conexão/transação aberta enquanto o provedor (lento) roda:
+    # leituras fecham antes, persist abre conexão curta depois.
+    engine = create_engine(f"sqlite:///{tmp_path}/pool.db")
+    store = ScoutStore(engine)
+    seed_video(store)
+    seen = {}
+
+    class PoolCheckingVision(FakeVision):
+        def analyze(self, image_bytes, title):
+            seen["checkedout"] = engine.pool.checkedout()
+            return super().analyze(image_bytes, title)
+
+    svc = service(store, tmp_path, vision=[PoolCheckingVision()])
+    result = svc.analyze(now=NOW)
+    assert result["partial"] is False
+    assert seen["checkedout"] == 0
+
+
+def test_imagem_visao_reduzida_original_intacta(tmp_path):
+    original = jpeg_bytes(size=(1280, 720))
+    reduced = vision_image_bytes(original)
+    img = Image.open(io.BytesIO(reduced))
+    assert max(img.size) <= 896
+    assert img.size == (896, 504)
+    assert Image.open(io.BytesIO(original)).size == (1280, 720)
+    small = jpeg_bytes(size=(480, 270))
+    assert vision_image_bytes(small) == small  # já pequena: sem recodificar
+
+    # Provedor recebe a cópia reduzida; pacote guarda o original.
+    store, _ = make_store()
+    seed_video(store)
+    received = {}
+
+    class SizeVision(FakeVision):
+        def analyze(self, image_bytes, title):
+            received["size"] = Image.open(io.BytesIO(image_bytes)).size
+            return super().analyze(image_bytes, title)
+
+    svc = service(store, tmp_path, vision=[SizeVision()])
+    result = svc.analyze(now=NOW)
+    assert received["size"] == (896, 504)
+    ref = Image.open(Path(result["package_dir"]) / "referencia_original.jpg")
+    assert ref.size == (1280, 720)
+
+
+def test_paleta_modelo_repetida_nao_sobrescreve_medida(tmp_path):
+    # Bug real 2026-12-13: llava devolveu #FFC0C0 repetido e os prompts
+    # saíram com "#FFC0C0, #FFC0C0, #FFC0C0" em vez da paleta real.
+    store, _ = make_store()
+    seed_video(store)
+
+    class PinkVision(FakeVision):
+        def analyze(self, image_bytes, title):
+            result = super().analyze(image_bytes, title)
+            result["dominant_colors"] = ["#FFC0C0", "#FFC0C0", "pink",
+                                         "#ffc0c0", "não-é-cor"]
+            return result
+
+    svc = service(store, tmp_path, vision=[PinkVision()])
+    result = svc.analyze(now=NOW)
+    thumb = result["thumbnail_analysis"]
+    assert thumb["model_dominant_colors"] == ["#ffc0c0"]  # dedup + válido
+    assert "#ffc0c0" not in thumb["dominant_colors"]      # paleta medida
+    assert len(thumb["dominant_colors"]) == \
+        len(set(thumb["dominant_colors"]))
+    for prompt in result["prompts"].values():
+        assert "#FFC0C0, #FFC0C0" not in prompt
+        assert thumb["dominant_colors"][0] in prompt
+
+
+def test_reidratacao_regenera_prompts_com_paleta_corrigida(tmp_path):
+    # Pacote do Derik: prompts com cor repetida; --persist-package
+    # corrige paleta/prompts localmente, sem provedor.
+    store, _ = make_store()
+    seed_video(store)
+    vision = FakeVision()
+    svc = service(store, tmp_path, vision=[vision])
+    result = svc.analyze(now=NOW)
+    package = Path(result["package_dir"])
+    manifest = json.loads((package / "prompt.json").read_text())
+    manifest.pop("persist", None)  # pacote antigo
+    manifest["thumbnail_analysis"]["dominant_colors"] = ["#FFC0C0"] * 3
+    manifest["thumbnail_analysis"].pop("model_dominant_colors", None)
+    manifest["prompts"] = {
+        k: v + " colors #FFC0C0, #FFC0C0, #FFC0C0"
+        for k, v in manifest["prompts"].items()}
+    (package / "prompt.json").write_text(json.dumps(manifest))
+    calls_before = vision.calls
+    recovered = svc.persist_package(str(package), now=NOW)
+    assert vision.calls == calls_before
+    assert "#FFC0C0, #FFC0C0" not in recovered["prompts"]["A"]
+    fixed = json.loads((package / "prompt.json").read_text())
+    assert "#FFC0C0, #FFC0C0" not in fixed["prompts"]["A"]
+    assert "#FFC0C0, #FFC0C0" not in (package / "prompt.md").read_text()
+    colors = fixed["thumbnail_analysis"]["dominant_colors"]
+    assert len(colors) == len(set(colors)) and "#ffc0c0" not in colors
+    assert fixed["thumbnail_analysis"]["model_dominant_colors"] == ["#ffc0c0"]
