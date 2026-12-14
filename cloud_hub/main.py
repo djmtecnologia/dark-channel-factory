@@ -428,6 +428,8 @@ def opportunity_engine_panel(request: Request, admin: str = Depends(authenticate
 def opportunity_engine_decision(opportunity_id: str, request: Request,
                                 status: str = Form(...),
                                 note: str = Form(""),
+                                title: str = Form(""),
+                                change_title: bool = Form(False),
                                 admin: str = Depends(authenticate_admin)):
     """Decisão protegida (Basic Auth admin, sem sessão de tenant).
 
@@ -441,7 +443,13 @@ def opportunity_engine_decision(opportunity_id: str, request: Request,
         OpportunityBlocked, OpportunityEngine)
     service = OpportunityEngine(ScoutStore(engine))
     try:
-        return service.decide(opportunity_id, status, note or None)
+        # Chamada direta (testes) recebe os defaults Form(...) crus;
+        # só str/bool reais entram na decisão.
+        return service.decide(
+            opportunity_id, status,
+            note if isinstance(note, str) and note else None,
+            title=title if isinstance(title, str) and title else None,
+            change_title=change_title is True)
     except OpportunityBlocked as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

@@ -192,6 +192,7 @@ Listar / painel JSON / decidir / expurgar:
 python -m cloud_hub.opportunity_engine --list
 python -m cloud_hub.opportunity_engine --panel-json
 python -m cloud_hub.opportunity_engine --approve <OPPORTUNITY_ID> --note "aprovada"
+python -m cloud_hub.opportunity_engine --approve-rank 1 --title "<título candidato válido>" --output-file resultado-aprovacao.txt
 python -m cloud_hub.opportunity_engine --reject <OPPORTUNITY_ID> --note "motivo"
 python -m cloud_hub.opportunity_engine --adjust <OPPORTUNITY_ID> --note "o que ajustar"
 python -m cloud_hub.opportunity_engine --purge-expired
@@ -374,3 +375,36 @@ python -m cloud_hub.opportunity_engine --profile us_aibusinessus --retitle-top 3
   qwen2.5:3b em CPU responde em segundos/dezenas de segundos por
   chamada (premissa 30s/chamada) — top 3 em ~1–2 min; qwen2.5:14b
   pode levar minutos por chamada, suba o orçamento se trocar.
+
+## Aprovação com título escolhido (`--approve-rank` + `--title`)
+
+Derik escolhe o título final entre os candidatos válidos do
+`--retitle-top` ao aprovar (modo sombra: aprovar não produz, não
+publica e não cria VideoJob; quota/custo 0, segundos):
+
+```powershell
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --approve-rank 1 --title "The True Cost of Making Money with AI" --output-file resultado-aprovacao.txt
+# ou pelo id: --approve <OPPORTUNITY_ID> --title "..."
+```
+
+- `--approve-rank N` usa a mesma ordem do `--list` (score desc;
+  pendente vencida fora). `--title` só é aceito ao aprovar.
+- O título precisa casar (caixa/espaços insensíveis) com candidato
+  **válido** de `brief.title_candidates`. Candidato gravado com
+  prefixo de padrão vazado (`real_cost - The True Cost...`) é aceito
+  pela forma limpa e gravado limpo; candidato novo nunca nasce com
+  prefixo (strip na validação + prompt). Título fora dos candidatos,
+  candidato rejeitado ou título atual sem candidato correspondente
+  recusam com erro claro, sem alterar a decisão.
+- Ao aprovar com título: `title_suggested` vira o título limpo
+  escolhido e `brief.title_selected` registra
+  `{title, pattern, source_candidate, source, decided_at}`,
+  preservando candidatos, cenas, evidência, score e retenção; o
+  pacote manual existente é regravado na mesma pasta. `--list`,
+  painel e resumo do `--output-file` mostram `approved` + título
+  final (`title_final`).
+- Idempotente: repetir a mesma aprovação com o mesmo título é no-op
+  (`decided_at`/nota/seleção preservados). Trocar o título de já
+  aprovada exige `--change-title` explícito junto do novo `--title`;
+  sem a flag, recusa. Re-título posterior não troca título já
+  escolhido por Derik.

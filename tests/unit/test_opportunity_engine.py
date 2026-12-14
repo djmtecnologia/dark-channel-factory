@@ -2320,3 +2320,230 @@ def test_title_review_synonym_copy_soft_promise_language_why():
         "Nobody Tells You This Hidden Truth About AI Money?"]
     assert clickbait["scores"]["total"] < honest["scores"]["total"]
     assert clickbait["scores"]["total"] < 71.75  # não vence o atual fraco
+
+
+# ------------------------------------------- seleção de título na aprovação
+
+def _inject_title_candidates(store, opp):
+    """Candidatos como gravados pelo --retitle-top real, incluindo o
+    prefixo de padrão vazado no título do candidato válido."""
+    brief = dict(opp["brief"])
+    brief["title_candidates"] = [
+        {"title": "real_cost - The True Cost of Making Money with AI",
+         "pattern": "real_cost", "valid": True,
+         "rejection_reasons": [], "why": "custo real",
+         "source": "llm_local",
+         "scores": {"clarity": 90.0, "curiosity": 78.0,
+                    "specificity": 55.0, "thumbnail_coherence": 90.0,
+                    "total": 77.0}},
+        {"title": "I Tested AI Tools for 30 Days: Real Costs Shown",
+         "pattern": "honest_test", "valid": True,
+         "rejection_reasons": [], "why": "teste honesto",
+         "source": "llm_local",
+         "scores": {"clarity": 85.0, "curiosity": 65.0,
+                    "specificity": 75.0, "thumbnail_coherence": 60.0,
+                    "total": 72.0}},
+        {"title": "Make Money With AI Guaranteed Every Month",
+         "pattern": "number", "valid": False,
+         "rejection_reasons": ["promessa garantida de renda/resultado"],
+         "why": "promessa", "source": "llm_local",
+         "scores": {"clarity": 80.0, "curiosity": 65.0,
+                    "specificity": 35.0, "thumbnail_coherence": 60.0,
+                    "total": 60.0}}]
+    with store.engine.begin() as conn:
+        conn.execute(opp_opportunities.update().where(
+            opp_opportunities.c.id == opp["id"]).values(
+            brief_json=json.dumps(brief, ensure_ascii=False)))
+    return brief
+
+
+def test_approve_with_clean_title_from_prefixed_candidate(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    before = service.list_opportunities(now=NOW)[0]
+    approved = service.decide(
+        top["id"], "approved", "aprovada #1", now=NOW,
+        title="  the true cost   of making money with AI ")
+    assert approved["status"] == "approved"
+    assert approved["title_suggested"] == \
+        "The True Cost of Making Money with AI"  # limpo, sem prefixo
+    assert approved["title_final"] == approved["title_suggested"]
+    selected = approved["brief"]["title_selected"]
+    assert selected["title"] == "The True Cost of Making Money with AI"
+    assert selected["pattern"] == "real_cost"
+    assert selected["source_candidate"] == \
+        "real_cost - The True Cost of Making Money with AI"
+    assert selected["decided_at"] == NOW.isoformat()
+    # Candidatos (auditoria), cenas, score, evidência e retenção intactos.
+    assert approved["brief"]["title_candidates"][0]["title"].startswith(
+        "real_cost - ")
+    assert approved["score"] == before["score"]
+    assert json.dumps(approved["visual_plan"], sort_keys=True,
+                      default=str) == json.dumps(
+                          before["visual_plan"], sort_keys=True,
+                          default=str)
+    assert approved["evidence"] == before["evidence"]
+    assert approved["expires_at"] == before["expires_at"]
+    assert approved["quota_units"] == 0
+    assert approved["produces_or_publishes"] is False
+    # Pacote manual existente atualizado na mesma pasta, título limpo.
+    assert approved["package_updated"] is True
+    pack = (Path(approved["package_dir"]) / "prompt-pack.md").read_text(
+        encoding="utf-8")
+    assert "Título escolhido por Derik" in pack
+    assert "The True Cost of Making Money with AI" in pack
+    assert "real_cost - The True Cost" not in pack
+    # List/painel refletem approved + título escolhido.
+    listed = service.list_opportunities(now=NOW)[0]
+    assert listed["status"] == "approved"
+    assert listed["title_final"] == \
+        "The True Cost of Making Money with AI"
+    panel_opp = service.panel_data(now=NOW)["opportunities"][0]
+    assert panel_opp["brief"]["title_selected"]["pattern"] == "real_cost"
+    assert panel_opp["brief"]["title_candidates"][0]["title_clean"] == \
+        "The True Cost of Making Money with AI"
+
+
+def test_approve_with_prefixed_title_input_records_clean(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    approved = service.decide(
+        top["id"], "approve", now=NOW,
+        title="real_cost - The True Cost of Making Money with AI")
+    assert approved["title_suggested"] == \
+        "The True Cost of Making Money with AI"
+    assert "real_cost" not in approved["title_suggested"]
+
+
+def test_approve_title_outside_or_rejected_refused_no_change(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    for bad in ("Um Título Inventado Fora dos Candidatos",
+                "Make Money With AI Guaranteed Every Month",
+                top["title_suggested"]):  # atual sem candidato: recusa
+        with pytest.raises(OpportunityBlocked):
+            service.decide(top["id"], "approved", now=NOW, title=bad)
+    with pytest.raises(OpportunityBlocked):
+        service.decide(top["id"], "rejected", now=NOW,
+                       title="The True Cost of Making Money with AI")
+    listed = service.list_opportunities(now=NOW)[0]
+    assert listed["status"] == "pending_derik"  # nada alterado
+    assert listed["decided_at"] is None
+    assert "title_selected" not in listed["brief"]
+
+
+def test_approve_rank_cli_output_file_and_summary(tmp_path, capsys):
+    from cloud_hub.opportunity_engine import main as opp_main
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    assert service.list_opportunities(now=NOW)[0]["id"] == top["id"]
+    with pytest.raises(OpportunityBlocked):
+        service.decide_by_rank("us_aibusinessus", 999, "approved",
+                               now=NOW)
+    out = tmp_path / "resultado-aprovacao.txt"
+    code = opp_main([
+        "--db-url", f"sqlite:///{tmp_path}/opp.db",
+        "--approve-rank", "1",
+        "--title", "The True Cost of Making Money with AI",
+        "--output-file", str(out)])
+    assert code == 0
+    summary = capsys.readouterr().out
+    assert "status: approved" in summary
+    assert "#1 título final: The True Cost of Making Money with AI" \
+        in summary
+    assert "quota YouTube (unidades): 0" in summary
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["status"] == "approved" and saved["rank"] == 1
+    assert saved["title_final"] == \
+        "The True Cost of Making Money with AI"
+    # Combinações inválidas recusam antes de decidir.
+    assert opp_main(["--title", "Qualquer Título Válido Aqui"]) == 2
+    assert opp_main(["--approve-rank", "0"]) == 2
+    assert opp_main(["--approve", top["id"], "--approve-rank", "1"]) == 2
+    capsys.readouterr()
+
+
+def test_approve_title_idempotent_and_change_requires_flag(tmp_path):
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    first = service.decide(
+        top["id"], "approved", "vai", now=NOW,
+        title="The True Cost of Making Money with AI")
+    later = NOW + timedelta(hours=2)
+    again = service.decide(
+        top["id"], "approved", "outra nota", now=later,
+        title="the true cost of making money with ai")
+    assert again["idempotent"] is True
+    assert again["decided_at"] == first["decided_at"]  # não muda
+    assert again["decision_note"] == "vai"
+    assert again["brief"]["title_selected"]["decided_at"] == \
+        NOW.isoformat()
+    # Trocar sem flag explícita: recusa, nada muda.
+    with pytest.raises(OpportunityBlocked):
+        service.decide(
+            top["id"], "approved", now=later,
+            title="I Tested AI Tools for 30 Days: Real Costs Shown")
+    listed = service.list_opportunities(now=NOW)[0]
+    assert listed["title_final"] == \
+        "The True Cost of Making Money with AI"
+    # Com --change-title (change_title=True): troca registrada.
+    changed = service.decide(
+        top["id"], "approved", now=later, change_title=True,
+        title="I Tested AI Tools for 30 Days: Real Costs Shown")
+    assert changed["title_suggested"] == \
+        "I Tested AI Tools for 30 Days: Real Costs Shown"
+    assert changed["brief"]["title_selected"]["pattern"] == \
+        "honest_test"
+    assert changed["decided_at"] != first["decided_at"]
+
+
+def test_new_title_candidates_never_leak_pattern_prefix():
+    from cloud_hub.opportunity_engine import (
+        rank_title_candidates, score_title_candidate,
+        strip_title_pattern_prefix)
+    ranked = rank_title_candidates([
+        {"title": "real_cost - The True Cost of Making Money with AI",
+         "pattern": "real_cost", "why": "custo"},
+        {"title": "honest test: I Tested AI Tools for 30 Days Honestly",
+         "pattern": "honest_test", "why": "teste"},
+        {"title": "mistake - 3 Mistakes That Waste Money on AI Tools",
+         "pattern": "curiosity_gap", "why": "prefixo divergente"}],
+        "referência qualquer de outro tema", "REAL COST")
+    titles = [c["title"] for c in ranked]
+    assert "The True Cost of Making Money with AI" in titles
+    assert all(not t.split(" - ")[0] in (
+        "real_cost", "honest test", "mistake") for t in titles)
+    assert all(c["valid"] for c in ranked)
+    scored = score_title_candidate(
+        "real_cost - The True Cost of Making Money with AI",
+        "real_cost", "referência", "REAL COST")
+    assert scored["title"] == "The True Cost of Making Money with AI"
+    # Prefixo que não é o padrão do candidato não é removido na
+    # comparação estrita (candidato já gravado continua auditável).
+    assert strip_title_pattern_prefix(
+        "real_cost - Título Qualquer", "honest_test") == \
+        "real_cost - Título Qualquer"
+
+
+def test_retitle_preserves_title_selected_by_derik(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    store, service = make_service(tmp_path, config=cfg)
+    result = service.generate(now=NOW)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    service.decide(top["id"], "approved", now=NOW,
+                   title="The True Cost of Making Money with AI")
+    calls = {"n": 0}
+    service._title_provider = _fake_title_provider(calls)
+    out = service.retitle_top(top_n=1, force=True, now=NOW)
+    first = out["opportunities"][0]
+    assert first["status"] == "approved"
+    assert first["title_suggested"] == \
+        "The True Cost of Making Money with AI"  # re-título não troca
+    assert first["title_final"] == first["title_suggested"]
+    assert first["brief"]["title_selected"]["pattern"] == "real_cost"
