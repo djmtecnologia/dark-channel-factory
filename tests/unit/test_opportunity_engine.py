@@ -16,14 +16,14 @@ from sqlalchemy import select
 
 from cloud_hub.global_viral_scout import ScoutStore, create_scout_engine
 from cloud_hub.opportunity_engine import (
-    LINE_A, LINE_B, LINE_HYBRID, CallBudget, OpportunityBlocked,
-    OpportunityConfig, OpportunityEngine, affiliate_fit_for,
-    build_brief, build_scene_plan, fixture_preview_bytes,
-    fixture_search_transport,
+    LINE_A, LINE_B, LINE_HYBRID, CallBudget, OllamaVisionEvaluator,
+    OpportunityBlocked, OpportunityConfig, OpportunityEngine,
+    VisionEvaluationError, affiliate_fit_for, build_brief,
+    build_scene_plan, fixture_preview_bytes, fixture_search_transport,
     fixture_seed, fixture_vision_provider, normalize_evaluation,
     opportunity_score, opp_assets, opp_opportunities, parse_coverr,
     parse_local_manifest, parse_openverse, parse_pexels, parse_pixabay,
-    validate_candidate,
+    parse_vision_response, validate_candidate, vision_eval_schema,
 )
 
 NOW = datetime(2026, 12, 13, 22, 0, tzinfo=timezone.utc)
@@ -1684,7 +1684,8 @@ def test_time_budget_stops_gracefully_and_resume_continues(tmp_path):
         return fixture_vision_provider(scene, cand, image_bytes)
 
     cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
-                            visual_time_budget_seconds=10)
+                            visual_time_budget_seconds=10,
+                            vision_seconds_per_eval_estimate=6)
     _, service = make_service(tmp_path, config=cfg, vision=vision)
     service._monotonic = lambda: clock["t"]
     lines = []
@@ -1742,7 +1743,11 @@ def test_evaluation_cache_same_asset_same_scene_only(tmp_path):
 def test_performance_defaults():
     cfg = OpportunityConfig()
     assert cfg.visual_time_budget_seconds == 900
-    assert cfg.vision_image_max_side == 640
+    assert cfg.vision_image_max_side == 512
+    # Estimativa inicial = latência real medida no notebook
+    # (2026-12-14), não os 30s otimistas anteriores.
+    assert cfg.vision_seconds_per_eval_estimate == 220
+    assert cfg.vision_structured_output == "schema"
     assert cfg.max_evaluations_per_scene == 4
     assert cfg.vision_max_calls == 32
     assert cfg.asset_download_max_calls == 32
@@ -1841,3 +1846,224 @@ def test_ctrl_c_does_not_call_llm_after_interrupt(tmp_path):
     assert result["interrupted"] is True
     assert llm_calls["n"] == 0
     assert result["status"] == "partial"
+
+
+# ------------------------------------------------- visão estruturada
+
+def _vision_scene_cand():
+    scene = {"search_query": "ai workflow",
+             "visual_description": "hands configuring workflow on screen",
+             "narration_excerpt": "step by step, costs on screen",
+             "preferred_asset_type": "image"}
+    cand = {"sha256": "feed1234", "asset_type": "image",
+            "source": "pexels"}
+    return scene, cand
+
+
+def test_vision_schema_payload_and_fallback_counts_budget(tmp_path):
+    """Schema estrito primeiro; HTTP 400 rebaixa schema->json->text,
+    cada tentativa reservando teto (nunca retry escondido)."""
+    payloads = []
+    replies = [(400, {"error": "format not supported"}),
+               (400, {"error": "format not supported"}),
+               (200, {"response": json.dumps({
+                   "relevance": 80, "quality": 75, "continuity": 70,
+                   "aspect_fit": 90, "has_logo_or_brand": False,
+                   "has_readable_third_party_text": False,
+                   "has_known_person_face": False,
+                   "has_watermark": False, "is_black_or_empty": False,
+                   "notes": "ok"})})]
+
+    def http_post(url, payload, headers, timeout):
+        payloads.append(payload)
+        return replies.pop(0)
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    evaluator = OllamaVisionEvaluator(cfg, http_post=http_post)
+    _, service = make_service(tmp_path, config=cfg, vision=evaluator)
+    budget = CallBudget(cfg)
+    scene, cand = _vision_scene_cand()
+    result = service._evaluate(scene, cand, fixture_preview_bytes("x"),
+                               budget, {"eval_cache": {}})
+    assert result["status"] == "approved"
+    assert budget.summary()["used"]["vision_ollama"] == 3
+    assert payloads[0]["format"] == vision_eval_schema()
+    assert payloads[1]["format"] == "json"
+    assert "format" not in payloads[2]
+    assert all(p["keep_alive"] == "10m" for p in payloads)
+    assert all(p["options"] == {"temperature": 0, "num_predict": 160}
+               for p in payloads)
+    schema = vision_eval_schema()
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["relevance"] == {
+        "type": "number", "minimum": 0, "maximum": 100}
+    assert schema["properties"]["has_watermark"] == {"type": "boolean"}
+
+
+def test_parse_vision_response_tolerant_and_sanitized():
+    ok = parse_vision_response(
+        'Here is my score: ```json\n{"relevance": 80}\n``` done')
+    assert ok == {"relevance": 80}
+    with pytest.raises(VisionEvaluationError) as empty:
+        parse_vision_response("   ")
+    assert empty.value.kind == "invalid_json"
+    assert "vazia" in empty.value.detail
+    secret_like = "A" * 80
+    with pytest.raises(VisionEvaluationError) as prose:
+        parse_vision_response(f"I cannot score this {secret_like} image")
+    assert prose.value.kind == "invalid_json"
+    assert secret_like not in prose.value.snippet
+    assert "[omitido]" in prose.value.snippet
+
+
+def test_normalize_rejects_out_of_range_bool_nan_and_bad_flags():
+    base = {"relevance": 80, "quality": 75, "continuity": 70,
+            "aspect_fit": 90}
+    for bad in ({"relevance": 120}, {"relevance": True},
+                {"quality": float("nan")}, {"quality": -5},
+                {"continuity": "alto"}):
+        result = normalize_evaluation({**base, **bad}, 60)
+        assert result["status"] == "partial_invalid_response"
+        assert list(bad)[0] in result["reason"]
+    flagged = normalize_evaluation(
+        {**base, "has_watermark": "yes"}, 60)
+    assert flagged["status"] == "partial_invalid_response"
+    assert "has_watermark" in flagged["reason"]
+    missing = normalize_evaluation({"relevance": 80}, 60)
+    assert "quality" in missing["reason"]
+
+
+def test_vision_error_specific_by_cause(tmp_path):
+    """HTTP, modelo ausente, timeout e JSON inválido têm causa
+    nomeada no motivo — nunca RuntimeError genérico."""
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    scene, cand = _vision_scene_cand()
+    img = fixture_preview_bytes("x")
+
+    def evaluator_returning(status, data):
+        return OllamaVisionEvaluator(
+            cfg, http_post=lambda *a: (status, data))
+
+    _, service = make_service(
+        tmp_path, config=cfg,
+        vision=evaluator_returning(500, {"error": "boom"}))
+    state = {"eval_cache": {}}
+    result = service._evaluate(scene, cand, img, CallBudget(cfg), state)
+    assert result["pending_kind"] == "vision_unavailable"
+    assert "Ollama HTTP 500" in result["reason"]
+    assert "RuntimeError" not in result["reason"]
+
+    _, service = make_service(
+        tmp_path, config=cfg, seed=False,
+        vision=evaluator_returning(404, {"error": "model not found"}))
+    result = service._evaluate(scene, cand, img, CallBudget(cfg),
+                               {"eval_cache": {}})
+    assert "ausente no Ollama (HTTP 404)" in result["reason"]
+
+    def prose_vision(scene_, cand_, image_bytes):
+        raise VisionEvaluationError(
+            "invalid_json", "resposta de visão sem JSON válido",
+            snippet="I see a desk with a laptop")
+
+    _, service = make_service(tmp_path, config=cfg, seed=False, vision=prose_vision)
+    state = {"eval_cache": {}}
+    result = service._evaluate(scene, cand, img, CallBudget(cfg), state)
+    assert result["status"] == "partial_invalid_response"
+    assert "sem JSON válido 1/3" in result["reason"]
+    assert "I see a desk" in result["reason"]
+    assert "sem JSON válido" in state["ollama_unavailable_reason"]
+
+    def timeout_vision(scene_, cand_, image_bytes):
+        raise TimeoutError("read timed out")
+
+    _, service = make_service(tmp_path, config=cfg, seed=False, vision=timeout_vision)
+    result = service._evaluate(scene, cand, img, CallBudget(cfg),
+                               {"eval_cache": {}})
+    assert result["pending_kind"] == "vision_transient"
+    assert "timeout de visão local 1/3" in result["reason"]
+
+
+def test_vision_latency_calibration_persisted(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    _, service = make_service(tmp_path, config=cfg)
+    estimate, source = service._load_vision_latency()
+    assert estimate == 220 and "premissa" in source
+    state = {}
+    service._record_vision_latency(state, 0.2)  # fixture: ignorado
+    assert service._load_vision_latency()[0] == 220
+    service._record_vision_latency(state, 200.0)
+    service._record_vision_latency(state, 220.0)
+    estimate, source = service._load_vision_latency()
+    assert estimate == pytest.approx(210.0)
+    assert "média medida local (2" in source
+    # Outro modelo/tamanho de imagem: calibração não se aplica.
+    cfg.ollama_vision_model = "outro-modelo"
+    assert service._load_vision_latency()[0] == 220
+
+
+def test_time_guard_blocks_eval_that_does_not_fit(tmp_path):
+    """Restante menor que a latência histórica: não inicia avaliação
+    (nem reserva teto); cache hit continua custando zero."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    _, service = make_service(tmp_path, config=cfg, vision=vision)
+    clock = {"t": 1000.0}
+    service._monotonic = lambda: clock["t"]
+    scene, cand = _vision_scene_cand()
+    img = fixture_preview_bytes("x")
+    budget = CallBudget(cfg)
+    state = {"eval_cache": {}, "deadline_monotonic": 1100.0,
+             "seconds_per_eval_estimate": 220.0}
+    result = service._evaluate(scene, cand, img, budget, state)
+    assert result["pending_kind"] == "time_budget"
+    assert "restam ~100s" in result["reason"]
+    assert calls["n"] == 0
+    assert budget.summary()["used"]["vision_ollama"] == 0
+    assert state["time_budget_exceeded"] is True
+    # Com tempo suficiente avalia e cacheia; depois, mesmo sem tempo,
+    # o hit de cache resolve sem gastar.
+    state["deadline_monotonic"] = 2000.0
+    state.pop("time_budget_exceeded")
+    assert service._evaluate(
+        scene, cand, img, budget, state)["status"] == "approved"
+    assert calls["n"] == 1
+    clock["t"] = 1950.0
+    hit = service._evaluate(scene, cand, img, budget, state)
+    assert hit.get("cached_evaluation") is True
+    assert calls["n"] == 1
+
+
+def test_invalid_response_duration_calibrates_and_blocks_next(tmp_path):
+    """Resposta inválida de ~220s entra na média medida; a próxima
+    avaliação não inicia se não couber no orçamento restante."""
+    clock = {"t": 0.0}
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        clock["t"] += 220.0
+        raise VisionEvaluationError(
+            "invalid_json", "resposta de visão sem JSON válido",
+            snippet="prosa")
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            vision_seconds_per_eval_estimate=30)
+    _, service = make_service(tmp_path, config=cfg, vision=vision)
+    service._monotonic = lambda: clock["t"]
+    scene, cand = _vision_scene_cand()
+    img = fixture_preview_bytes("x")
+    budget = CallBudget(cfg)
+    state = {"eval_cache": {}, "deadline_monotonic": 420.0,
+             "seconds_per_eval_estimate": 30.0}
+    first = service._evaluate(scene, cand, img, budget, state)
+    assert first["status"] == "partial_invalid_response"
+    assert state["eval_seconds"] == [220.0]
+    second = service._evaluate(
+        scene, {**cand, "sha256": "other999"}, img, budget, state)
+    assert second["pending_kind"] == "time_budget"
+    assert calls["n"] == 1  # não queimou outra avaliação de ~220s
