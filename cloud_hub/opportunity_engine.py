@@ -5040,6 +5040,8 @@ class OpportunityEngine:
                now: Optional[datetime] = None, *,
                title: Optional[str] = None,
                change_title: bool = False,
+               allow_partial: bool = False,
+               change_decision: bool = False,
                write_package: bool = True) -> Dict[str, Any]:
         """Registra a decisão de Derik (modo sombra: aprovar NÃO
         produz/publica/cria VideoJob).
@@ -5103,11 +5105,39 @@ class OpportunityEngine:
                 raise OpportunityBlocked(
                     "oportunidade pendente vencida (retenção 30d); "
                     "gere de novo com dado vigente antes de decidir")
+            current_status = row.get("status")
+            if current_status in DECISION_STATUSES and \
+                    current_status != status and not change_decision:
+                raise OpportunityBlocked(
+                    f"oportunidade já decidida como {current_status}; "
+                    "trocar a decisão exige --change-decision "
+                    "explícito; decisão não alterada")
+            if expires and expires <= now and \
+                    current_status != status:
+                raise OpportunityBlocked(
+                    "oportunidade vencida (retenção 30d); decisão "
+                    "não pode mudar com evidência vencida")
+            if status == STATUS_APPROVED and \
+                    current_status != STATUS_APPROVED and \
+                    not allow_partial:
+                plan = _loads(row.get("visual_plan_json"), {})
+                scenes = [sc for sc in plan.get("scenes") or []
+                          if isinstance(sc, dict)]
+                resolved = sum(1 for sc in scenes
+                               if sc.get("selected_asset"))
+                if scenes and resolved < len(scenes):
+                    raise OpportunityBlocked(
+                        f"cenas resolvidas {resolved}/{len(scenes)}; "
+                        "aprovar parcial exige "
+                        "--allow-partial-scenes explícito; decisão "
+                        "não alterada")
             brief = _loads(row.get("brief_json"), {})
             values: Dict[str, Any] = {
                 "status": status,
                 "decision_note": _clean(note, 1000) or None,
                 "decided_at": now, "updated_at": now}
+            if not title and current_status == status:
+                idempotent = True  # repetir decisão: no-op total
             if title:
                 selected = self._match_title_candidate(brief, title)
                 previous = brief.get("title_selected") or {}
@@ -5140,6 +5170,11 @@ class OpportunityEngine:
                         "trocar o título exige --change-title "
                         "explícito; decisão não alterada")
                 else:
+                    if expires and expires <= now:
+                        raise OpportunityBlocked(
+                            "oportunidade vencida (retenção 30d); "
+                            "título não pode mudar com evidência "
+                            "vencida")
                     selected["decided_at"] = now.isoformat()
                     brief["title_selected"] = selected
                     options = [selected["title"]]
@@ -5213,7 +5248,8 @@ class OpportunityEngine:
             pattern = cand.get("pattern")
             clean = strip_title_pattern_prefix(cand.get("title"),
                                                pattern)
-            if cand.get("valid"):
+            if cand.get("valid") is True and clean and \
+                    pattern in TITLE_PATTERNS:
                 valid_titles.append(clean)
                 if _title_match_key(title, pattern) == \
                         _title_match_key(cand.get("title"), pattern):
@@ -5244,6 +5280,8 @@ class OpportunityEngine:
                        now: Optional[datetime] = None, *,
                        title: Optional[str] = None,
                        change_title: bool = False,
+                       allow_partial: bool = False,
+                       change_decision: bool = False,
                        write_package: bool = True) -> Dict[str, Any]:
         """Decide pela posição no ranking do perfil, na MESMA ordem
         do --list (score desc; pendente vencida fora da lista)."""
@@ -5262,6 +5300,8 @@ class OpportunityEngine:
         result = self.decide(listed[rank - 1]["id"], status, note,
                              now=now, title=title,
                              change_title=change_title,
+                             allow_partial=allow_partial,
+                             change_decision=change_decision,
                              write_package=write_package)
         result["rank"] = rank
         return result
@@ -5278,7 +5318,8 @@ class OpportunityEngine:
         with self.store.engine.connect() as conn:
             rows = [dict(r) for r in conn.execute(stmt.order_by(
                 opp_opportunities.c.score.desc(),
-                opp_opportunities.c.created_at.desc()).limit(
+                opp_opportunities.c.created_at.desc(),
+                opp_opportunities.c.id.asc()).limit(
                 max(1, min(limit, 200)))).mappings().all()]
         out = []
         for row in rows:
@@ -5567,6 +5608,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="autoriza trocar o título de "
                              "oportunidade já aprovada (exige "
                              "--title); sem a flag a troca é recusada")
+    parser.add_argument("--allow-partial-scenes", action="store_true",
+                        help="autoriza aprovar com cenas sem asset "
+                             "(explícito; sem a flag, parcial recusa)")
+    parser.add_argument("--change-decision", action="store_true",
+                        help="autoriza trocar decisão já registrada "
+                             "(ex.: reprovada -> aprovada)")
     parser.add_argument("--reject", default=None, metavar="OPPORTUNITY_ID")
     parser.add_argument("--adjust", default=None, metavar="OPPORTUNITY_ID")
     parser.add_argument("--note", default=None)
@@ -5618,7 +5665,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     decisions = [bool(args.approve), args.approve_rank is not None,
                  bool(args.reject), bool(args.adjust)]
     combo_error = None
-    if sum(decisions) > 1:
+    if any(decisions) and (args.retitle_top is not None or args.list
+                           or args.panel_json or args.purge_expired):
+        combo_error = ("decisão é exclusiva: não combine "
+                       "--approve/--approve-rank/--reject/--adjust "
+                       "com --retitle-top/--list/--panel-json/"
+                       "--purge-expired")
+    elif sum(decisions) > 1:
         combo_error = ("use só uma decisão por execução "
                        "(--approve/--approve-rank/--reject/--adjust)")
     elif args.title is not None and not (args.approve or
@@ -5708,18 +5761,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     args.profile, args.approve_rank, STATUS_APPROVED,
                     args.note, now=now, title=args.title,
                     change_title=args.change_title,
+                    allow_partial=args.allow_partial_scenes,
+                    change_decision=args.change_decision,
                     write_package=not args.no_packages)
             elif args.approve:
                 result = service.decide(
                     args.approve, STATUS_APPROVED, args.note, now=now,
                     title=args.title, change_title=args.change_title,
+                    allow_partial=args.allow_partial_scenes,
+                    change_decision=args.change_decision,
                     write_package=not args.no_packages)
             elif args.reject:
                 result = service.decide(args.reject, STATUS_REJECTED,
-                                        args.note, now=now)
+                                        args.note, now=now,
+                                        change_decision=args.change_decision)
             elif args.adjust:
                 result = service.decide(args.adjust, STATUS_ADJUST,
-                                        args.note, now=now)
+                                        args.note, now=now,
+                                        change_decision=args.change_decision)
             else:
                 result = service.generate(
                     args.profile, dry_run=False, now=now,

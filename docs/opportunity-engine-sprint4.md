@@ -408,3 +408,9 @@ python -m cloud_hub.opportunity_engine --profile us_aibusinessus --approve-rank 
   aprovada exige `--change-title` explícito junto do novo `--title`;
   sem a flag, recusa. Re-título posterior não troca título já
   escolhido por Derik.
+- Guardas do review: decisão é comando exclusivo (não combina com
+  `--retitle-top`/`--list`/`--panel-json`/`--purge-expired`);
+  repetir a mesma decisão é no-op mesmo sem `--title`; trocar uma
+  decisão já registrada exige `--change-decision`; aprovar com
+  cenas sem asset exige `--allow-partial-scenes`; decisão/título
+  não mudam após o vencimento da retenção.

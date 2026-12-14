@@ -430,6 +430,8 @@ def opportunity_engine_decision(opportunity_id: str, request: Request,
                                 note: str = Form(""),
                                 title: str = Form(""),
                                 change_title: bool = Form(False),
+                                allow_partial: bool = Form(False),
+                                change_decision: bool = Form(False),
                                 admin: str = Depends(authenticate_admin)):
     """Decisão protegida (Basic Auth admin, sem sessão de tenant).
 
@@ -449,7 +451,9 @@ def opportunity_engine_decision(opportunity_id: str, request: Request,
             opportunity_id, status,
             note if isinstance(note, str) and note else None,
             title=title if isinstance(title, str) and title else None,
-            change_title=change_title is True)
+            change_title=change_title is True,
+            allow_partial=allow_partial is True,
+            change_decision=change_decision is True)
     except OpportunityBlocked as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

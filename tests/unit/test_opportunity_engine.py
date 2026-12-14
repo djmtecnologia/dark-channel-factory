@@ -882,7 +882,8 @@ def test_partial_reused_reresolves_when_key_appears(tmp_path, monkeypatch):
     top = first["opportunities"][0]
     assert all(sc["resolution_status"] == "partial_unresolved"
                for sc in top["visual_plan"]["scenes"])
-    service.decide(top["id"], "approved", "vai", now=NOW)
+    service.decide(top["id"], "approved", "vai", now=NOW,
+                   allow_partial=True)  # parcial explícito
 
     monkeypatch.setenv("PEXELS_API_KEY", "test-key")
     second = service.generate(now=NOW)
@@ -2547,3 +2548,57 @@ def test_retitle_preserves_title_selected_by_derik(tmp_path):
         "The True Cost of Making Money with AI"  # re-título não troca
     assert first["title_final"] == first["title_suggested"]
     assert first["brief"]["title_selected"]["pattern"] == "real_cost"
+
+
+def test_decision_guards_review(tmp_path, capsys):
+    """Review PR #25: combo exclusivo, idempotência sem título,
+    troca de decisão/parcial só explícitos, valid estrito."""
+    from cloud_hub.opportunity_engine import main as opp_main
+    store, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    _inject_title_candidates(store, top)
+    # Decisão combinada com retitle não é ignorada em silêncio.
+    assert opp_main(["--db-url", f"sqlite:///{tmp_path}/opp.db",
+                     "--retitle-top", "1", "--approve-rank", "1",
+                     "--title",
+                     "The True Cost of Making Money with AI"]) == 2
+    capsys.readouterr()
+    assert service.list_opportunities(now=NOW)[0]["status"] == \
+        "pending_derik"
+    first = service.decide(top["id"], "approved", "nota", now=NOW,
+                           title="The True Cost of Making Money "
+                                 "with AI")
+    again = service.decide(top["id"], "approved", None,
+                           now=NOW + timedelta(hours=3))
+    assert again["idempotent"] is True
+    assert again["decision_note"] == "nota"
+    assert again["decided_at"] == first["decided_at"]
+    # Trocar decisão exige flag explícita.
+    with pytest.raises(OpportunityBlocked):
+        service.decide(top["id"], "rejected", now=NOW)
+    service.decide(top["id"], "rejected", now=NOW,
+                   change_decision=True)
+    with pytest.raises(OpportunityBlocked):
+        service.decide(top["id"], "approved", now=NOW,
+                       title="The True Cost of Making Money with AI")
+    # Parcial sem cenas: só com allow_partial explícito.
+    partial = [o for o in service.list_opportunities(now=NOW)
+               if not any(s.get("selected_asset")
+                          for s in o["visual_plan"]["scenes"])][0]
+    with pytest.raises(OpportunityBlocked):
+        service.decide(partial["id"], "approved", now=NOW)
+    assert service.decide(partial["id"], "approved", now=NOW,
+                          allow_partial=True)["status"] == "approved"
+    # valid não-booleano não aceita candidato rejeitado disfarçado.
+    brief = dict(top["brief"])
+    brief["title_candidates"] = [{
+        "title": "Guaranteed Rich With AI Every Month",
+        "pattern": "number", "valid": "false",
+        "rejection_reasons": ["promessa"]}]
+    with store.engine.begin() as conn:
+        conn.execute(opp_opportunities.update().where(
+            opp_opportunities.c.id == top["id"]).values(
+            brief_json=json.dumps(brief), status="pending_derik"))
+    with pytest.raises(OpportunityBlocked):
+        service.decide(top["id"], "approved", now=NOW,
+                       title="Guaranteed Rich With AI Every Month")
