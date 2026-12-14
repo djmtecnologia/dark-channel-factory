@@ -2016,7 +2016,8 @@ class OpportunityEngine:
 
     def _resolve_visuals(self, candidate: Dict[str, Any],
                          budget: CallBudget, used_hashes: set,
-                         vision_state: Dict[str, Any]) -> None:
+                         vision_state: Dict[str, Any],
+                         only_unresolved: bool = False) -> None:
         """Resolve assets cena a cena na ordem de fontes configurada.
 
         Para na primeira seleção aprovada; veto tenta o próximo
@@ -2028,6 +2029,12 @@ class OpportunityEngine:
         download = self._download or default_download_transport
         any_partial = False
         for scene in plan["scenes"]:
+            if only_unresolved and \
+                    scene.get("resolution_status") == "resolved" and \
+                    scene.get("selected_asset"):
+                # Cena já resolvida com asset válido não regasta busca,
+                # download nem visão numa reexecução.
+                continue
             selected = None
             scene_candidates: List[Dict[str, Any]] = []
             for source in self.config.source_order:
@@ -2327,6 +2334,56 @@ class OpportunityEngine:
                 # Corrida na mesma fingerprint: relê como reuso.
                 return self._persist_once(profile_key, mode, candidates, now)
 
+    def _insert_assets(self, conn, opp_id, profile_key, cand, now,
+                       scene_indexes=None) -> None:
+        seen_asset_keys = set()
+        for scene in cand["visual_plan"]["scenes"]:
+            if scene_indexes is not None and \
+                    scene["index"] not in scene_indexes:
+                continue
+            for entry in scene.get("candidates") or []:
+                if not entry.get("source_asset_id"):
+                    continue
+                asset_key = (scene["index"], entry.get("source"),
+                             str(entry.get("source_asset_id"))[:128])
+                if asset_key in seen_asset_keys:
+                    continue
+                seen_asset_keys.add(asset_key)
+                conn.execute(opp_assets.insert().values(
+                    id=str(uuid.uuid4()), opportunity_id=opp_id,
+                    profile_key=profile_key,
+                    scene_index=scene["index"],
+                    source=entry.get("source"),
+                    source_asset_id=str(
+                        entry.get("source_asset_id"))[:128],
+                    asset_type=entry.get("asset_type"),
+                    page_url=entry.get("page_url"),
+                    download_url=entry.get("download_url"),
+                    license=entry.get("license"),
+                    license_url=entry.get("license_url"),
+                    author=entry.get("author"),
+                    attribution_required=bool(
+                        entry.get("attribution_required")),
+                    width=entry.get("width")
+                    if isinstance(entry.get("width"), int) else None,
+                    height=entry.get("height")
+                    if isinstance(entry.get("height"), int) else None,
+                    duration_seconds=_num(
+                        entry.get("duration_seconds"), None)
+                    if entry.get("duration_seconds") is not None
+                    else None,
+                    sha256=entry.get("sha256"),
+                    hash_basis=entry.get("hash_basis"),
+                    cost_estimated=entry.get("cost_estimated")
+                    if isinstance(entry.get("cost_estimated"),
+                                  (int, float)) else None,
+                    selected=entry.get("status") == "selected",
+                    evaluation_status=entry.get("status"),
+                    evaluation_json=json.dumps(
+                        entry.get("evaluation") or {},
+                        ensure_ascii=False),
+                    created_at=now))
+
     def _persist_once(self, profile_key, mode, candidates, now):
         created = reused = 0
         saved: List[Dict[str, Any]] = []
@@ -2340,7 +2397,36 @@ class OpportunityEngine:
                     cand["input_fingerprint"])).mappings().first()
                 if existing:
                     reused += 1
-                    saved.append(self._row_to_dict(dict(existing)))
+                    if cand.get("_visual_reresolved"):
+                        # Re-resolução visual atualiza plano/assets/
+                        # parcial sem duplicar e sem tocar decisão,
+                        # brief, evidência, score ou retenção.
+                        indexes = set(
+                            cand.get("_reresolved_scene_indexes") or [])
+                        conn.execute(opp_opportunities.update().where(
+                            opp_opportunities.c.id == existing["id"]
+                        ).values(
+                            visual_plan_json=json.dumps(
+                                self._public_plan(cand["visual_plan"]),
+                                ensure_ascii=False),
+                            package_dir=cand.get("package_dir") or
+                            existing.get("package_dir"),
+                            partial=bool(cand.get("partial")),
+                            updated_at=now))
+                        if indexes:
+                            conn.execute(delete(opp_assets).where(
+                                opp_assets.c.opportunity_id ==
+                                existing["id"],
+                                opp_assets.c.scene_index.in_(indexes)))
+                            self._insert_assets(
+                                conn, existing["id"], profile_key, cand,
+                                now, scene_indexes=indexes)
+                        row = conn.execute(select(opp_opportunities).where(
+                            opp_opportunities.c.id ==
+                            existing["id"])).mappings().first()
+                        saved.append(self._row_to_dict(dict(row)))
+                    else:
+                        saved.append(self._row_to_dict(dict(existing)))
                     continue
                 opp_id = str(uuid.uuid4())
                 plan_public = self._public_plan(cand["visual_plan"])
@@ -2366,50 +2452,7 @@ class OpportunityEngine:
                     package_dir=cand.get("package_dir"),
                     status=STATUS_PENDING, partial=bool(cand.get("partial")),
                     created_at=now, updated_at=now, expires_at=expires))
-                seen_asset_keys = set()
-                for scene in cand["visual_plan"]["scenes"]:
-                    for entry in scene.get("candidates") or []:
-                        if not entry.get("source_asset_id"):
-                            continue
-                        asset_key = (scene["index"], entry.get("source"),
-                                     str(entry.get("source_asset_id"))[:128])
-                        if asset_key in seen_asset_keys:
-                            continue
-                        seen_asset_keys.add(asset_key)
-                        conn.execute(opp_assets.insert().values(
-                            id=str(uuid.uuid4()), opportunity_id=opp_id,
-                            profile_key=profile_key,
-                            scene_index=scene["index"],
-                            source=entry.get("source"),
-                            source_asset_id=str(
-                                entry.get("source_asset_id"))[:128],
-                            asset_type=entry.get("asset_type"),
-                            page_url=entry.get("page_url"),
-                            download_url=entry.get("download_url"),
-                            license=entry.get("license"),
-                            license_url=entry.get("license_url"),
-                            author=entry.get("author"),
-                            attribution_required=bool(
-                                entry.get("attribution_required")),
-                            width=entry.get("width")
-                            if isinstance(entry.get("width"), int) else None,
-                            height=entry.get("height")
-                            if isinstance(entry.get("height"), int) else None,
-                            duration_seconds=_num(
-                                entry.get("duration_seconds"), None)
-                            if entry.get("duration_seconds") is not None
-                            else None,
-                            sha256=entry.get("sha256"),
-                            hash_basis=entry.get("hash_basis"),
-                            cost_estimated=entry.get("cost_estimated")
-                            if isinstance(entry.get("cost_estimated"),
-                                          (int, float)) else None,
-                            selected=entry.get("status") == "selected",
-                            evaluation_status=entry.get("status"),
-                            evaluation_json=json.dumps(
-                                entry.get("evaluation") or {},
-                                ensure_ascii=False),
-                            created_at=now))
+                self._insert_assets(conn, opp_id, profile_key, cand, now)
                 created += 1
                 row = conn.execute(select(opp_opportunities).where(
                     opp_opportunities.c.id == opp_id)).mappings().first()
@@ -2520,14 +2563,20 @@ class OpportunityEngine:
                     f"· sha256 {selected.get('sha256')}")
             lines.append("")
             selected_bytes = scene.get("_selected_bytes")
+            assets_dir = package_dir / "assets"
+            asset_file = assets_dir / f"scene_{scene['index']:02d}.jpg"
+            if asset_file.is_symlink():
+                raise OpportunityBlocked(
+                    "asset do pacote é symlink; escrita recusada")
             if selected_bytes:
-                assets_dir = package_dir / "assets"
                 assets_dir.mkdir(exist_ok=True)
-                asset_file = assets_dir / f"scene_{scene['index']:02d}.jpg"
-                if asset_file.is_symlink():
-                    raise OpportunityBlocked(
-                        "asset do pacote é symlink; escrita recusada")
                 asset_file.write_bytes(selected_bytes)
+            elif not selected and asset_file.is_file():
+                # Cena que voltou a ficar sem seleção (re-resolução/
+                # force que falhou) não mantém asset velho no pacote
+                # como se ainda estivesse selecionado. Cena resolvida
+                # sem bytes novos preserva o arquivo existente.
+                asset_file.unlink()
         (package_dir / "prompt-pack.md").write_text(
             "\n".join(lines), encoding="utf-8")
         return str(package_dir)
@@ -2536,19 +2585,20 @@ class OpportunityEngine:
     def generate(self, profile_key: str = "us_aibusinessus", *,
                  dry_run: bool = False,
                  now: Optional[datetime] = None,
-                 write_packages: bool = True) -> Dict[str, Any]:
+                 write_packages: bool = True,
+                 force_visual: bool = False) -> Dict[str, Any]:
         now = _aware(now) or datetime.now(timezone.utc)
         mode = "dry_run" if dry_run else "live"
         key, token = self._acquire_lock(profile_key, mode)
         run_id = str(uuid.uuid4())
         try:
             return self._generate_inner(profile_key, mode, run_id, now,
-                                        write_packages)
+                                        write_packages, force_visual)
         finally:
             self._release_lock(key, token)
 
     def _generate_inner(self, profile_key, mode, run_id, now,
-                        write_packages):
+                        write_packages, force_visual=False):
         profile = self._profile(profile_key)
         references = self.read_references(profile_key, now)
         vci_by_video = self.read_vci(profile_key, now)
@@ -2562,28 +2612,84 @@ class OpportunityEngine:
         candidates = self._build_candidates(
             profile, references, vci_by_video, aci_run, demands, history,
             mode, now)
-        # Idempotência antes de gastar provedor: entrada já persistida
-        # não resolve visual de novo nem regasta busca/visão/geração.
+        # Idempotência sem prender o visual: oportunidade reutilizada
+        # não duplica nem regasta cena resolvida, mas cena
+        # partial_unresolved/pending das top N é re-resolvida quando a
+        # fonte aparece (ex.: chave carregada depois). --force-visual
+        # re-resolve até cena já resolvida, dentro dos mesmos tetos.
         with self.store.engine.connect() as conn:
-            existing_fps = {r[0] for r in conn.execute(select(
-                opp_opportunities.c.input_fingerprint).where(
-                opp_opportunities.c.profile_key == profile_key,
-                opp_opportunities.c.mode == mode)).all()}
+            existing_by_fp = {
+                r["input_fingerprint"]: dict(r) for r in conn.execute(
+                    select(opp_opportunities).where(
+                        opp_opportunities.c.profile_key == profile_key,
+                        opp_opportunities.c.mode == mode)).mappings().all()}
+        existing_fps = set(existing_by_fp)
         budget = CallBudget(self.config)
         vision_state: Dict[str, Any] = {}
         used_hashes = self._selected_hashes_elsewhere(None, mode, now)
-        resolved = 0
-        for cand in candidates:
-            if cand["input_fingerprint"] in existing_fps:
+        visual_reresolved = 0
+        for position, cand in enumerate(candidates):
+            existing = existing_by_fp.get(cand["input_fingerprint"])
+            in_top = position < self.config.visual_resolve_top_n
+            if existing is None:
+                if in_top:
+                    self._resolve_visuals(cand, budget, used_hashes,
+                                          vision_state)
+                else:
+                    for scene in cand["visual_plan"]["scenes"]:
+                        scene["resolution_status"] = "pending_resolution"
+                    cand["partial"] = True
                 continue
-            if resolved < self.config.visual_resolve_top_n:
-                self._resolve_visuals(cand, budget, used_hashes,
-                                      vision_state)
-                resolved += 1
+            # Reutilizada: parcial persistido conta para o status mesmo
+            # sem nenhuma chamada nesta execução. O parcial de
+            # evidência (ACI/VCI) do candidato fresco é a base ao
+            # re-resolver: cena resolvida não mantém parcial visual.
+            evidence_partial = bool(cand.get("partial"))
+            cand["partial"] = bool(existing.get("partial"))
+            if not in_top:
+                continue
+            expires = _aware(existing.get("expires_at"))
+            if expires is not None and expires <= now:
+                # Vencida: retenção encerrada, não gasta busca/visão
+                # nem atualiza plano além da retenção (nem com force).
+                continue
+            if existing.get("status") == STATUS_REJECTED and \
+                    not force_visual:
+                # Reprovada por Derik não consome teto a cada rerun;
+                # só --force-visual explícito re-resolve.
+                continue
+            plan = _loads(existing.get("visual_plan_json"), {})
+            scenes = plan.get("scenes") or []
+            unresolved = [sc for sc in scenes
+                          if sc.get("resolution_status") != "resolved"
+                          or not sc.get("selected_asset")]
+            if not force_visual and not unresolved:
+                continue  # resolvido não regasta sem a flag
+            cand["visual_plan"] = plan
+            cand["brief"] = _loads(existing.get("brief_json"),
+                                   cand["brief"])
+            cand["title_suggested"] = existing.get("title_suggested") or \
+                cand.get("title_suggested")
+            cand["score"] = existing.get("score") or cand["score"]
+            cand["score_components"] = _loads(
+                existing.get("score_components_json"),
+                cand["score_components"])
+            cand["partial"] = evidence_partial
+            if force_visual:
+                # Asset próprio pode ser reselecionado; dedup continua
+                # valendo contra as outras oportunidades/canais.
+                for sc in scenes:
+                    sha = (sc.get("selected_asset") or {}).get("sha256")
+                    if sha:
+                        used_hashes.discard(sha)
+                indexes = [sc["index"] for sc in scenes]
             else:
-                for scene in cand["visual_plan"]["scenes"]:
-                    scene["resolution_status"] = "pending_resolution"
-                cand["partial"] = True
+                indexes = [sc["index"] for sc in unresolved]
+            self._resolve_visuals(cand, budget, used_hashes, vision_state,
+                                  only_unresolved=not force_visual)
+            cand["_visual_reresolved"] = True
+            cand["_reresolved_scene_indexes"] = indexes
+            visual_reresolved += 1
         # Enriquecimento LLM opcional de títulos (teto 0 default), antes
         # do pacote manual p/ o pacote refletir o brief final.
         llm_status = "disabled"
@@ -2615,7 +2721,8 @@ class OpportunityEngine:
                     break
         if write_packages:
             for cand in candidates:
-                if cand["input_fingerprint"] in existing_fps:
+                if cand["input_fingerprint"] in existing_fps and \
+                        not cand.get("_visual_reresolved"):
                     continue
                 try:
                     cand["package_dir"] = self.write_package(cand)
@@ -2624,8 +2731,44 @@ class OpportunityEngine:
                     cand["package_error"] = type(exc).__name__
         created, reused, saved = self._persist(
             profile_key, mode, candidates, now)
-        partial = any(c.get("partial") for c in candidates) or \
-            bool(budget.exhausted) or llm_status.startswith("partial")
+        # Status honesto: completed só sem parcial relevante persistido
+        # (reutilizada parcial conta, mesmo com 0 chamadas na execução).
+        def _relevant(o):
+            # Reprovada/vencida não mantém a run parcial para sempre.
+            if o.get("status") == STATUS_REJECTED:
+                return False
+            exp = o.get("expires_at")
+            if isinstance(exp, str):
+                try:
+                    exp = datetime.fromisoformat(exp)
+                except ValueError:
+                    exp = None
+            exp = _aware(exp) if isinstance(exp, datetime) else None
+            return exp is None or exp > now
+
+        partial_saved = [o for o in saved
+                         if o.get("partial") and _relevant(o)]
+        partial = bool(partial_saved) or bool(budget.exhausted) or \
+            llm_status.startswith("partial")
+        partial_reason = None
+        if partial:
+            unresolved_scenes = sum(
+                1 for o in saved if _relevant(o)
+                for sc in (o.get("visual_plan") or {}).get("scenes") or []
+                if sc.get("resolution_status") != "resolved")
+            parts = []
+            if partial_saved:
+                parts.append(f"{len(partial_saved)} oportunidade(s) "
+                             "parcial(is)")
+            if unresolved_scenes:
+                parts.append(f"{unresolved_scenes} cena(s) sem asset "
+                             "selecionado")
+            if budget.exhausted:
+                parts.append("teto de chamadas atingido: " +
+                             ", ".join(sorted(budget.exhausted)))
+            if llm_status.startswith("partial"):
+                parts.append(f"llm_status={llm_status}")
+            partial_reason = "; ".join(parts) or "execução parcial"
         inputs = {"references": [r["video_id"] for r in references],
                   "vci_videos": sorted(vci_by_video.keys()),
                   "aci_run_id": (aci_run or {}).get("run_id"),
@@ -2649,6 +2792,8 @@ class OpportunityEngine:
                 "shadow_mode": True, "quota_units": 0,
                 "opportunities_created": created,
                 "opportunities_reused": reused,
+                "visual_reresolved": visual_reresolved,
+                "partial_reason": partial_reason,
                 "opportunities": saved, "inputs": inputs,
                 "provider_calls": budget.summary(),
                 "llm_status": llm_status,
@@ -2944,6 +3089,33 @@ def fixture_vision_provider(scene, candidate, image_bytes):
 # CLI
 # --------------------------------------------------------------------------
 
+def dotenv_source_warning(config: OpportunityConfig,
+                          cwd: Optional[str] = None) -> Optional[str]:
+    """Aviso quando falta chave de fonte licenciada no ambiente mas há
+    um .env no diretório: os CLIs da factory não carregam .env sozinhos
+    (mesmo padrão Scout/VCI/ACI). Só a EXISTÊNCIA do arquivo é checada —
+    nenhum valor é lido nem impresso."""
+    missing = []
+    for source in config.source_order:
+        key_env = (VISUAL_SOURCES.get(source) or {}).get("key_env")
+        if source == "openrouter_generation":
+            continue  # desligado por teto; não é fonte licenciada
+        if key_env and not os.getenv(key_env) and \
+                key_env not in missing:
+            missing.append(key_env)
+    if not missing:
+        return None
+    if not (Path(cwd or ".") / ".env").is_file():
+        return None
+    return ("chave(s) de fonte licenciada ausente(s) no ambiente: " +
+            ", ".join(missing) +
+            "; existe um .env neste diretório, mas este CLI não o "
+            "carrega sozinho — carregue as variáveis na sessão "
+            "(PowerShell: Get-Content .env | ForEach-Object { ... }) "
+            "e rode de novo; oportunidade parcial re-resolve o visual "
+            "sem duplicar")
+
+
 def _engine_from_env(db_url: Optional[str]) -> Engine:
     url = db_url or os.getenv("DATABASE_URL") or \
         "sqlite:///./global_viral_scout.db"
@@ -2978,6 +3150,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--generation-max-calls", type=int, default=None,
                         help="teto de geração OpenRouter (default 0)")
     parser.add_argument("--visual-resolve-top-n", type=int, default=None)
+    parser.add_argument("--force-visual", action="store_true",
+                        help="re-resolve o visual das top N mesmo já "
+                             "resolvido (sem a flag, só cena parcial/"
+                             "pendente é re-resolvida); respeita tetos, "
+                             "não duplica e preserva decisão")
     args = parser.parse_args(argv)
     config = OpportunityConfig()
     if args.package_dir:
@@ -3008,7 +3185,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 vision_provider=fixture_vision_provider)
             result: Any = service.generate(
                 args.profile, dry_run=True, now=now,
-                write_packages=not args.no_packages)
+                write_packages=not args.no_packages,
+                force_visual=args.force_visual)
         else:
             store = ScoutStore(_engine_from_env(args.db_url))
             service = OpportunityEngine(store, config=config)
@@ -3032,7 +3210,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 result = service.generate(
                     args.profile, dry_run=False, now=now,
-                    write_packages=not args.no_packages)
+                    write_packages=not args.no_packages,
+                    force_visual=args.force_visual)
+                warning = dotenv_source_warning(config)
+                if warning:
+                    result["env_warning"] = warning
     except OpportunityPersistError as exc:
         print(json.dumps({"status": "persist_failed", "error": str(exc),
                           "shadow_mode": True}, ensure_ascii=False))
