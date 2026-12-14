@@ -848,3 +848,166 @@ def test_review_invalid_preview_bytes_never_selected(tmp_path):
     for opp in result["opportunities"]:
         for scene in opp["visual_plan"]["scenes"]:
             assert scene["selected_asset"] is None
+
+
+# ------------------------------------------- re-resolução visual (fix)
+
+def _pexels_only_config(tmp_path, **overrides):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            source_order=["pexels"], **overrides)
+    return cfg
+
+
+def test_partial_reused_reresolves_when_key_appears(tmp_path, monkeypatch):
+    """Cenário real 2026-12-13: 1ª run sem chave carregada (parcial),
+    chave aparece na sessão, rerun re-resolve sem duplicar."""
+    calls = {"search": 0, "vision": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type, per_page)
+
+    def vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    store, service = make_service(
+        tmp_path, config=_pexels_only_config(tmp_path),
+        search=search, vision=vision)
+    first = service.generate(now=NOW)
+    assert first["status"] == "partial"
+    assert first["partial_reason"]
+    assert calls == {"search": 0, "vision": 0}  # sem fonte, sem gasto
+    top = first["opportunities"][0]
+    assert all(sc["resolution_status"] == "partial_unresolved"
+               for sc in top["visual_plan"]["scenes"])
+    service.decide(top["id"], "approved", "vai", now=NOW)
+
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    second = service.generate(now=NOW)
+    assert second["opportunities_created"] == 0
+    assert second["opportunities_reused"] == \
+        first["opportunities_created"]
+    assert second["visual_reresolved"] == 3
+    assert second["provider_calls"]["used"]["visual_search"] > 0
+    assert second["provider_calls"]["used"]["vision_ollama"] > 0
+    top2 = [o for o in second["opportunities"]
+            if o["id"] == top["id"]][0]
+    assert top2["status"] == "approved"  # decisão preservada
+    assert top2["decision_note"] == "vai"
+    assert all(sc["resolution_status"] == "resolved"
+               and sc["selected_asset"]
+               for sc in top2["visual_plan"]["scenes"])
+    # Pacote manual atualizado com o asset selecionado.
+    pack = Path(top2["package_dir"]) / "prompt-pack.md"
+    assert "Asset selecionado" in pack.read_text(encoding="utf-8")
+    # Sem duplicar linhas nem assets selecionados duplicados por cena.
+    with store.engine.connect() as conn:
+        rows = conn.execute(select(opp_opportunities)).all()
+        selected = conn.execute(select(opp_assets).where(
+            opp_assets.c.opportunity_id == top["id"],
+            opp_assets.c.selected.is_(True))).all()
+    assert len(rows) == first["opportunities_created"]
+    assert len(selected) == 7
+
+
+def test_resolved_rerun_no_recall_and_status_stays_partial(tmp_path):
+    calls = {"search": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type, per_page)
+
+    _, service = make_service(
+        tmp_path, config=_pexels_only_config(tmp_path), search=search)
+    first = service.generate(now=NOW)
+    after = dict(calls)
+    second = service.generate(now=NOW)
+    assert calls == after  # resolvido não regasta sem --force-visual
+    assert second["visual_reresolved"] == 0
+    assert second["provider_calls"]["used"]["visual_search"] == 0
+    # Além das top 3 segue pending_resolution: status honesto partial,
+    # nunca completed com parcial persistido (bug do rerun real).
+    assert second["status"] == "partial"
+    assert "parcial" in second["partial_reason"]
+
+
+def test_force_visual_reresolves_resolved_within_caps(tmp_path):
+    calls = {"search": 0, "vision": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type, per_page)
+
+    def vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, service = make_service(
+        tmp_path, config=_pexels_only_config(tmp_path),
+        search=search, vision=vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    service.decide(top["id"], "rejected", "não", now=NOW)
+    after = dict(calls)
+    forced = service.generate(now=NOW, force_visual=True)
+    assert forced["opportunities_created"] == 0
+    assert forced["visual_reresolved"] == 3
+    assert calls["search"] > after["search"]
+    assert forced["provider_calls"]["used"]["visual_search"] <= \
+        forced["provider_calls"]["caps"]["visual_search"]
+    assert forced["provider_calls"]["used"]["vision_ollama"] <= \
+        forced["provider_calls"]["caps"]["vision_ollama"]
+    top2 = [o for o in forced["opportunities"]
+            if o["id"] == top["id"]][0]
+    assert top2["status"] == "rejected"  # decisão preservada no force
+    assert all(sc["resolution_status"] == "resolved"
+               for sc in top2["visual_plan"]["scenes"])
+
+
+def test_reresolve_caps_unbreakable_partial(tmp_path, monkeypatch):
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    cfg = _pexels_only_config(tmp_path, visual_search_max_calls=2,
+                              vision_max_calls=2)
+    _, service = make_service(tmp_path, config=cfg)
+    service.generate(now=NOW)
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    second = service.generate(now=NOW)
+    used = second["provider_calls"]["used"]
+    assert used["visual_search"] <= 2
+    assert used["vision_ollama"] <= 2
+    assert second["status"] == "partial"
+    assert second["partial_reason"]
+
+
+def test_completed_only_when_nothing_partial(tmp_path, monkeypatch):
+    cfg = _pexels_only_config(
+        tmp_path, visual_resolve_top_n=12, visual_search_max_calls=100,
+        vision_max_calls=100, asset_download_max_calls=200,
+        candidates_per_scene=10)
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    _, service = make_service(tmp_path, config=cfg)
+    first = service.generate(now=NOW)
+    assert first["status"] == "partial"
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    second = service.generate(now=NOW)
+    assert second["opportunities_created"] == 0
+    assert all(not o["partial"] for o in second["opportunities"])
+    assert second["status"] == "completed"
+    assert second["partial_reason"] is None
+
+
+def test_dotenv_warning_without_reading_value(tmp_path, monkeypatch):
+    from cloud_hub.opportunity_engine import dotenv_source_warning
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    (tmp_path / ".env").write_text(
+        "PEXELS_API_KEY=valor-secreto-que-nao-pode-vazar\n",
+        encoding="utf-8")
+    warning = dotenv_source_warning(_pexels_only_config(tmp_path),
+                                    cwd=str(tmp_path))
+    assert warning and "PEXELS_API_KEY" in warning
+    assert "valor-secreto" not in warning
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    assert dotenv_source_warning(_pexels_only_config(tmp_path),
+                                 cwd=str(tmp_path)) is None

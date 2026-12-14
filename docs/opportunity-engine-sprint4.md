@@ -167,6 +167,27 @@ python -m cloud_hub.opportunity_engine --adjust <OPPORTUNITY_ID> --note "o que a
 python -m cloud_hub.opportunity_engine --purge-expired
 ```
 
+Reexecução e re-resolução visual: rodar de novo com a mesma entrada
+reutiliza as oportunidades (sem duplicar e sem apagar decisão), mas
+cena `partial_unresolved`/`pending_resolution` das top N é
+re-resolvida quando a fonte aparece — por exemplo, depois de carregar
+`PEXELS_API_KEY`/`PIXABAY_API_KEY` na sessão (este CLI, como
+Scout/VCI/ACI, não carrega `.env` sozinho; se faltar chave no ambiente
+e existir `.env` no diretório, a saída traz `env_warning` sem ler nem
+imprimir valor). Cena já resolvida não regasta busca/download/visão.
+Para forçar a re-resolução até do já resolvido, dentro dos mesmos
+tetos:
+
+```powershell
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --force-visual
+```
+
+O status da run é honesto: `completed` só sem parcial relevante
+persistido; havendo oportunidade parcial, `status: partial` com
+`partial_reason` agregado e `provider_calls` refletindo o gasto real
+da re-resolução. O pacote manual de prompts é atualizado após a
+re-resolução.
+
 Painel admin: `GET /opportunity-engine` (Basic Auth admin, como os
 demais painéis; sem sessão de tenant). Decisão via
 `POST /admin/opportunity-engine/<id>/decision` com header
