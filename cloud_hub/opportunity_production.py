@@ -1000,9 +1000,17 @@ class OpenRouterThumbnailProvider:
     @staticmethod
     def _usage_cost(data: Dict[str, Any]) -> Optional[float]:
         usage = data.get("usage") if isinstance(data, dict) else None
-        if isinstance(usage, dict):
-            return _money(usage.get("cost"))
-        return None
+        if not isinstance(usage, dict):
+            return None
+        costs = [_money(usage.get("cost"))]
+        details = usage.get("cost_details")
+        if isinstance(details, dict):
+            # BYOK: usage.cost pode vir 0 e a cobrança real estar
+            # no upstream; contar o maior p/ não liberar reserva.
+            costs.append(_money(
+                details.get("upstream_inference_cost")))
+        known = [c for c in costs if c is not None]
+        return max(known) if known else None
 
     def _extract_image(self, data: Dict[str, Any]) -> Optional[bytes]:
         items = data.get("data") if isinstance(data, dict) else None
@@ -1057,7 +1065,14 @@ class OpenRouterThumbnailProvider:
         deadline = self._monotonic() + \
             self.config.thumbnail_timeout_seconds
         while True:
-            image = self._extract_image(data)
+            try:
+                image = self._extract_image(data)
+            except ThumbnailProviderError as exc:
+                # Geração já cobrada: erro de download/base64 não
+                # pode perder o usage.cost (subcontaria o teto).
+                if exc.cost_usd is None:
+                    exc.cost_usd = self._usage_cost(data)
+                raise
             if image is not None:
                 return {"image_bytes": image,
                         "cost_usd": self._usage_cost(data),
@@ -1406,6 +1421,18 @@ class OpportunityProduction:
             state.update(manifest_present=True, corrupt=True)
             return state
         if not manifest_path.is_file():
+            # Variantes/rejeitadas no disco sem manifest: houve
+            # geração anterior e o gasto é desconhecido (manifest
+            # apagado não zera o teto do vídeo).
+            thumb_dir = manifest_path.parent
+            artifacts = []
+            if thumb_dir.is_dir():
+                artifacts = list(thumb_dir.glob("variante_*.jpg")) + \
+                    list((thumb_dir / "rejected").glob("*.jpg")) \
+                    if (thumb_dir / "rejected").is_dir() else \
+                    list(thumb_dir.glob("variante_*.jpg"))
+            if artifacts:
+                state.update(corrupt=True, prior_spend_unknown=True)
             return state
         state["manifest_present"] = True
         try:
@@ -2273,6 +2300,13 @@ class OpportunityProduction:
                                else "fallback local"))
                         continue
                     budget.settle(record, "generated", cost)
+                    if budget.committed_usd > budget.cap_usd + 1e-9:
+                        errors.append(
+                            "provedor cobrou acima do teto "
+                            f"US$ {budget.cap_usd:.2f} (comprometido "
+                            f"US$ {budget.committed_usd:.2f}); "
+                            "nenhuma chamada paga adicional")
+                        stop_paid = True
                     path = thumb_dir / f"variante_{letter}.jpg"
                     if path.is_symlink():
                         raise OpportunityBlocked(
@@ -2324,7 +2358,8 @@ class OpportunityProduction:
                 [v for v in openrouter_variants
                  if v.get("from_cache")]),
             "fallback_local_variants": fallback_letters,
-            "partial": bool(fallback_letters),
+            "partial": bool(fallback_letters) or bool(
+                summary.get("cap_exceeded_by_provider")),
             "blocker": blocker,
             "errors": errors,
             "strategy_source": strategy["source"],

@@ -547,3 +547,56 @@ def test_corrupt_manifest_still_blocks_next_run(tmp_path, monkeypatch):
     second = producer2.produce(rank=1, now=NOW, job_only=True)
     assert calls == []  # gasto desconhecido não "some" no manifest novo
     assert second["thumbnail"]["openrouter"]["calls_made"] == 0
+
+
+def test_provider_download_error_keeps_usage_cost(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    provider = OpenRouterThumbnailProvider(
+        ProductionConfig(),
+        http_post=lambda *a: (200, {
+            "data": [{"url": "https://evil.example/x.jpg"}],
+            "usage": {"cost": 0.04}}))
+    with pytest.raises(ThumbnailProviderError) as exc:
+        provider("prompt", "A")
+    assert exc.value.cost_usd == 0.04
+
+
+def test_provider_byok_upstream_cost_counts(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    encoded = base64.b64encode(mock_image_bytes()).decode()
+    provider = OpenRouterThumbnailProvider(
+        ProductionConfig(),
+        http_post=lambda *a: (200, {
+            "data": [{"b64_json": encoded}],
+            "usage": {"cost": 0, "cost_details": {
+                "upstream_inference_cost": 0.04}}}))
+    assert provider("prompt", "A")["cost_usd"] == 0.04
+
+
+def test_missing_manifest_with_variants_blocks_paid(tmp_path,
+                                                    monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    thumb_dir = package_dir / "production" / "thumbnail"
+    thumb_dir.mkdir(parents=True)
+    (thumb_dir / "variante_A.jpg").write_bytes(mock_image_bytes())
+    calls = []
+    producer = make_producer(store, cfg,
+                             thumbnail_provider=ok_provider(calls))
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    assert calls == []
+    assert result["thumbnail"]["openrouter"][
+        "prior_spend_unknown"] is True
+
+
+def test_actual_cost_above_cap_declared_partial(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    store, cfg, _ = seed_opportunity(tmp_path)
+    calls = []
+    producer = make_producer(
+        store, cfg, thumbnail_provider=ok_provider(calls, cost=5.0))
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    summary = result["thumbnail"]["openrouter"]
+    assert len(calls) == 1  # nenhuma chamada adicional após estourar
+    assert summary["cap_exceeded_by_provider"] is True
+    assert summary["partial"] is True
