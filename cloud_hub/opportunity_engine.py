@@ -2130,8 +2130,12 @@ class OpportunityEngine:
         except OSError:
             return None
         sha = entry.get("sha256")
-        if sha and entry.get("hash_basis") == "preview_bytes" and \
-                hashlib.sha256(data).hexdigest() != sha:
+        # hash_basis dos bytes baixados é "bytes" (candidate_hash);
+        # conferir contra ele é o que impede preview adulterado/
+        # corrompido no pacote de ser julgado e selecionado com a
+        # proveniência do candidato original.
+        if sha and entry.get("hash_basis") in ("bytes", "preview_bytes") \
+                and hashlib.sha256(data).hexdigest() != sha:
             return None
         return data
 
@@ -2209,6 +2213,29 @@ class OpportunityEngine:
                 if evaluation["status"] == "approved":
                     _accept(entry, image_bytes)
                     return True
+                if evaluation.get("pending_kind") == "invalid_preview":
+                    # Bytes que não são imagem nunca viram imagem numa
+                    # retomada: veto determinístico, sem loop de
+                    # reavaliação/re-busca a cada execução.
+                    entry["status"] = "vetoed"
+                    entry["rejection_reasons"] = [
+                        "preview não é imagem válida"]
+                    entry.pop("_preview_bytes", None)
+                    entry.pop("preview_file", None)
+                    return False
+                if evaluation["status"] == "partial_invalid_response":
+                    # JSON de visão inválido pode ser transitório, mas
+                    # retomar o mesmo candidato para sempre queimaria
+                    # teto de visão a cada run: no máximo 2 tentativas.
+                    attempts = int(entry.get("evaluation_attempts") or 0) + 1
+                    entry["evaluation_attempts"] = attempts
+                    if attempts >= 2:
+                        entry["status"] = "vetoed"
+                        entry["rejection_reasons"] = [
+                            "resposta de visão inválida em 2 tentativas"]
+                        entry.pop("_preview_bytes", None)
+                        entry.pop("preview_file", None)
+                        return False
                 entry["status"] = evaluation["status"] \
                     if evaluation["status"] in (
                         "vetoed", "pending_evaluation") \
@@ -2356,9 +2383,19 @@ class OpportunityEngine:
                                     "reason": type(exc).__name__})
                                 any_partial = True
                                 continue
+                    # per_page é maior que candidates_per_scene só p/
+                    # atravessar duplicados do dedup entre
+                    # oportunidades; candidatos NOVOS julgados por
+                    # fonte/cena continuam limitados a
+                    # candidates_per_scene, senão a 1ª fonte consome
+                    # as 6 avaliações da cena e as outras nem são
+                    # buscadas.
+                    source_considered = 0
                     for raw in raw_candidates[:self._search_per_page()]:
                         if selected or stop_scene or evaluations >= \
-                                self.config.max_evaluations_per_scene:
+                                self.config.max_evaluations_per_scene or \
+                                source_considered >= \
+                                self.config.candidates_per_scene:
                             break
                         cand = dict(raw)
                         # Transporte não reescreve a fonte: candidato de
@@ -2446,6 +2483,7 @@ class OpportunityEngine:
                                     "hash já selecionado em outro "
                                     "vídeo/canal (dedup)"]})
                             continue
+                        source_considered += 1
                         if not image_bytes:
                             # Sem preview não há julgamento: pendente
                             # honesto, sem gastar visão.

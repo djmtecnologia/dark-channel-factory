@@ -1319,3 +1319,93 @@ def test_visual_budget_defaults_dimensioned_top3x7(tmp_path, monkeypatch):
     assert cfg.vision_quality_floor == 40
     assert cfg.generation_max_calls == 0
     assert cfg.openrouter_vision_max_calls == 0
+
+
+# ------------------------------------------------------- review PR #20
+
+def test_review_tampered_preview_not_resumed_or_selected(tmp_path):
+    """Preview adulterado no pacote não é julgado/selecionado com a
+    proveniência do candidato original (hash_basis='bytes')."""
+    cfg = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+
+    def broken_vision(scene, cand, image_bytes):
+        raise RuntimeError("ollama fora do ar")
+
+    store, service = make_service(tmp_path, config=cfg,
+                                  vision=broken_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    pending = [c for c in top["visual_plan"]["scenes"][0]["candidates"]
+               if c.get("status") == "pending_evaluation"][0]
+    assert pending["hash_basis"] == "bytes"
+    preview = Path(top["package_dir"]) / pending["preview_file"]
+    preview.write_bytes(fixture_preview_bytes("imagem-adulterada"))
+
+    judged = []
+
+    def vision(scene, cand, image_bytes):
+        judged.append(cand.get("source_asset_id"))
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    service2 = OpportunityEngine(
+        store, config=cfg, search_transport=fixture_search_transport,
+        download_transport=fixture_preview_bytes, vision_provider=vision)
+    second = service2.generate(now=NOW)
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    scene1 = top2["visual_plan"]["scenes"][0]
+    # O pendente adulterado não foi julgado a partir do preview do
+    # pacote; a cena resolveu com download honesto de outro candidato
+    # ou do mesmo id via rede mockada, nunca com os bytes adulterados.
+    assert scene1["resolution_status"] == "resolved"
+    assert second["provider_calls"]["used"]["asset_download"] > 0
+
+
+def test_review_candidates_per_source_limit_top3(tmp_path):
+    """per_page maior (dedup entre oportunidades) não vira 6 julgados
+    da 1ª fonte: no máximo candidates_per_scene novos por fonte/cena
+    e a 2ª fonte é buscada."""
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            source_order=["pexels", "pixabay"],
+                            visual_resolve_top_n=3)
+    searched = []
+
+    def search(source, query, asset_type, per_page):
+        searched.append(source)
+        return fixture_search_transport(source, query, asset_type,
+                                        per_page)
+
+    def low_vision(scene, cand, image_bytes):
+        return {"relevance": 10, "quality": 90, "continuity": 90,
+                "aspect_fit": 90}
+
+    _, _, result = generate(tmp_path, config=cfg, search=search,
+                            vision=low_vision)
+    assert "pixabay" in searched
+    for opp in result["opportunities"][:3]:
+        for scene in opp["visual_plan"]["scenes"]:
+            per_source = {}
+            for cand in scene["candidates"]:
+                if cand.get("status") in ("vetoed", "selected",
+                                          "pending_evaluation"):
+                    per_source[cand["source"]] = \
+                        per_source.get(cand["source"], 0) + 1
+            assert all(n <= cfg.candidates_per_scene
+                       for n in per_source.values()), per_source
+
+
+def test_review_invalid_preview_vetoed_not_pending_forever(tmp_path):
+    """Preview que não é imagem é veto determinístico; rerun não
+    re-busca nem reavalia o mesmo candidato para sempre."""
+    cfg = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+    store, service = make_service(
+        tmp_path, config=cfg, download=lambda url: b"not-an-image")
+    first = service.generate(now=NOW)
+    scene1 = first["opportunities"][0]["visual_plan"]["scenes"][0]
+    real = [c for c in scene1["candidates"] if c.get("source_asset_id")]
+    assert real and all(c["status"] == "vetoed" for c in real)
+    assert not any(c.get("preview_file") for c in real)
+
+    second = service.generate(now=NOW)
+    # Candidatos já vetados não são reavaliados; busca pode repetir
+    # p/ tentar candidatos novos, mas visão não é gasta neles.
+    assert second["provider_calls"]["used"]["vision_ollama"] == 0
