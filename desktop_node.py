@@ -2007,8 +2007,20 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         except: pass
 
     print(f"⚡ [HARDWARE ACCEL] A utilizar Intel QSV para renderização {'VERTICAL' if is_short else 'HORIZONTAL'}...")
-    res = "720x1280" if is_short else "1280x720"
-    w, h = (720, 1280) if is_short else (1280, 720)
+    # Piloto de oportunidade aprovada pede 1920x1080 (padrão
+    # profissional da Sprint 4); default legado segue 1280x720.
+    # Whitelist fechada: job_data não inventa resolução qualquer.
+    _req_w = int((job_data or {}).get("render_width") or 0)
+    _req_h = int((job_data or {}).get("render_height") or 0)
+    if is_short:
+        res = "720x1280"
+        w, h = (720, 1280)
+    elif (_req_w, _req_h) == (1920, 1080):
+        res = "1920x1080"
+        w, h = (1920, 1080)
+    else:
+        res = "1280x720"
+        w, h = (1280, 720)
     
     output_long = os.path.join(OUTPUT_DIR, f"final_{job_id}.mp4")
     output_long_clean = os.path.join(OUTPUT_DIR, f"clean_{job_id}.mp4") if not is_short else output_long
@@ -2043,7 +2055,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         elif is_image:
             if is_hook_scene:
                 # HOOK: Ken Burns acelerado (zoom-in rápido)
-                visual_fx = f"scale=4000:-1,zoompan=z='min(zoom+0.004,1.6)':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
+                visual_fx = f"scale=4000:-1,zoompan=z='min(zoom+0.004,1.6)':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
             else:
                 # Efeito Ken Burns Variável (Zoom-in ou Zoom-out aleatório)
                 direction = random.choice(["in", "out"])
@@ -2052,7 +2064,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                     z_val = f"min(zoom+{zoom_speed},1.5)"
                 else:
                     z_val = f"max(zoom-{zoom_speed},1.0)"
-                visual_fx = f"scale=4000:-1,zoompan=z='{z_val}':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=1280x720,scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
+                visual_fx = f"scale=4000:-1,zoompan=z='{z_val}':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
         else:
             # Para VÍDEOS: Usamos escala e crop estáticos e robustos, evitando resoluções dinâmicas que congelam o FFmpeg/QSV no Windows.
             # Como os vídeos de B-roll já possuem movimento natural, a escala estática mantém o fluxo 100% fluido e compatível.
@@ -2096,10 +2108,14 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     # Pré-computa índice real da thumbnail (adicionada após música + SFX)
     # Índices: 0=audio, 1..N=vídeos, N+1=música, N+2..N+1+sfx=SFX, N+2+sfx=thumb
     num_uniq_videos = len(unique_short_video_paths)
-    music_file = fetch_background_music(music_mood)
+    # Piloto: sem música de fundo buscada sem proveniência/licença
+    # registrada (só narração + loudnorm true-peak).
+    _skip_music = bool((job_data or {}).get("skip_background_music"))
+    music_file = None if _skip_music else fetch_background_music(music_mood)
     has_music = music_file and os.path.exists(music_file)
     bg_music_fallback = get_resource_path("channel_setup/assets/audio/background_suspense.mp3")
-    _has_any_music_input = has_music or os.path.exists(bg_music_fallback)
+    _has_any_music_input = (not _skip_music) and (
+        has_music or os.path.exists(bg_music_fallback))
     
     music_input_idx = None
     if _has_any_music_input:
@@ -2133,7 +2149,9 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     # Garante que a narração XTTSv2 (naturalmente baixa) saia em volume broadcast máximo
     filter_complex += f"[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];"
     
-    if has_music:
+    if _skip_music:
+        filter_complex += "[voice]copy[a_final]"
+    elif has_music:
         music_idx = num_uniq_videos + 1
         filter_complex += f"[{music_idx}:a]volume=0.04,aloop=loop=-1:size=2e+09[bgm];"
         
@@ -2179,7 +2197,9 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             args_long.extend(["-stream_loop", "-1", "-i", p])
     
     # Adiciona a trilha sonora com loop infinito
-    if has_music:
+    if _skip_music:
+        pass
+    elif has_music:
         args_long.extend(["-stream_loop", "-1", "-i", music_file])
     else:
         bg_music_fallback = get_resource_path("channel_setup/assets/audio/background_suspense.mp3")
@@ -2261,7 +2281,37 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             print(f"❌ [FFMPEG CRITICAL ERROR]\n{res_long.stderr}")
             cleanup(); return False
 
-    if not is_short:
+    if not is_short and (job_data or {}).get("skip_shorts"):
+        # Piloto: sem Shorts derivados (e sem thumbnail externa dos
+        # Shorts); só queima a legenda amarela no longo, como abaixo.
+        print("🎬 [PILOTO] Shorts derivados pulados; queimando legendas no longo...")
+        best_enc = detect_best_encoder()
+        args_burn = [
+            ffmpeg_exe, "-i", output_long_clean,
+            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+            "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
+            "-pix_fmt", best_enc["pix_fmt"]
+        ]
+        if best_enc["args"]:
+            args_burn.extend(best_enc["args"])
+        args_burn.extend(["-c:a", "copy", output_long, "-y"])
+        res_burn = run_monitored_subprocess(to_relative_args(args_burn), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
+        if res_burn.returncode != 0:
+            args_burn_cpu = [
+                ffmpeg_exe, "-i", output_long_clean,
+                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "copy", output_long, "-y"
+            ]
+            res_burn = run_monitored_subprocess(to_relative_args(args_burn_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
+            if res_burn.returncode != 0:
+                cleanup(); return False
+        try:
+            if os.path.exists(output_long_clean):
+                os.remove(output_long_clean)
+        except:
+            pass
+    elif not is_short:
         print("📱 [SHORTS] Gerando 3 Shorts virais de 59 segundos...")
         
         # Adapta o arquivo SRT para formato vertical dos Shorts (max 24 caracteres por linha)
@@ -2482,9 +2532,23 @@ def render_video(job_data):
         cenas = []
         clip_durations = []
         
-        # Normalização universal do contrato de cenas (suporta b_roll_visual, b_roll_query, narration, text)
-        from shared.scene_normalizer import normalize_scenes
-        scenes_list = normalize_scenes(script_obj.get("scenes", []), fallback_topic=topic)
+        # Piloto de oportunidade aprovada: cenas já vêm com asset
+        # licenciado local materializado (local_asset_path +
+        # proveniência). Não normalizar (perderia o caminho) e não
+        # buscar b-roll/hook externo: só o asset aprovado entra.
+        is_pilot = bool(job_data.get("opportunity_pilot")
+                        or script_obj.get("opportunity_pilot"))
+        if is_pilot:
+            scenes_list = [dict(sc) for sc in script_obj.get("scenes", [])
+                           if isinstance(sc, dict)
+                           and sc.get("local_asset_path")]
+            if not scenes_list:
+                print("❌ [PILOTO] Nenhuma cena licenciada local no job; render recusado sem buscar substituto.")
+                return False
+        else:
+            # Normalização universal do contrato de cenas (suporta b_roll_visual, b_roll_query, narration, text)
+            from shared.scene_normalizer import normalize_scenes
+            scenes_list = normalize_scenes(script_obj.get("scenes", []), fallback_topic=topic)
 
         # Sprint 2.6 (Tarefa 2): Interpretação única do MasterAVPlan por job (stateless e segura)
         from desktop_worker.director_media_router import (
@@ -2494,7 +2558,8 @@ def render_video(job_data):
             build_hook_prompt,
             select_media_with_direction,
         )
-        director_plan = interpret_director_plan_safe(script_obj)
+        director_plan = interpret_director_plan_safe(
+            {} if is_pilot else script_obj)
         dir_by_scene_id, dir_by_order = build_scene_direction_index(director_plan)
         
         # Extract per-scene visual_cues from Retention Engine output for micro-pacing
@@ -2536,6 +2601,14 @@ def render_video(job_data):
         
         def download_assets(scene, scene_index=0):
             check_render_cancellation(job_data, stage="media_download")
+            if is_pilot:
+                local_path = scene.get("local_asset_path")
+                if not local_path or not os.path.exists(local_path):
+                    print(f"❌ [PILOTO] Cena {scene_index}: asset licenciado local ausente ({local_path}); sem busca substituta.")
+                    return None, None
+                used_assets.add(local_path)
+                assigned_paths.append(local_path)
+                return local_path, None
             # Prioridade de B-roll: 1. b_roll_visual, 2. b_roll_query, 3. fallback topic. Nunca 'AI technology' silencioso.
             visual_kw = (
                 scene.get("b_roll_visual")
@@ -2788,7 +2861,9 @@ def render_video(job_data):
         is_short_job = job_data.get("type") == "SHORT"
         
         # ⚡ INJEÇÃO DE CONTEÚDO FINAL (VÍDEOS LONGOS)
-        if not is_short_job:
+        # Piloto: nada injetado — as 7 cenas aprovadas (incl. CTA) são
+        # o vídeo; afiliado vai na descrição/comentário, sem cena extra.
+        if not is_short_job and not is_pilot:
             # 1. Injeção de QUIZ (se existir no roteiro)
             quiz_data = script_obj.get("quiz")
             if quiz_data and isinstance(quiz_data, dict):
@@ -2944,18 +3019,28 @@ def render_video(job_data):
                     shorts_paths.append((i, final_short))
 
         # 3. THUMBNAIL (Salva direto na pasta organizada)
-        from agents.designer.thumbnail_generator import orchestrate_thumbnail_generation
-        print(f"🎨 [Worker] Gerando Thumbnail na pasta {country_code}...")
-        thumb_results = orchestrate_thumbnail_generation(
-            job_id=job_id, title=topic, language=job_data.get("language", "en-US"),
-            niche=job_data.get("niche", "Money"), video_file_path=final_video_path
-        )
-        
-        # Move a thumb para a pasta final se ela foi gerada em outro lugar
-        raw_thumb_path = thumb_results.get("selected_thumbnail", {}).get("path")
         thumb_path = os.path.join(final_dest_dir, f"thumb_{job_id}.jpg")
-        if raw_thumb_path and os.path.exists(raw_thumb_path):
-            shutil.move(raw_thumb_path, thumb_path)
+        if is_pilot:
+            # Piloto: thumbnail aprovada/variantes locais já vêm do
+            # comando de produção; nenhuma chamada OpenRouter/HF aqui
+            # (teto 0) e pendente não bloqueia o render.
+            raw_thumb_path = job_data.get("thumbnail_path")
+            if raw_thumb_path and os.path.exists(raw_thumb_path):
+                shutil.copy2(raw_thumb_path, thumb_path)
+            else:
+                thumb_path = raw_thumb_path or thumb_path
+                print("🎨 [PILOTO] Thumbnail pending_derik (variantes locais no pacote); render segue sem thumb selecionada.")
+        else:
+            from agents.designer.thumbnail_generator import orchestrate_thumbnail_generation
+            print(f"🎨 [Worker] Gerando Thumbnail na pasta {country_code}...")
+            thumb_results = orchestrate_thumbnail_generation(
+                job_id=job_id, title=topic, language=job_data.get("language", "en-US"),
+                niche=job_data.get("niche", "Money"), video_file_path=final_video_path
+            )
+            # Move a thumb para a pasta final se ela foi gerada em outro lugar
+            raw_thumb_path = thumb_results.get("selected_thumbnail", {}).get("path")
+            if raw_thumb_path and os.path.exists(raw_thumb_path):
+                shutil.move(raw_thumb_path, thumb_path)
         
         # 4. DATA DE AGENDAMENTO (Para o Uploader)
         scheduled_at = pub_date if job_data.get("scheduled_at") else None
@@ -2980,6 +3065,11 @@ def render_video(job_data):
         gate_ok, gate_reason = quality_gate_black_and_subtitle(
             final_video_path, duration_sec=total_audio_sec
         )
+        if isinstance(job_data.get("_pilot_result"), dict):
+            job_data["_pilot_result"].update({
+                "final_video_path": final_video_path,
+                "thumbnail_path": thumb_path if os.path.exists(thumb_path) else None,
+                "qc_gate": gate_reason})
         if not gate_ok:
             print(f"❌ [QUALITY GATE] Vídeo vetado: {gate_reason}")
             return "FAILED_QC"
@@ -3039,6 +3129,8 @@ def render_video(job_data):
         
         # [NOVO] Escreve um arquivo de metadata para revisão/upload humano
         meta_path = os.path.join(final_dest_dir, f"metadata_{job_id}.txt")
+        if isinstance(job_data.get("_pilot_result"), dict):
+            job_data["_pilot_result"]["metadata_path"] = meta_path
         try:
             with open(meta_path, "w", encoding="utf-8") as f:
                 f.write(f"TITLE: {topic}\n")

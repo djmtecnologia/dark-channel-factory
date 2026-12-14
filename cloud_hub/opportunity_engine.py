@@ -5585,8 +5585,10 @@ def _engine_from_env(db_url: Optional[str]) -> Engine:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         description="Opportunity Engine A/B + Motor Visual — Sprint 4 "
-                    "(modo sombra: gera brief/plano; não produz/publica; "
-                    "quota YouTube 0)")
+                    "(modo sombra: gera brief/plano; quota YouTube 0) "
+                    "+ produção piloto de oportunidade aprovada "
+                    "(--produce-approved-rank: render local, sem "
+                    "publicar)")
     parser.add_argument("--db-url", default=None)
     parser.add_argument("--profile", default="us_aibusinessus")
     parser.add_argument("--dry-run", action="store_true",
@@ -5658,12 +5660,51 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="modelo Ollama de títulos (default "
                              "qwen2.5:3b; qwen2.5:14b é opcional e "
                              "mais lento)")
+    # Produção piloto (sprint pós-Sprint 4): só oportunidade approved,
+    # render local existente, upload/publicação desligados por
+    # construção — não existe flag de upload neste caminho.
+    parser.add_argument("--produce-approved-rank", type=int,
+                        default=None, metavar="N",
+                        help="produz o piloto da oportunidade "
+                             "APROVADA de rank N (mesma ordem do "
+                             "--list): VideoJob idempotente + render "
+                             "local 1080p30 + QC, terminando em "
+                             "AWAITING_APPROVAL p/ revisão de Derik; "
+                             "NÃO publica. Com --dry-run, só mostra "
+                             "o plano (sem job/render/gasto)")
+    parser.add_argument("--produce-approved", default=None,
+                        metavar="OPPORTUNITY_ID",
+                        help="idem --produce-approved-rank, pelo id")
+    parser.add_argument("--allow-partial-production",
+                        action="store_true",
+                        help="autoriza produzir com cenas licenciadas "
+                             "parciais (só as resolvidas entram; "
+                             "parcial declarado no relatório QC)")
+    parser.add_argument("--job-only", action="store_true",
+                        help="cria/reusa o VideoJob + roteiro/cenas/"
+                             "thumbnail/metadata sem renderizar "
+                             "(retomada renderiza depois)")
+    parser.add_argument("--force-render", action="store_true",
+                        help="renderiza de novo job piloto já em "
+                             "AWAITING_APPROVAL (sem duplicar job; "
+                             "roteiro/cenas em cache)")
+    parser.add_argument("--script-llm-max-calls", type=int,
+                        default=None,
+                        help="teto do LLM local de roteiro no piloto "
+                             "(default 2; 0 = template honesto)")
+    parser.add_argument("--production-time-budget-seconds", type=int,
+                        default=None,
+                        help="orçamento de tempo do piloto (default "
+                             "5400; 0 = sem limite); ao atingir antes "
+                             "do render, para retomável sem regastar")
     from cloud_hub.cli_output import add_output_arguments
     add_output_arguments(parser)
     args = parser.parse_args(argv)
     from cloud_hub.cli_output import emit_result, validate_output_path
     decisions = [bool(args.approve), args.approve_rank is not None,
                  bool(args.reject), bool(args.adjust)]
+    producing = args.produce_approved_rank is not None or \
+        bool(args.produce_approved)
     combo_error = None
     if any(decisions) and (args.retitle_top is not None or args.list
                            or args.panel_json or args.purge_expired):
@@ -5685,6 +5726,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     elif args.dry_run and any(decisions):
         combo_error = ("decisão não roda em --dry-run (fixture); "
                        "rode sem --dry-run no banco real")
+    elif producing and (any(decisions) or args.retitle_top is not None
+                        or args.list or args.panel_json
+                        or args.purge_expired):
+        combo_error = ("produção piloto é exclusiva: não combine "
+                       "--produce-approved-rank/--produce-approved "
+                       "com decisão/--retitle-top/--list/"
+                       "--panel-json/--purge-expired")
+    elif args.produce_approved_rank is not None and \
+            args.produce_approved:
+        combo_error = ("use só um: --produce-approved-rank ou "
+                       "--produce-approved")
+    elif args.produce_approved_rank is not None and \
+            args.produce_approved_rank < 1:
+        combo_error = ("--produce-approved-rank exige inteiro >= 1 "
+                       "(como no --list)")
+    elif not producing and (args.allow_partial_production
+                            or args.job_only or args.force_render
+                            or args.script_llm_max_calls is not None
+                            or args.production_time_budget_seconds
+                            is not None):
+        combo_error = ("--allow-partial-production/--job-only/"
+                       "--force-render/--script-llm-max-calls/"
+                       "--production-time-budget-seconds só com "
+                       "--produce-approved-rank/--produce-approved")
+    elif producing and args.dry_run and (args.job_only
+                                         or args.force_render):
+        combo_error = ("--dry-run de produção já é só plano; não "
+                       "combine com --job-only/--force-render")
     if combo_error:
         print(json.dumps({"status": "blocked", "error": combo_error,
                           "shadow_mode": True}, ensure_ascii=False))
@@ -5720,8 +5789,35 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             config.title_model
     now = datetime.now(timezone.utc)
     try:
-        if args.dry_run:
-            # Dry-run é SEMPRE memória+fixture: --db-url/DATABASE_URL são
+        if producing:
+            # Produção piloto lê o banco real (oportunidade aprovada).
+            # Com --dry-run é plano somente-leitura nesse banco: não
+            # cria job, não baixa asset, não chama LLM/render.
+            store = ScoutStore(_engine_from_env(args.db_url))
+            # Garante tabelas opp_*/vci p/ leitura (aditivo, como o
+            # restante do CLI); o plano não cria job/asset/render.
+            OpportunityEngine(store, config=config)
+            from cloud_hub.opportunity_production import (
+                OpportunityProduction, ProductionConfig)
+            producer = OpportunityProduction(
+                store, config=config,
+                production_config=ProductionConfig(
+                    script_llm_max_calls=args.script_llm_max_calls,
+                    time_budget_seconds=
+                    args.production_time_budget_seconds),
+                progress=None if args.quiet else
+                (lambda line: print(line, file=sys.stderr,
+                                    flush=True)))
+            result = producer.produce(
+                args.profile, rank=args.produce_approved_rank,
+                opportunity_id=args.produce_approved,
+                dry_run=args.dry_run,
+                allow_partial=args.allow_partial_production,
+                job_only=args.job_only,
+                force_render=args.force_render, now=now)
+        elif args.dry_run:
+            # Dry-run de geração é SEMPRE memória+fixture:
+            # --db-url/DATABASE_URL são
             # ignorados aqui p/ nunca semear fixture em banco real.
             # Dry-run nunca toca o banco de produção: memória + fixture.
             store = ScoutStore(create_scout_engine("sqlite://"))
@@ -5807,6 +5903,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not emit_result(result, args.output_file,
                        args.overwrite_output):
         return 2  # erro já no stderr e resultado completo no stdout
+    if producing and isinstance(result, dict) and result.get(
+            "status") in ("failed_qc", "render_failed"):
+        return 3  # QC/render reprovado nunca é sucesso silencioso
     return 0
 
 

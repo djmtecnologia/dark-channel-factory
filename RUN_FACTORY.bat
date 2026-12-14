@@ -18,6 +18,7 @@ echo [9] Resetar Jobs ZUMBIS (THINKING/DRAFTED presos)
 echo [10] MODO ELITE 2026 (Multi-Canal US, FR, ES, DE)
 echo [11] FORCAR MODO ELITE (Ignorar Cotas Diarias)
 echo [12] MODO ELITE POR PAIS (Escolher Idiomas Especificos)
+echo [13] PILOTO OPORTUNIDADE APROVADA #1 (render local, SEM publicar)
 echo.
 set /p opt="Escolha uma opcao: "
 
@@ -33,6 +34,7 @@ if "%opt%"=="9" goto op9
 if "%opt%"=="10" goto op10
 if "%opt%"=="11" goto op11
 if "%opt%"=="12" goto op12
+if "%opt%"=="13" goto op13
 
 echo [ERRO] Opcao invalida.
 pause
@@ -120,5 +122,18 @@ echo Idiomas disponiveis: en-US, fr-FR, es-ES, de-DE
 echo Exemplo para Espanha e Alemanha: es-ES,de-DE
 set /p langs="Digite os idiomas (separados por virgula): "
 python elite_production_test.py --force --langs "%langs%"
+pause
+goto start
+
+:op13
+echo [PILOTO] Oportunidade aprovada rank 1 - primeiro o plano (dry-run, sem gasto)...
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt
+echo.
+echo Plano gravado em resultado-piloto-plano.txt
+set /p confirma="Produzir o piloto agora? Render local 1080p, SEM publicar (S/N): "
+if /i not "%confirma%"=="S" goto start
+echo [PILOTO] Produzindo (estimativa no plano; termina em AWAITING_APPROVAL p/ sua revisao)...
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --output-file resultado-piloto.txt
+echo Resultado gravado em resultado-piloto.txt
 pause
 goto start
