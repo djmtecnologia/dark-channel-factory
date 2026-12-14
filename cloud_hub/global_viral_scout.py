@@ -1602,16 +1602,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         profile = MonitoringProfile()
     if args.purge_expired:
-        emit_result(store.purge_expired(now, profile.retention_days),
-                    args.output_file, args.overwrite_output); return 0
+        ok = emit_result(store.purge_expired(now,
+                         profile.retention_days),
+                         args.output_file, args.overwrite_output)
+        return 0 if ok else 2
     if args.rescore:
         # Antes do live de propósito: --seed-profiles --rescore atualiza
         # o default antigo e reavalia o ranking sem chamar a API.
-        emit_result(store.rescore_profile(profile.profile_key),
-                    args.output_file, args.overwrite_output); return 0
+        ok = emit_result(store.rescore_profile(profile.profile_key),
+                         args.output_file, args.overwrite_output)
+        return 0 if ok else 2
     if args.panel_json:
-        emit_result(store.panel_data(profile.profile_key, now),
-                    args.output_file, args.overwrite_output); return 0
+        ok = emit_result(store.panel_data(profile.profile_key, now),
+                         args.output_file, args.overwrite_output)
+        return 0 if ok else 2
     if args.dry_run:
         scout = GlobalViralScout(store, api_key=None, transport=fixture_transport(now))
         result = scout.run(profile, now=now, mode="dry_run", allow_inactive=True)
@@ -1630,7 +1634,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps({"status": "blocked", "error": str(exc)},
                              ensure_ascii=False))
             return 2
-    emit_result(result, args.output_file, args.overwrite_output)
+    if not emit_result(result, args.output_file,
+                       args.overwrite_output):
+        return 2
     return 0 if result["status"] in {"completed", "partial"} else 1
 
 

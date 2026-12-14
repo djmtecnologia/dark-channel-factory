@@ -1748,3 +1748,96 @@ def test_performance_defaults():
     assert cfg.asset_download_max_calls == 32
     assert cfg.generation_max_calls == 0
     assert cfg.openrouter_vision_max_calls == 0
+
+
+def test_output_file_tmp_symlink_and_race_do_not_lose_result(
+        tmp_path, capsys):
+    """Review PR #22: temporário previsível permitia symlink
+    pré-plantado sobrescrever arquivo alheio; arquivo criado entre
+    validação e escrita perdia o resultado inteiro."""
+    import os as _os
+    from cloud_hub.cli_output import emit_result, write_result_file
+    victim = tmp_path / "victim.txt"
+    victim.write_text("ORIGINAL", encoding="utf-8")
+    out = tmp_path / "out.json"
+    (tmp_path / f".out.json.tmp-{_os.getpid()}").symlink_to(victim)
+    write_result_file({"a": 1}, str(out))
+    assert victim.read_text(encoding="utf-8") == "ORIGINAL"
+    assert json.loads(out.read_text(encoding="utf-8")) == {"a": 1}
+    # Symlink quebrado no destino: não substituir em silêncio.
+    link = tmp_path / "link.json"
+    link.symlink_to(tmp_path / "nowhere.json")
+    assert emit_result({"status": "completed"}, str(link), False) \
+        is False
+    assert link.is_symlink()
+    # Corrida: destino criado depois da validação inicial.
+    race = tmp_path / "race.json"
+    race.write_text("meanwhile", encoding="utf-8")
+    assert emit_result({"status": "completed", "marker": "RESULT"},
+                       str(race), False) is False
+    captured = capsys.readouterr()
+    assert "RESULT" in captured.out  # resultado não se perde
+    assert "erro ao gravar" in captured.err
+    assert race.read_text(encoding="utf-8") == "meanwhile"
+
+
+def test_evaluation_cache_narration_floor_and_opportunity(tmp_path):
+    """Review PR #22: cache reusava nota com narração diferente e
+    aprovava sob piso antigo depois de o piso subir."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        return {"relevance": 55, "quality": 80, "continuity": 80,
+                "aspect_fit": 80}
+
+    _, service = make_service(tmp_path, vision=vision)
+    budget = CallBudget(service.config)
+    state = {"eval_cache": {},
+             "current_opportunity_fingerprint": "opp-1"}
+    scene = {"search_query": "ai workflow",
+             "visual_description": "hands on screen",
+             "narration_excerpt": "costs shown on screen",
+             "preferred_asset_type": "image"}
+    cand = {"sha256": "abc123", "asset_type": "image",
+            "source": "pexels"}
+    img = fixture_preview_bytes("x")
+    assert service._evaluate(
+        scene, cand, img, budget, state)["status"] == "approved"
+    # Narração diferente = pergunta diferente: reavalia.
+    other = dict(scene, narration_excerpt="ethics of fake influencers")
+    service._evaluate(other, cand, img, budget, state)
+    assert calls["n"] == 2
+    # Outra oportunidade, mesma cena: não reusa nota.
+    state["current_opportunity_fingerprint"] = "opp-2"
+    service._evaluate(scene, cand, img, budget, state)
+    assert calls["n"] == 3
+    # Piso sobe: hit de cache é reaplicado e veta sem regastar visão.
+    state["current_opportunity_fingerprint"] = "opp-1"
+    service.config.vision_relevance_floor = 90
+    hit = service._evaluate(scene, cand, img, budget, state)
+    assert hit["status"] == "vetoed"
+    assert hit.get("cached_evaluation") is True
+    assert calls["n"] == 3
+
+
+def test_ctrl_c_does_not_call_llm_after_interrupt(tmp_path):
+    """Review PR #22: após Ctrl+C o enriquecimento LLM ainda era
+    chamado (3x na sonda), contra a ordem de parar do operador."""
+    def vision(scene, cand, image_bytes):
+        raise KeyboardInterrupt
+
+    llm_calls = {"n": 0}
+
+    def llm(prompt):
+        llm_calls["n"] += 1
+        return "Some Original Title"
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            llm_max_calls=3)
+    _, service = make_service(tmp_path, config=cfg, vision=vision)
+    service._llm = llm
+    result = service.generate(now=NOW)
+    assert result["interrupted"] is True
+    assert llm_calls["n"] == 0
+    assert result["status"] == "partial"

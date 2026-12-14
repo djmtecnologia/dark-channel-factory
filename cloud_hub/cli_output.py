@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
+import sys
 from pathlib import Path
 from typing import Any, List, Optional
 
@@ -29,12 +31,22 @@ def validate_output_path(path: Optional[str],
     target = Path(path)
     if target.is_dir():
         return f"--output-file aponta para um diretório: {path}"
-    if target.exists() and not overwrite:
+    # lexists: symlink quebrado também é arquivo do operador — nunca
+    # substituir em silêncio sem --overwrite-output.
+    if os.path.lexists(target) and not overwrite:
         return (f"--output-file já existe e não será sobrescrito: "
                 f"{path} (use --overwrite-output para substituir)")
     parent = target.parent
     if str(parent) and parent.exists() and not parent.is_dir():
         return f"diretório pai de --output-file não é diretório: {parent}"
+    # Descobrir ANTES de gastar horas/quota que o destino não é
+    # gravável: ancestral existente mais próximo precisa ser diretório
+    # com permissão de escrita.
+    ancestor = parent if str(parent) else Path(".")
+    while not ancestor.exists() and str(ancestor.parent) not in ("", "."):
+        ancestor = ancestor.parent
+    if ancestor.exists() and not os.access(ancestor, os.W_OK):
+        return f"sem permissão de escrita para --output-file: {path}"
     return None
 
 
@@ -51,13 +63,31 @@ def write_result_file(result: Any, path: str,
     if str(target.parent):
         target.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(result, ensure_ascii=False, indent=2, default=str)
-    tmp = target.with_name(f".{target.name}.tmp-{os.getpid()}")
+    # Temporário com nome imprevisível criado com O_EXCL: nome
+    # previsível (pid) permitia symlink pré-plantado no diretório
+    # desviar a escrita e sobrescrever arquivo alheio (review PR #22).
+    tmp = None
+    fd = None
+    for _ in range(10):
+        candidate = target.with_name(
+            f".{target.name}.tmp-{secrets.token_hex(8)}")
+        try:
+            fd = os.open(candidate, os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                         0o600)
+            tmp = candidate
+            break
+        except FileExistsError:
+            continue
+    if tmp is None or fd is None:
+        raise OSError(f"não foi possível criar temporário p/ {path}")
     try:
-        tmp.write_text(text + "\n", encoding="utf-8")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+        # os.replace sobre symlink substitui o link, não o alvo.
         os.replace(tmp, target)
     finally:
         try:
-            if tmp.exists():
+            if tmp.exists() or os.path.lexists(tmp):
                 tmp.unlink()
         except OSError:
             pass
@@ -103,15 +133,28 @@ def summarize_result(result: Any, output_path: str) -> List[str]:
 
 
 def emit_result(result: Any, output_file: Optional[str] = None,
-                overwrite: bool = False) -> None:
-    """Com --output-file: arquivo + resumo. Sem: JSON completo (legado)."""
+                overwrite: bool = False) -> bool:
+    """Com --output-file: arquivo + resumo. Sem: JSON completo (legado).
+
+    Falha ao gravar (ex.: arquivo criado por outro processo entre a
+    validação inicial e o fim de uma execução longa) NUNCA perde o
+    resultado: erro no stderr + JSON completo no stdout, retorno
+    False p/ o CLI sair com código de erro."""
     if not output_file:
         print(json.dumps(result, ensure_ascii=False, indent=2,
                          default=str))
-        return
-    written = write_result_file(result, output_file, overwrite)
+        return True
+    try:
+        written = write_result_file(result, output_file, overwrite)
+    except (ValueError, OSError) as exc:
+        print(f"erro ao gravar --output-file: {exc}; "
+              "resultado completo abaixo", file=sys.stderr, flush=True)
+        print(json.dumps(result, ensure_ascii=False, indent=2,
+                         default=str), flush=True)
+        return False
     for line in summarize_result(result, written):
         print(line, flush=True)
+    return True
 
 
 def add_output_arguments(parser) -> None:

@@ -2738,7 +2738,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"status": "blocked", "error": str(exc),
                           "shadow_mode": True}, ensure_ascii=False))
         return 2
-    emit_result(result, args.output_file, args.overwrite_output)
+    if not emit_result(result, args.output_file,
+                       args.overwrite_output):
+        return 2
     return 0
 
 

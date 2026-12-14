@@ -128,7 +128,7 @@ marcados `pending_resolution`.
 | `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 32 | downloads de preview p/ hash/avaliação (máx. 8 MB cada; só o preview que será avaliado) |
 | `OPP_VISUAL_RESOLVE_TOP_N` | 3 | oportunidades com resolução visual por execução |
 | `OPP_CANDIDATES_PER_SCENE` | 2 | candidatos por fonte/cena, avaliados um a um até aprovar |
-| `OPP_MAX_EVALUATIONS_PER_SCENE` | 6 | avaliações de visão por cena (cena difícil não consome o resto) |
+| `OPP_MAX_EVALUATIONS_PER_SCENE` | 4 | avaliações de visão por cena (cena difícil não consome o resto) |
 | `OPP_VISION_VETO_THRESHOLD` | 60 | overall mínimo p/ selecionar asset |
 | `OPP_VISION_RELEVANCE_FLOOR` | 50 | piso de relevância: abaixo veta mesmo com overall alto |
 | `OPP_VISION_QUALITY_FLOOR` | 40 | piso de qualidade: abaixo veta mesmo com overall alto |
@@ -299,8 +299,12 @@ completo quebrou ao copiar do PowerShell. Correções:
   sendo a visão com pisos/vetos.
 - Imagem de avaliação 640px (era 896px), `num_predict` 160, timeout
   Ollama default 240s, avaliações/cena 6→4, tetos visão/download
-  42→32. Cache de avaliação por hash do asset + cena (query+descrição)
-  dentro e entre execuções; cena diferente nunca reusa nota.
+  42→32. Cache de avaliação por hash do asset + cena (query+descrição+
+  narração) + oportunidade + provedor/modelo, dentro e entre
+  execuções, com limiar/pisos atuais reaplicados ao hit; cena,
+  oportunidade ou modelo diferente nunca reusa nota. Falha ao
+  gravar `--output-file` imprime erro no stderr e o JSON completo
+  no stdout (resultado nunca se perde) e o CLI sai com código 2.
 - Estimativa do novo default, com premissas: 21 cenas × ~1,5
   avaliação × 30s/avaliação (640px em CPU) ≈ 16 min no pior caso de
   teto, limitada a 15 min pelo orçamento de tempo — sem promessa de
