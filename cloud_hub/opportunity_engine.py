@@ -705,27 +705,71 @@ def _slug(text: str, max_len: int = 48) -> str:
 
 _GUARANTEE_RE = re.compile(
     r"guarantee[ds]?|guaranteed|renda garantida|lucro garantido|"
-    r"\$\s?[\d.,]+\s*(/\s*(month|mo|day)|per (month|day)|mensal)|"
+    r"\$\s?[\d.,]+\s*k?\s*(/|per |a |every )?"
+    r"(month|mo|day|week|mensal)|"
     r"r\$\s?[\d.,]+\s*(/\s*m[eê]s|por m[eê]s)|"
-    r"get rich quick|make you rich|passive income on autopilot|"
+    r"(earn|make|makes|making)\s+\$\s?[\d.,]+\s*k?\b|"
+    r"get rich quick|make you rich|"
     r"100%\s*(works|success|profit|guaranteed)|"
     r"earn\s+\$?\s?[\d.,]+\s*(fast|easy|overnight)|"
-    r"overnight (success|rich|money)|sem esfor[cç]o|dinheiro f[aá]cil",
+    r"overnight (success|rich|money)|sem esfor[cç]o|dinheiro f[aá]cil|"
+    r"no work (needed|required)|without (doing anything|working)|"
+    r"sem trabalhar|enquanto (voc[eê] )?dorme",
     re.I)
+# Frases de promessa "suave": rejeitam como promessa, EXCETO quando o
+# título enquadra como teste honesto da alegação (custo/resultado/
+# mito) — discutir a alegação não é fazê-la.
+_SOFT_PROMISE_RE = re.compile(
+    r"passive income|renda passiva|while you sleep|"
+    r"money while|on autopilot|hands[- ]free income|"
+    r"effortless (income|money)", re.I)
+_HONEST_FRAME_RE = re.compile(
+    r"(?i)\b(tested|tried|test|honest|real costs?|results?|myth|"
+    r"claims?|scam|truth about|actually works)\b")
+
+
+def _guarantee_reason(title: str) -> bool:
+    if _GUARANTEE_RE.search(title):
+        return True
+    return bool(_SOFT_PROMISE_RE.search(title)
+                and not _HONEST_FRAME_RE.search(title))
+
+
+# Sinônimos p/ similaridade: trocar tried->tested, way->method,
+# make->earn não pode disfarçar quase-cópia da referência.
+_TITLE_SYNONYMS = {
+    "tested": "try", "tried": "try", "trying": "try", "test": "try",
+    "method": "way", "methods": "way", "ways": "way",
+    "earn": "make", "earning": "make", "making": "make",
+    "makes": "make", "cash": "money", "laziest": "lazy",
+    "using": "use", "used": "use", "uses": "use",
+    "tools": "tool", "agents": "agent", "costs": "cost",
+    "results": "result", "mistakes": "mistake", "days": "day"}
+
+
+def _canonical_title_words(text) -> set:
+    return {_TITLE_SYNONYMS.get(w, w) for w in _title_words(text)}
+
+
+def _title_similarity(title: str, reference_title: str) -> float:
+    ref_words = _canonical_title_words(reference_title)
+    words = _canonical_title_words(title)
+    union = ref_words | words
+    jaccard = len(ref_words & words) / len(union) if union else 0.0
+    containment = (len(ref_words & words) /
+                   min(len(ref_words), len(words))
+                   if ref_words and words else 0.0)
+    return max(jaccard, containment if containment >= 0.8 else 0.0)
 
 
 def _llm_title_ok(title: str, reference_title: str) -> bool:
     """Título do LLM só entra se original e sem promessa garantida."""
-    if not title or _GUARANTEE_RE.search(title):
+    if not title or _guarantee_reason(title):
         return False
     if "http://" in title or "https://" in title or "<" in title \
             or "](" in title:
         return False
-    ref_words = set(_norm_text(reference_title).split())
-    words = set(_norm_text(title).split())
-    union = ref_words | words
-    jaccard = len(ref_words & words) / len(union) if union else 0.0
-    return jaccard < 0.55
+    return _title_similarity(title, reference_title) < 0.55
 
 
 # --------------------------------------------------------------------------
@@ -789,9 +833,28 @@ def _title_words(text: Any) -> List[str]:
             if w not in _TITLE_STOPWORDS]
 
 
+_LANG_MARKERS = {
+    "en": {"the", "with", "how", "tested", "tools", "cost", "real",
+           "days", "money", "make", "what", "your"},
+    "pt": {"testei", "como", "para", "com", "dias", "custos",
+           "reais", "mostrei", "ferramentas", "dinheiro", "ganhar",
+           "voce", "nao", "todos"},
+    "es": {"como", "para", "con", "dias", "costos", "reales",
+           "herramientas", "dinero", "ganar", "probe"},
+    "de": {"wie", "mit", "tage", "kosten", "echte", "werkzeuge",
+           "geld", "verdienen", "getestet"},
+    "fr": {"comment", "avec", "jours", "couts", "reels", "outils",
+           "argent", "gagner", "teste"}}
+_VAGUE_CLICKBAIT_RE = re.compile(
+    r"(?i)nobody tells you|hidden truth|secret(s)? nobody|"
+    r"you won.t believe|shocking truth|"
+    r"what they don.t want you to know|this one trick")
+
+
 def score_title_candidate(title: str, pattern: str,
                           reference_title: str,
-                          thumbnail_text: str) -> Dict[str, Any]:
+                          thumbnail_text: str,
+                          language: str = "en") -> Dict[str, Any]:
     """Ranking explicável e determinístico (0..100 por componente):
     clareza, curiosidade, especificidade e coerência com a thumbnail.
     Validação dura separada: quase-cópia, promessa garantida,
@@ -803,16 +866,16 @@ def score_title_candidate(title: str, pattern: str,
         reasons.append("vazio")
     if len(clean) < 20 or len(clean) > 100:
         reasons.append(f"comprimento {len(clean)} fora de 20..100")
-    if _GUARANTEE_RE.search(clean):
+    if _guarantee_reason(clean):
         reasons.append("promessa garantida de renda/resultado")
     if re.search(r"https?://|<[^>]+>|\]\(", clean) or \
             "`" in clean or clean.startswith("#"):
         reasons.append("HTML/markdown/link")
-    ref_words = set(_title_words(reference_title))
     words = _title_words(clean)
     word_set = set(words)
-    union = ref_words | word_set
-    jaccard = len(ref_words & word_set) / len(union) if union else 0.0
+    # Similaridade canônica (sinônimos normalizados): paráfrase da
+    # referência com tested/method/earn continua quase-cópia.
+    jaccard = _title_similarity(clean, reference_title)
     if jaccard >= 0.55:
         reasons.append(
             f"quase-cópia da referência (similaridade {jaccard:.2f})")
@@ -821,6 +884,16 @@ def score_title_candidate(title: str, pattern: str,
         reasons.append("caixa alta excessiva (clickbait)")
     if clean.count("!") > 1 or "!!" in clean:
         reasons.append("pontuação sensacionalista")
+    lang = (language or "en").strip().lower()[:2]
+    raw_words = set(re.findall(r"[a-z]+", _norm_text(clean)))
+    if lang == "en":
+        if len(raw_words & _LANG_MARKERS["pt"]) >= 2:
+            reasons.append("idioma fora do perfil (esperado en)")
+    elif lang in _LANG_MARKERS:
+        if len(raw_words & _LANG_MARKERS["en"]) >= 4 and not \
+                (raw_words & _LANG_MARKERS[lang]):
+            reasons.append(
+                f"idioma fora do perfil (esperado {lang})")
 
     # Clareza: faixa ideal 40..70 chars / 6..12 palavras.
     clarity = 100.0
@@ -857,6 +930,10 @@ def score_title_candidate(title: str, pattern: str,
                  r"step.by.step|walkthrough)\b", clean):
         specificity += 20
     specificity = min(100.0, specificity)
+    if _VAGUE_CLICKBAIT_RE.search(clean) and specificity < 50:
+        # Curiosidade vazia sem especificidade não pode vencer
+        # título honesto nem o atual fraco só pelo mistério.
+        curiosity = max(0.0, curiosity - 35)
 
     thumb_words = set(_title_words(thumbnail_text))
     shared = thumb_words & word_set
@@ -884,7 +961,8 @@ def score_title_candidate(title: str, pattern: str,
 
 def rank_title_candidates(raw_items: List[Dict[str, Any]],
                           reference_title: str,
-                          thumbnail_text: str) -> List[Dict[str, Any]]:
+                          thumbnail_text: str,
+                          language: str = "en") -> List[Dict[str, Any]]:
     """Valida, deduplica e ordena candidatos do LLM por score total.
     Rejeitados ficam no fim com o motivo (auditoria p/ Derik)."""
     ranked: List[Dict[str, Any]] = []
@@ -895,12 +973,12 @@ def rank_title_candidates(raw_items: List[Dict[str, Any]],
         scored = score_title_candidate(
             _clean(item.get("title"), 140),
             str(item.get("pattern") or ""), reference_title,
-            thumbnail_text)
+            thumbnail_text, language)
         key = _norm_text(scored["title"])
         if not key or key in seen:
             continue
         seen.add(key)
-        scored["why"] = _clean_angle(item.get("why"), 140)
+        scored["why"] = _sanitize_snippet(item.get("why"), 140)
         scored["source"] = "llm_local"
         ranked.append(scored)
     ranked.sort(key=lambda c: (not c["valid"],
@@ -4191,14 +4269,15 @@ class OpportunityEngine:
         return self._default_title_provider
 
     def _apply_title_candidates(self, brief, current_title,
-                                reference_title, ranked, meta):
+                                reference_title, ranked, meta,
+                                language="en"):
         """Aplica candidatos ranqueados ao brief sem nunca piorar:
         o título sugerido só muda se o melhor candidato válido
         pontuar acima do título atual no mesmo ranking."""
         thumbnail = brief.get("thumbnail_text") or ""
         current = score_title_candidate(
             current_title or "", "curiosity_gap", reference_title,
-            thumbnail)
+            thumbnail, language)
         valid = [c for c in ranked if c["valid"]]
         brief["title_candidates"] = ranked
         brief["title_llm"] = meta
@@ -4251,11 +4330,12 @@ class OpportunityEngine:
             ranked = rank_title_candidates(
                 [{"title": extra, "pattern": "curiosity_gap",
                   "why": "provedor legado"}], reference_title,
-                brief.get("thumbnail_text") or "")
+                brief.get("thumbnail_text") or "", language)
             meta["status"] = "ok" if any(
                 c["valid"] for c in ranked) else "partial_invalid_title"
             new_title, changed = self._apply_title_candidates(
-                brief, current_title, reference_title, ranked, meta)
+                brief, current_title, reference_title, ranked, meta,
+                language)
             return meta["status"], new_title, changed, ""
         provider = self._get_title_provider()
         health = getattr(provider, "health", None)
@@ -4298,18 +4378,20 @@ class OpportunityEngine:
                     f"LLM de títulos falhou ({type(exc).__name__})"
             ranked = rank_title_candidates(
                 raw_items, reference_title,
-                brief.get("thumbnail_text") or "")
+                brief.get("thumbnail_text") or "", language)
             if not any(c["valid"] for c in ranked):
                 meta["status"] = "partial_invalid_title"
                 self._apply_title_candidates(
-                    brief, current_title, reference_title, ranked, meta)
+                    brief, current_title, reference_title, ranked, meta,
+                    language)
                 return "partial_invalid_title", current_title, False, \
                     "nenhum candidato válido (quase-cópia/promessa/" \
                     "formato); título atual mantido"
             meta["status"] = "ok"
             meta["output_mode"] = mode
             new_title, changed = self._apply_title_candidates(
-                brief, current_title, reference_title, ranked, meta)
+                brief, current_title, reference_title, ranked, meta,
+                language)
             return "ok", new_title, changed, ""
         return "partial_failed", current_title, False, last_error
 

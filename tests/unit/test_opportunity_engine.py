@@ -2275,3 +2275,48 @@ def test_title_defaults_generation_off_retitle_on():
     assert cfg.title_model == "qwen2.5:3b"
     assert cfg.generation_max_calls == 0
     assert cfg.openrouter_vision_max_calls == 0
+
+
+def test_title_review_synonym_copy_soft_promise_language_why():
+    """Review PR #24: paráfrase com sinônimo, promessa disfarçada,
+    idioma fora do perfil e HTML no why não passam; teste honesto
+    da alegação e título genérico legítimo continuam válidos."""
+    from cloud_hub.opportunity_engine import rank_title_candidates
+    ref = "I Tried The LAZIEST Way to Make Money With AI"
+    ranked = rank_title_candidates([
+        {"title": "I Tested the Laziest Method to Earn Money Using AI",
+         "pattern": "honest_test", "why": "paráfrase"},
+        {"title": "Passive Income While You Sleep With AI Agents",
+         "pattern": "curiosity_gap", "why": "promessa suave"},
+        {"title": "Make $10K a Month With AI Agents, No Work Needed",
+         "pattern": "number", "why": "promessa $"},
+        {"title": "Testei IA por 30 Dias e Mostrei Todos os Custos",
+         "pattern": "honest_test", "why": "idioma errado"},
+        {"title": "I Tested Passive Income Claims for 30 Days: "
+                  "Real Costs",
+         "pattern": "honest_test",
+         "why": "<script>alert(1)</script> [x](https://evil.example)"},
+        {"title": "How to Make Money With AI in 2026: Step by Step",
+         "pattern": "step_by_step", "why": "genérico legítimo"},
+        {"title": "Nobody Tells You This Hidden Truth About AI Money?",
+         "pattern": "curiosity_gap", "why": "clickbait vazio"}],
+        ref, "MAKING MONEY REAL COST", "en")
+    by_title = {c["title"]: c for c in ranked}
+    assert not by_title[
+        "I Tested the Laziest Method to Earn Money Using AI"]["valid"]
+    assert not by_title[
+        "Passive Income While You Sleep With AI Agents"]["valid"]
+    assert not by_title[
+        "Make $10K a Month With AI Agents, No Work Needed"]["valid"]
+    assert not by_title[
+        "Testei IA por 30 Dias e Mostrei Todos os Custos"]["valid"]
+    honest = by_title[
+        "I Tested Passive Income Claims for 30 Days: Real Costs"]
+    assert honest["valid"]
+    assert "<" not in honest["why"] and "evil.example" not in honest["why"]
+    assert by_title[
+        "How to Make Money With AI in 2026: Step by Step"]["valid"]
+    clickbait = by_title[
+        "Nobody Tells You This Hidden Truth About AI Money?"]
+    assert clickbait["scores"]["total"] < honest["scores"]["total"]
+    assert clickbait["scores"]["total"] < 71.75  # não vence o atual fraco
