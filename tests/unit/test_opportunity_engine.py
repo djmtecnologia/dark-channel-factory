@@ -2113,3 +2113,165 @@ def test_review_pr23_snippet_parse_flags_and_latency_guard(tmp_path):
     assert victim.read_text(encoding="utf-8") == "original"
     assert json.loads(latency.read_text(
         encoding="utf-8"))["seconds_per_eval"] == 200.0
+
+
+# ------------------------------------------------- títulos LLM local
+
+def _fake_title_provider(calls, titles=None):
+    def provider(context):
+        calls["n"] += 1
+        calls.setdefault("contexts", []).append(context)
+        return titles if titles is not None else [
+            {"title": "I Tested AI Tools for 30 Days: The Real Cost "
+                      "Nobody Shows",
+             "pattern": "real_cost", "why": "custo real + prazo"},
+            {"title": "AI Agents vs Skills: What Actually Broke in "
+                      "My Test",
+             "pattern": "contrast", "why": "contraste com prova"},
+            {"title": "3 Mistakes That Waste Money on AI Tools",
+             "pattern": "mistake", "why": "número + erro"}]
+    return provider
+
+
+def test_title_schema_payload_and_fallback_counts_budget(tmp_path):
+    """Schema estrito primeiro; HTTP 400 rebaixa schema->json->text,
+    cada tentativa reservando teto (nunca retry escondido)."""
+    from cloud_hub.opportunity_engine import (
+        OllamaTitleProvider, title_candidates_schema)
+    payloads = []
+    replies = [(400, {"error": "format not supported"}),
+               (400, {"error": "format not supported"}),
+               (200, {"response": json.dumps({"titles": [
+                   {"title": "I Tested AI Tools for 30 Days: The "
+                             "Real Cost Nobody Shows",
+                    "pattern": "real_cost", "why": "custo"}]})})]
+
+    def http_post(url, payload, headers, timeout):
+        payloads.append(payload)
+        return replies.pop(0)
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    store, service = make_service(tmp_path, config=cfg)
+    result = service.generate(now=NOW)
+    provider = OllamaTitleProvider(cfg, http_post=http_post,
+                                   http_get=lambda u, t: (200, {
+                                       "models": [{"name":
+                                                   "qwen2.5:3b"}]}))
+    service._title_provider = provider
+    budget = CallBudget(cfg)
+    budget.caps["llm"] = cfg.title_llm_max_calls
+    brief = dict(result["opportunities"][0]["brief"])
+    status, new_title, changed, _ = service._retitle_brief(
+        brief, result["opportunities"][0]["title_suggested"],
+        "referência qualquer", "en", budget,
+        {"started_monotonic": 0.0})
+    assert status == "ok" and changed
+    assert payloads[0]["format"] == title_candidates_schema()
+    assert payloads[1]["format"] == "json"
+    assert "format" not in payloads[2]
+    assert budget.used["llm"] == 3  # fallback conta no teto
+    assert brief["title_candidates"][0]["scores"]["total"] > 0
+
+
+def test_title_near_copy_guarantee_and_clickbait_rejected():
+    from cloud_hub.opportunity_engine import rank_title_candidates
+    ranked = rank_title_candidates([
+        {"title": "I Tried The LAZIEST Way to Make Money With AI",
+         "pattern": "curiosity_gap", "why": "cópia"},
+        {"title": "Make Money With AI: Guaranteed $10,000/month "
+                  "on Autopilot",
+         "pattern": "number", "why": "promessa"},
+        {"title": "GET RICH QUICK WITH AI!!!",
+         "pattern": "curiosity_gap", "why": "clickbait"},
+        {"title": "I Tested AI Side Hustles for 30 Days: The Real "
+                  "Cost Nobody Shows",
+         "pattern": "real_cost", "why": "honesto"}],
+        "I Tried The LAZIEST Way to Make Money With AI",
+        "MAKING MONEY REAL COST")
+    valid = [c for c in ranked if c["valid"]]
+    assert [c["title"] for c in valid] == [
+        "I Tested AI Side Hustles for 30 Days: The Real Cost "
+        "Nobody Shows"]
+    rejected = {c["title"]: c["rejection_reasons"]
+                for c in ranked if not c["valid"]}
+    assert any("quase-cópia" in r for r in
+               rejected["I Tried The LAZIEST Way to Make Money With AI"])
+    assert any("promessa garantida" in r for r in rejected[
+        "Make Money With AI: Guaranteed $10,000/month on Autopilot"])
+
+
+def test_retitle_top_preserves_decision_scenes_and_idempotent(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    store, service = make_service(tmp_path, config=cfg)
+    result = service.generate(now=NOW)
+    top = result["opportunities"][0]
+    service.decide(top["id"], "approved", now=NOW)
+    scenes_before = json.dumps(
+        top["visual_plan"], sort_keys=True, default=str)
+    calls = {"n": 0}
+    service._title_provider = _fake_title_provider(calls)
+    out = service.retitle_top(top_n=3, now=NOW)
+    assert out["status"] == "completed" and out["quota_units"] == 0
+    assert out["provider_calls"]["used"]["llm"] == 3
+    first = out["opportunities"][0]
+    assert first["status"] == "approved"  # decisão preservada
+    assert first["title_suggested"] != top["title_suggested"]
+    assert json.dumps(first["visual_plan"], sort_keys=True,
+                      default=str) == scenes_before  # cenas intactas
+    assert first["brief"]["title_candidates"]
+    assert first["brief"]["title_options"][0] == \
+        first["title_suggested"]
+    # Idempotente: mesma config/modelo não regasta chamada.
+    again = service.retitle_top(top_n=3, now=NOW)
+    assert again["cached"] == 3 and calls["n"] == 3
+    assert again["provider_calls"]["used"]["llm"] == 0
+    # --force refaz dentro do teto.
+    forced = service.retitle_top(top_n=3, force=True, now=NOW)
+    assert forced["cached"] == 0 and calls["n"] == 6
+
+
+def test_retitle_failure_keeps_current_title_partial(tmp_path):
+    from cloud_hub.opportunity_engine import TitleLLMError
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    store, service = make_service(tmp_path, config=cfg)
+    result = service.generate(now=NOW)
+    before = {o["id"]: o["title_suggested"]
+              for o in result["opportunities"]}
+
+    def broken(context):
+        raise TitleLLMError("invalid_json",
+                            "resposta de títulos sem JSON válido",
+                            snippet="prosa sem json")
+
+    service._title_provider = broken
+    out = service.retitle_top(top_n=2, now=NOW)
+    assert out["status"] == "partial"
+    assert out["llm_status"] == "partial_invalid_response"
+    assert out["retitled"] == 0
+    for opp in out["opportunities"]:
+        assert opp["title_suggested"] == before[opp["id"]]
+
+
+def test_retitle_never_worsens_good_title_and_budget_cap(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            title_llm_max_calls=1)
+    store, service = make_service(tmp_path, config=cfg)
+    result = service.generate(now=NOW)
+    calls = {"n": 0}
+    weak = [{"title": "Some AI Stuff Explained for Beginners Today",
+             "pattern": "curiosity_gap", "why": "fraco"}]
+    service._title_provider = _fake_title_provider(calls, weak)
+    out = service.retitle_top(top_n=3, now=NOW)
+    # Teto 1: só a primeira tenta; as demais ficam, parcial honesto.
+    assert calls["n"] == 1
+    assert out["llm_status"] == "partial_budget"
+    assert out["retitled"] == 0  # candidato fraco não piora o atual
+
+
+def test_title_defaults_generation_off_retitle_on():
+    cfg = OpportunityConfig()
+    assert cfg.llm_max_calls == 0  # geração normal sem LLM
+    assert cfg.title_llm_max_calls == 6  # opt-in --retitle-top
+    assert cfg.title_model == "qwen2.5:3b"
+    assert cfg.generation_max_calls == 0
+    assert cfg.openrouter_vision_max_calls == 0
