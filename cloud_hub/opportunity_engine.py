@@ -469,6 +469,29 @@ class OpportunityConfig:
         "OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN", 0))
     llm_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_LLM_MAX_CALLS_PER_RUN", 0))
+    # Títulos com LLM local estruturado. Default menos surpreendente:
+    # a geração normal continua SEM LLM (llm_max_calls=0 acima); o
+    # comando explícito --retitle-top é o opt-in e usa este teto
+    # pequeno (1 chamada/oportunidade + fallback de formato). Quem
+    # quiser título LLM já na geração sobe OPP_LLM_MAX_CALLS_PER_RUN.
+    # OpenRouter continua fora: título é Ollama local, custo zero.
+    title_llm_max_calls: int = field(default_factory=lambda: _env_int(
+        "OPP_TITLE_LLM_MAX_CALLS_PER_RUN", 6))
+    title_model: str = field(default_factory=lambda: os.getenv(
+        "OLLAMA_MODEL_TITLE", "qwen2.5:3b"))
+    title_timeout: int = field(default_factory=lambda: _env_int(
+        "OPP_TITLE_OLLAMA_TIMEOUT_SECONDS", 120))
+    title_structured_output: str = field(default_factory=lambda: os.getenv(
+        "OPP_TITLE_STRUCTURED_OUTPUT", "schema").strip().lower())
+    # Orçamento de tempo do re-título (s; 0 = sem limite). qwen2.5:3b
+    # responde em segundos/dezenas de segundos em CPU; qwen2.5:14b é
+    # opcional e bem mais lento — suba o orçamento se trocar o modelo.
+    title_time_budget_seconds: int = field(
+        default_factory=lambda: _env_int(
+            "OPP_TITLE_TIME_BUDGET_SECONDS", 300))
+    title_seconds_per_call_estimate: int = field(
+        default_factory=lambda: _env_int(
+            "OPP_TITLE_SECONDS_PER_CALL_ESTIMATE", 30))
     visual_search_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN", 42))
     vision_max_calls: int = field(default_factory=lambda: _env_int(
@@ -565,6 +588,16 @@ class OpportunityConfig:
         self.openrouter_vision_max_calls = _clamp(
             self.openrouter_vision_max_calls, 0, 20, 0)
         self.llm_max_calls = _clamp(self.llm_max_calls, 0, 20, 0)
+        self.title_llm_max_calls = _clamp(
+            self.title_llm_max_calls, 0, 20, 6)
+        self.title_timeout = _clamp(self.title_timeout, 5, 900, 120)
+        if self.title_structured_output not in ("schema", "json", "text"):
+            self.title_structured_output = "schema"
+        self.title_time_budget_seconds = _clamp(
+            self.title_time_budget_seconds, 0, 14400, 300)
+        self.title_seconds_per_call_estimate = _clamp(
+            self.title_seconds_per_call_estimate, 1, 1800, 30)
+        self.title_model = _clean(self.title_model, 80) or "qwen2.5:3b"
         self.visual_search_max_calls = _clamp(
             self.visual_search_max_calls, 0, 200, 42)
         self.vision_max_calls = _clamp(self.vision_max_calls, 0, 100, 32)
@@ -672,22 +705,302 @@ def _slug(text: str, max_len: int = 48) -> str:
 
 _GUARANTEE_RE = re.compile(
     r"guarantee[ds]?|guaranteed|renda garantida|lucro garantido|"
-    r"\$\s?[\d.,]+\s*(/\s*(month|mo|day)|per (month|day)|mensal)|"
-    r"r\$\s?[\d.,]+\s*(/\s*m[eê]s|por m[eê]s)", re.I)
+    r"\$\s?[\d.,]+\s*k?\s*(/|per |a |every )?"
+    r"(month|mo|day|week|mensal)|"
+    r"r\$\s?[\d.,]+\s*(/\s*m[eê]s|por m[eê]s)|"
+    r"(earn|make|makes|making)\s+\$\s?[\d.,]+\s*k?\b|"
+    r"get rich quick|make you rich|"
+    r"100%\s*(works|success|profit|guaranteed)|"
+    r"earn\s+\$?\s?[\d.,]+\s*(fast|easy|overnight)|"
+    r"overnight (success|rich|money)|sem esfor[cç]o|dinheiro f[aá]cil|"
+    r"no work (needed|required)|without (doing anything|working)|"
+    r"sem trabalhar|enquanto (voc[eê] )?dorme",
+    re.I)
+# Frases de promessa "suave": rejeitam como promessa, EXCETO quando o
+# título enquadra como teste honesto da alegação (custo/resultado/
+# mito) — discutir a alegação não é fazê-la.
+_SOFT_PROMISE_RE = re.compile(
+    r"passive income|renda passiva|while you sleep|"
+    r"money while|on autopilot|hands[- ]free income|"
+    r"effortless (income|money)", re.I)
+_HONEST_FRAME_RE = re.compile(
+    r"(?i)\b(tested|tried|test|honest|real costs?|results?|myth|"
+    r"claims?|scam|truth about|actually works)\b")
+
+
+def _guarantee_reason(title: str) -> bool:
+    if _GUARANTEE_RE.search(title):
+        return True
+    return bool(_SOFT_PROMISE_RE.search(title)
+                and not _HONEST_FRAME_RE.search(title))
+
+
+# Sinônimos p/ similaridade: trocar tried->tested, way->method,
+# make->earn não pode disfarçar quase-cópia da referência.
+_TITLE_SYNONYMS = {
+    "tested": "try", "tried": "try", "trying": "try", "test": "try",
+    "method": "way", "methods": "way", "ways": "way",
+    "earn": "make", "earning": "make", "making": "make",
+    "makes": "make", "cash": "money", "laziest": "lazy",
+    "using": "use", "used": "use", "uses": "use",
+    "tools": "tool", "agents": "agent", "costs": "cost",
+    "results": "result", "mistakes": "mistake", "days": "day"}
+
+
+def _canonical_title_words(text) -> set:
+    return {_TITLE_SYNONYMS.get(w, w) for w in _title_words(text)}
+
+
+def _title_similarity(title: str, reference_title: str) -> float:
+    ref_words = _canonical_title_words(reference_title)
+    words = _canonical_title_words(title)
+    union = ref_words | words
+    jaccard = len(ref_words & words) / len(union) if union else 0.0
+    containment = (len(ref_words & words) /
+                   min(len(ref_words), len(words))
+                   if ref_words and words else 0.0)
+    return max(jaccard, containment if containment >= 0.8 else 0.0)
 
 
 def _llm_title_ok(title: str, reference_title: str) -> bool:
     """Título do LLM só entra se original e sem promessa garantida."""
-    if not title or _GUARANTEE_RE.search(title):
+    if not title or _guarantee_reason(title):
         return False
     if "http://" in title or "https://" in title or "<" in title \
             or "](" in title:
         return False
-    ref_words = set(_norm_text(reference_title).split())
-    words = set(_norm_text(title).split())
-    union = ref_words | words
-    jaccard = len(ref_words & words) / len(union) if union else 0.0
-    return jaccard < 0.55
+    return _title_similarity(title, reference_title) < 0.55
+
+
+# --------------------------------------------------------------------------
+# Títulos com LLM local estruturado (schema + validação + ranking)
+# --------------------------------------------------------------------------
+
+TITLE_PATTERNS = (
+    "curiosity_gap", "number", "contrast", "honest_test", "real_cost",
+    "step_by_step", "mistake", "question")
+TITLE_SCHEMA_VERSION = "opp-title-v1"
+_TITLE_STOPWORDS = {
+    "the", "a", "an", "and", "or", "of", "to", "in", "on", "for",
+    "with", "my", "i", "you", "your", "is", "are", "it", "this",
+    "that", "what", "how", "why", "de", "do", "da", "e", "o", "que"}
+
+
+def title_candidates_schema() -> Dict[str, Any]:
+    """JSON schema estrito dos candidatos (Ollama structured outputs,
+    mesmo padrão do ACI/PR #17 e da visão/PR #23): 5 títulos com
+    padrão nomeado e justificativa curta; nada além disso."""
+    return {
+        "type": "object",
+        "properties": {"titles": {
+            "type": "array", "minItems": 1, "maxItems": 5,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "maxLength": 100},
+                    "pattern": {"type": "string",
+                                "enum": list(TITLE_PATTERNS)},
+                    "why": {"type": "string", "maxLength": 120}},
+                "required": ["title", "pattern", "why"],
+                "additionalProperties": False}}},
+        "required": ["titles"], "additionalProperties": False}
+
+
+def parse_title_response(text: Any) -> List[Dict[str, Any]]:
+    """Parse tolerante: JSON puro, cercado por prosa ou code fence;
+    só objeto COM lista ``titles`` conta. Sem isso, erro por causa
+    com trecho sanitizado — nunca título inventado."""
+    raw_text = str(text or "")
+    if not raw_text.strip():
+        raise TitleLLMError("invalid_json", "resposta de títulos vazia")
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", raw_text):
+        try:
+            parsed, _end = decoder.raw_decode(raw_text[match.start():])
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and isinstance(
+                parsed.get("titles"), list):
+            return [item for item in parsed["titles"]
+                    if isinstance(item, dict)]
+    raise TitleLLMError(
+        "invalid_json", "resposta de títulos sem JSON válido",
+        snippet=_sanitize_snippet(raw_text))
+
+
+def _title_words(text: Any) -> List[str]:
+    return [w for w in re.findall(r"[a-z0-9$%]+", _norm_text(text))
+            if w not in _TITLE_STOPWORDS]
+
+
+_LANG_MARKERS = {
+    "en": {"the", "with", "how", "tested", "tools", "cost", "real",
+           "days", "money", "make", "what", "your"},
+    "pt": {"testei", "como", "para", "com", "dias", "custos",
+           "reais", "mostrei", "ferramentas", "dinheiro", "ganhar",
+           "voce", "nao", "todos"},
+    "es": {"como", "para", "con", "dias", "costos", "reales",
+           "herramientas", "dinero", "ganar", "probe"},
+    "de": {"wie", "mit", "tage", "kosten", "echte", "werkzeuge",
+           "geld", "verdienen", "getestet"},
+    "fr": {"comment", "avec", "jours", "couts", "reels", "outils",
+           "argent", "gagner", "teste"}}
+_VAGUE_CLICKBAIT_RE = re.compile(
+    r"(?i)nobody tells you|hidden truth|secret(s)? nobody|"
+    r"you won.t believe|shocking truth|"
+    r"what they don.t want you to know|this one trick")
+
+
+def score_title_candidate(title: str, pattern: str,
+                          reference_title: str,
+                          thumbnail_text: str,
+                          language: str = "en") -> Dict[str, Any]:
+    """Ranking explicável e determinístico (0..100 por componente):
+    clareza, curiosidade, especificidade e coerência com a thumbnail.
+    Validação dura separada: quase-cópia, promessa garantida,
+    HTML/markdown/link e comprimento fora da faixa REJEITAM o
+    candidato (não é só nota baixa)."""
+    reasons: List[str] = []
+    clean = re.sub(r"\s+", " ", str(title or "")).strip().strip('"')
+    if not clean:
+        reasons.append("vazio")
+    if len(clean) < 20 or len(clean) > 100:
+        reasons.append(f"comprimento {len(clean)} fora de 20..100")
+    if _guarantee_reason(clean):
+        reasons.append("promessa garantida de renda/resultado")
+    if re.search(r"https?://|<[^>]+>|\]\(", clean) or \
+            "`" in clean or clean.startswith("#"):
+        reasons.append("HTML/markdown/link")
+    words = _title_words(clean)
+    word_set = set(words)
+    # Similaridade canônica (sinônimos normalizados): paráfrase da
+    # referência com tested/method/earn continua quase-cópia.
+    jaccard = _title_similarity(clean, reference_title)
+    if jaccard >= 0.55:
+        reasons.append(
+            f"quase-cópia da referência (similaridade {jaccard:.2f})")
+    letters = [c for c in clean if c.isalpha()]
+    if letters and sum(c.isupper() for c in letters) / len(letters) > 0.7:
+        reasons.append("caixa alta excessiva (clickbait)")
+    if clean.count("!") > 1 or "!!" in clean:
+        reasons.append("pontuação sensacionalista")
+    lang = (language or "en").strip().lower()[:2]
+    raw_words = set(re.findall(r"[a-z]+", _norm_text(clean)))
+    if lang == "en":
+        if len(raw_words & _LANG_MARKERS["pt"]) >= 2:
+            reasons.append("idioma fora do perfil (esperado en)")
+    elif lang in _LANG_MARKERS:
+        if len(raw_words & _LANG_MARKERS["en"]) >= 4 and not \
+                (raw_words & _LANG_MARKERS[lang]):
+            reasons.append(
+                f"idioma fora do perfil (esperado {lang})")
+
+    # Clareza: faixa ideal 40..70 chars / 6..12 palavras.
+    clarity = 100.0
+    if len(clean) < 40:
+        clarity -= (40 - len(clean)) * 1.5
+    elif len(clean) > 70:
+        clarity -= (len(clean) - 70) * 1.5
+    if len(words) < 5:
+        clarity -= 15
+    elif len(words) > 14:
+        clarity -= (len(words) - 14) * 3
+    clarity = max(0.0, min(100.0, clarity))
+
+    curiosity = 45.0
+    if pattern in TITLE_PATTERNS:
+        curiosity += 20
+    if "?" in clean:
+        curiosity += 12
+    if re.search(r"\d", clean):
+        curiosity += 10
+    if re.search(r"(?i)\b(actually|really|nobody|never|stop|mistake|"
+                 r"hidden|truth|broke|failed|vs\.?|instead)\b", clean):
+        curiosity += 13
+    curiosity = min(100.0, curiosity)
+
+    specificity = 35.0
+    if re.search(r"\d+\s*(days?|hours?|minutes?|tools?|steps?|mistakes?|"
+                 r"ways?|%)", clean, re.I):
+        specificity += 25
+    if re.search(r"(?i)\b(cost|costs|price|credits?|budget|spent|paid)\b",
+                 clean):
+        specificity += 20
+    if re.search(r"(?i)\b(test|tested|tried|honest|proof|results?|"
+                 r"step.by.step|walkthrough)\b", clean):
+        specificity += 20
+    specificity = min(100.0, specificity)
+    if _VAGUE_CLICKBAIT_RE.search(clean) and specificity < 50:
+        # Curiosidade vazia sem especificidade não pode vencer
+        # título honesto nem o atual fraco só pelo mistério.
+        curiosity = max(0.0, curiosity - 35)
+
+    thumb_words = set(_title_words(thumbnail_text))
+    shared = thumb_words & word_set
+    if not thumb_words:
+        coherence = 60.0
+    elif not shared:
+        coherence = 45.0  # complementar sem eco: aceitável, não ideal
+    elif len(shared) <= 2 and len(shared) < len(thumb_words):
+        coherence = 90.0  # eco parcial: título e thumb se completam
+    else:
+        coherence = 55.0  # repete a thumb inteira: desperdiça o clique
+
+    total = round(0.30 * clarity + 0.30 * curiosity
+                  + 0.25 * specificity + 0.15 * coherence, 2)
+    return {"title": clean, "pattern": pattern
+            if pattern in TITLE_PATTERNS else "curiosity_gap",
+            "valid": not reasons, "rejection_reasons": reasons,
+            "similarity_to_reference": round(jaccard, 3),
+            "scores": {"clarity": round(clarity, 1),
+                       "curiosity": round(curiosity, 1),
+                       "specificity": round(specificity, 1),
+                       "thumbnail_coherence": round(coherence, 1),
+                       "total": total}}
+
+
+def rank_title_candidates(raw_items: List[Dict[str, Any]],
+                          reference_title: str,
+                          thumbnail_text: str,
+                          language: str = "en") -> List[Dict[str, Any]]:
+    """Valida, deduplica e ordena candidatos do LLM por score total.
+    Rejeitados ficam no fim com o motivo (auditoria p/ Derik)."""
+    ranked: List[Dict[str, Any]] = []
+    seen = set()
+    for item in raw_items or []:
+        if not isinstance(item, dict):
+            continue
+        scored = score_title_candidate(
+            _clean(item.get("title"), 140),
+            str(item.get("pattern") or ""), reference_title,
+            thumbnail_text, language)
+        key = _norm_text(scored["title"])
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        scored["why"] = _sanitize_snippet(item.get("why"), 140)
+        scored["source"] = "llm_local"
+        ranked.append(scored)
+    ranked.sort(key=lambda c: (not c["valid"],
+                               -(c["scores"]["total"])))
+    return ranked
+
+
+def title_config_fingerprint(config: "OpportunityConfig",
+                             brief: Dict[str, Any],
+                             reference_title: str) -> str:
+    """Idempotência do re-título: mesmo modelo/config/brief não
+    regasta chamada; mudou modelo, ângulo, thumb ou referência,
+    re-titula. Hash só de campos editoriais, sem segredo."""
+    basis = json.dumps({
+        "version": TITLE_SCHEMA_VERSION, "model": config.title_model,
+        "structured": config.title_structured_output,
+        "angle": brief.get("angle"), "theme": brief.get("theme"),
+        "intent": brief.get("intent"),
+        "thumbnail_text": brief.get("thumbnail_text"),
+        "reference_title": reference_title},
+        ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(basis.encode("utf-8")).hexdigest()[:16]
 
 
 def _clean_angle(text: Any, max_len: int = 200) -> str:
@@ -1926,6 +2239,145 @@ class OllamaVisionEvaluator:
         return parse_vision_response(text)
 
 
+class TitleLLMError(RuntimeError):
+    """Falha de título por causa: timeout | http | model_missing |
+    connection | schema_refused | invalid_json. Mesmo contrato da
+    visão: detalhe curto seguro + trecho sanitizado; erro genérico
+    escondendo a causa é proibido."""
+
+    def __init__(self, kind: str, detail: str, snippet: str = ""):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.snippet = snippet
+
+
+class OllamaTitleProvider:
+    """Títulos via Ollama local (qwen2.5:3b default; 14b opcional
+    mais lento). Health-check antes de consumir teto; saída
+    estruturada schema->json->text com fallback só em HTTP 400,
+    cada tentativa reservando teto no motor. Sem OpenRouter:
+    título não gasta crédito até Derik definir teto."""
+
+    def __init__(self, config: OpportunityConfig, http_post=None,
+                 http_get=None):
+        self.config = config
+        self._http_post = http_post
+        self._http_get = http_get
+        self._health: Optional[Tuple[bool, str]] = None
+        self.output_mode = config.title_structured_output
+
+    def health(self) -> Tuple[bool, str]:
+        if self._health is not None:
+            return self._health
+        try:
+            if self._http_get:
+                status, data = self._http_get(
+                    f"{self.config.ollama_base_url}/api/tags", 10)
+            else:
+                import requests
+                resp = requests.get(
+                    f"{self.config.ollama_base_url}/api/tags", timeout=10)
+                status = resp.status_code
+                data = resp.json() if status == 200 else {}
+            if status != 200:
+                self._health = (False, "ollama http != 200")
+                return self._health
+            names = [str(m.get("name") or "") for m in
+                     (data or {}).get("models") or []
+                     if isinstance(m, dict)]
+            wanted = self.config.title_model
+            ok = any(n == wanted or n.split(":")[0] == wanted.split(":")[0]
+                     and n.split(":")[-1] == wanted.split(":")[-1]
+                     for n in names) if names else False
+            self._health = (ok, "ollama ok" if ok else
+                            f"modelo de títulos {wanted} ausente no "
+                            "Ollama (ollama pull " + wanted + ")")
+        except Exception as exc:
+            self._health = (False, "ollama indisponível "
+                                   f"({type(exc).__name__})")
+        return self._health
+
+    def __call__(self, context: Dict[str, Any]) -> List[Dict[str, Any]]:
+        language = _clean(context.get("language") or "en", 12)
+        prompt = (
+            "You write original YouTube titles. Reply with JSON only: "
+            '{"titles":[{"title":"...","pattern":"honest_test",'
+            '"why":"short reason"}]} with exactly 5 titles.\n'
+            f"Language: {language}. Each title 40-70 characters, "
+            "specific and honest. Patterns allowed: "
+            + ", ".join(TITLE_PATTERNS) + ". Use a different pattern "
+            "per title when possible.\n"
+            "Rules: never copy or paraphrase the reference title; "
+            "never promise guaranteed income/results; no clickbait "
+            "lies; no HTML, markdown or links; complement the "
+            "thumbnail text instead of repeating it.\n"
+            f"Topic/theme: {_clean(context.get('theme_label'), 80)}\n"
+            f"Audience demand/intent: "
+            f"{_clean(context.get('intent'), 60)}\n"
+            f"Editorial angle: {_clean(context.get('angle'), 240)}\n"
+            f"Promise: {_clean(context.get('promise'), 80)}\n"
+            f"Thumbnail text: "
+            f"{_clean(context.get('thumbnail_text'), 40)}\n"
+            f"Current weak title to beat: "
+            f"{_clean(context.get('current_title'), 100)}\n"
+            "Reference title (DO NOT copy): "
+            f"{_clean(context.get('reference_title'), 100)}")
+        payload: Dict[str, Any] = {
+            "model": self.config.title_model, "prompt": prompt,
+            "stream": False, "keep_alive": "10m",
+            # 5 títulos + why curto cabem em ~350 tokens; teto maior
+            # só gera texto que ninguém lê em CPU.
+            "options": {"temperature": 0.7, "num_predict": 420}}
+        if self.output_mode == "schema":
+            payload["format"] = title_candidates_schema()
+        elif self.output_mode == "json":
+            payload["format"] = "json"
+        if self._http_post:
+            status, data = self._http_post(
+                f"{self.config.ollama_base_url}/api/generate", payload,
+                {}, self.config.title_timeout)
+        else:
+            import requests
+            try:
+                resp = requests.post(
+                    f"{self.config.ollama_base_url}/api/generate",
+                    json=payload, timeout=self.config.title_timeout)
+            except requests.Timeout:
+                raise TitleLLMError(
+                    "timeout", "timeout do LLM local de títulos após "
+                    f"{self.config.title_timeout}s") from None
+            except requests.ConnectionError:
+                raise TitleLLMError(
+                    "connection",
+                    "Ollama inacessível (connection error)") from None
+            status = resp.status_code
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
+        if status != 200:
+            server_error = _sanitize_snippet(
+                (data or {}).get("error") if isinstance(data, dict)
+                else "", 120)
+            if status == 400 and self.output_mode in ("schema", "json"):
+                raise TitleLLMError(
+                    "schema_refused",
+                    f"Ollama recusou format={self.output_mode} "
+                    "(HTTP 400)" + (f": {server_error}"
+                                    if server_error else ""))
+            if status == 404:
+                raise TitleLLMError(
+                    "model_missing",
+                    f"modelo de títulos {self.config.title_model} "
+                    "ausente no Ollama (HTTP 404)")
+            raise TitleLLMError(
+                "http", f"Ollama HTTP {status}"
+                + (f": {server_error}" if server_error else ""))
+        text = data.get("response") if isinstance(data, dict) else None
+        return parse_title_response(text)
+
+
 def default_generation_provider(config: OpportunityConfig
                                 ) -> GenerationProvider:
     """Geração de imagem sob medida via OpenRouter (só com teto > 0).
@@ -1999,6 +2451,8 @@ class OpportunityEngine:
                  openrouter_vision_provider: Optional[VisionProvider] = None,
                  generation_provider: Optional[GenerationProvider] = None,
                  llm_provider: Optional[Callable[[str], str]] = None,
+                 title_provider: Optional[Callable[
+                     [Dict[str, Any]], List[Dict[str, Any]]]] = None,
                  progress: Optional[Callable[[str], None]] = None,
                  monotonic: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep):
@@ -2010,6 +2464,8 @@ class OpportunityEngine:
         self._or_vision = openrouter_vision_provider
         self._generation = generation_provider
         self._llm = llm_provider
+        self._title_provider = title_provider
+        self._default_title_provider: Optional[OllamaTitleProvider] = None
         self._progress = progress
         self._monotonic = monotonic
         self._sleep = sleep
@@ -3707,6 +4163,29 @@ class OpportunityEngine:
         ]
         lines += [f"- {t}" for t in
                   candidate["brief"].get("title_options") or []]
+        title_candidates = candidate["brief"].get(
+            "title_candidates") or []
+        if title_candidates:
+            lines += ["", "## Candidatos de título (LLM local, "
+                      "ranking explicável)"]
+            for cand_title in title_candidates:
+                scores = cand_title.get("scores") or {}
+                if cand_title.get("valid"):
+                    lines.append(
+                        f"- [{scores.get('total')}] "
+                        f"{cand_title.get('title')} "
+                        f"({cand_title.get('pattern')}; clareza "
+                        f"{scores.get('clarity')}, curiosidade "
+                        f"{scores.get('curiosity')}, especificidade "
+                        f"{scores.get('specificity')}, thumbnail "
+                        f"{scores.get('thumbnail_coherence')})"
+                        + (f" — {cand_title.get('why')}"
+                           if cand_title.get("why") else ""))
+                else:
+                    lines.append(
+                        f"- [rejeitado: "
+                        f"{'; '.join(cand_title.get('rejection_reasons') or [])}] "
+                        f"{cand_title.get('title')}")
         lines += ["", f"Texto de thumbnail: "
                       f"{candidate['brief'].get('thumbnail_text')}", ""]
         for scene in candidate["visual_plan"]["scenes"]:
@@ -3779,6 +4258,319 @@ class OpportunityEngine:
         (package_dir / "prompt-pack.md").write_text(
             "\n".join(lines), encoding="utf-8")
         return str(package_dir)
+
+    # títulos com LLM local ----------------------------------------------
+    def _get_title_provider(self):
+        if self._title_provider is not None:
+            return self._title_provider
+        if self._default_title_provider is None:
+            self._default_title_provider = OllamaTitleProvider(
+                self.config)
+        return self._default_title_provider
+
+    def _apply_title_candidates(self, brief, current_title,
+                                reference_title, ranked, meta,
+                                language="en"):
+        """Aplica candidatos ranqueados ao brief sem nunca piorar:
+        o título sugerido só muda se o melhor candidato válido
+        pontuar acima do título atual no mesmo ranking."""
+        thumbnail = brief.get("thumbnail_text") or ""
+        current = score_title_candidate(
+            current_title or "", "curiosity_gap", reference_title,
+            thumbnail, language)
+        valid = [c for c in ranked if c["valid"]]
+        brief["title_candidates"] = ranked
+        brief["title_llm"] = meta
+        if not valid:
+            return current_title, False
+        best = valid[0]
+        if best["scores"]["total"] > current["scores"]["total"]:
+            brief["title_options"] = [c["title"] for c in valid[:5]]
+            return best["title"], True
+        options = [current_title] + [c["title"] for c in valid
+                                     if c["title"] != current_title]
+        brief["title_options"] = options[:5]
+        return current_title, False
+
+    def _retitle_brief(self, brief, current_title, reference_title,
+                       language, budget, state):
+        """Uma oportunidade: health-check, teto reservado por
+        tentativa (fallback de formato conta), orçamento de tempo
+        antes de iniciar chamada que não cabe. Falha mantém o
+        título atual com status parcial honesto.
+        Retorna (status, novo_título, mudou, detalhe)."""
+        meta = {"provider": "ollama_local",
+                "model": self.config.title_model,
+                "schema_version": TITLE_SCHEMA_VERSION,
+                "config_fingerprint": title_config_fingerprint(
+                    self.config, brief, reference_title),
+                "generated_at": datetime.now(timezone.utc).isoformat()}
+        context = {
+            "language": language,
+            "theme_label": THEME_LABELS.get(
+                brief.get("theme") or "", brief.get("theme") or ""),
+            "intent": brief.get("intent"), "angle": brief.get("angle"),
+            "promise": brief.get("promise"),
+            "thumbnail_text": brief.get("thumbnail_text"),
+            "current_title": current_title,
+            "reference_title": reference_title}
+        # Provedor legado injetado (callable prompt->str, testes
+        # antigos): um candidato, mesma validação/ranking.
+        if self._title_provider is None and self._llm is not None:
+            if not budget.reserve("llm"):
+                return "partial_budget", current_title, False, \
+                    "teto de LLM atingido"
+            try:
+                extra = _clean(self._llm(
+                    "Suggest ONE original YouTube title (no quotes) "
+                    f"for: {brief.get('angle')}"), 140)
+            except Exception as exc:
+                return "partial_failed", current_title, False, \
+                    f"LLM falhou ({type(exc).__name__})"
+            ranked = rank_title_candidates(
+                [{"title": extra, "pattern": "curiosity_gap",
+                  "why": "provedor legado"}], reference_title,
+                brief.get("thumbnail_text") or "", language)
+            meta["status"] = "ok" if any(
+                c["valid"] for c in ranked) else "partial_invalid_title"
+            new_title, changed = self._apply_title_candidates(
+                brief, current_title, reference_title, ranked, meta,
+                language)
+            return meta["status"], new_title, changed, ""
+        provider = self._get_title_provider()
+        health = getattr(provider, "health", None)
+        if callable(health):
+            ok, reason = health()
+            if not ok:
+                return "partial_unavailable", current_title, False, reason
+        modes = ["schema", "json", "text"]
+        start = modes.index(self.config.title_structured_output) \
+            if self.config.title_structured_output in modes else 0
+        last_error = ""
+        for mode in modes[start:]:
+            deadline = state.get("deadline_monotonic")
+            estimate = self.config.title_seconds_per_call_estimate
+            if deadline is not None and \
+                    self._monotonic() + estimate > deadline:
+                state["time_budget_exceeded"] = True
+                return "partial_time_budget", current_title, False, \
+                    "orçamento de tempo de títulos atingido"
+            if not budget.reserve("llm"):
+                return "partial_budget", current_title, False, \
+                    "teto de LLM de títulos atingido"
+            if hasattr(provider, "output_mode"):
+                provider.output_mode = mode
+            try:
+                raw_items = provider(context)
+            except TitleLLMError as exc:
+                last_error = exc.detail + (
+                    f" [{exc.snippet}]" if exc.snippet else "")
+                if exc.kind == "schema_refused" and mode != "text":
+                    continue  # rebaixa formato, contando no teto
+                status = {"timeout": "partial_timeout",
+                          "model_missing": "partial_unavailable",
+                          "connection": "partial_unavailable",
+                          "invalid_json": "partial_invalid_response",
+                          }.get(exc.kind, "partial_failed")
+                return status, current_title, False, last_error
+            except Exception as exc:
+                return "partial_failed", current_title, False, \
+                    f"LLM de títulos falhou ({type(exc).__name__})"
+            ranked = rank_title_candidates(
+                raw_items, reference_title,
+                brief.get("thumbnail_text") or "", language)
+            if not any(c["valid"] for c in ranked):
+                meta["status"] = "partial_invalid_title"
+                self._apply_title_candidates(
+                    brief, current_title, reference_title, ranked, meta,
+                    language)
+                return "partial_invalid_title", current_title, False, \
+                    "nenhum candidato válido (quase-cópia/promessa/" \
+                    "formato); título atual mantido"
+            meta["status"] = "ok"
+            meta["output_mode"] = mode
+            new_title, changed = self._apply_title_candidates(
+                brief, current_title, reference_title, ranked, meta,
+                language)
+            return "ok", new_title, changed, ""
+        return "partial_failed", current_title, False, last_error
+
+    def retitle_top(self, profile_key: str = "us_aibusinessus",
+                    top_n: int = 3, *, force: bool = False,
+                    now: Optional[datetime] = None,
+                    write_packages: bool = True) -> Dict[str, Any]:
+        """Re-titula as top N existentes com LLM local estruturado,
+        sem regastar visual/quota: preserva decisão, cenas
+        resolvidas, evidência, score e retenção; só brief/título/
+        pacote mudam. Idempotente por config/modelo (--force refaz).
+        Reprovada e pendente vencida são puladas com motivo."""
+        now = _aware(now) or datetime.now(timezone.utc)
+        top_n = _clamp(top_n, 1, 12, 3)
+        profile = self._profile(profile_key)
+        key, token = self._acquire_lock(profile_key, "live")
+        try:
+            with self.store.engine.connect() as conn:
+                rows = [dict(r) for r in conn.execute(
+                    select(opp_opportunities).where(
+                        opp_opportunities.c.profile_key == profile_key,
+                        opp_opportunities.c.mode == "live").order_by(
+                        opp_opportunities.c.score.desc(),
+                        opp_opportunities.c.created_at.desc())
+                    ).mappings().all()]
+            budget = CallBudget(self.config)
+            budget.caps["llm"] = self.config.title_llm_max_calls
+            state: Dict[str, Any] = {
+                "started_monotonic": self._monotonic()}
+            if self.config.title_time_budget_seconds > 0:
+                state["deadline_monotonic"] = (
+                    state["started_monotonic"]
+                    + self.config.title_time_budget_seconds)
+            eligible, skipped = [], []
+            for row in rows:
+                expires = _aware(row.get("expires_at"))
+                if row.get("status") == STATUS_REJECTED:
+                    skipped.append({"id": row["id"],
+                                    "reason": "reprovada por Derik"})
+                    continue
+                if expires and expires <= now and \
+                        row.get("status") == STATUS_PENDING:
+                    skipped.append({"id": row["id"],
+                                    "reason": "pendente vencida "
+                                              "(retenção 30d)"})
+                    continue
+                eligible.append(row)
+            targets = eligible[:top_n]
+            estimate = min(len(targets),
+                           self.config.title_llm_max_calls) * \
+                self.config.title_seconds_per_call_estimate
+            self._emit_progress(
+                state,
+                f"plano de títulos: top {len(targets)} oportunidade(s), "
+                f"modelo local {self.config.title_model}, teto "
+                f"{self.config.title_llm_max_calls} chamada(s), "
+                f"orçamento de tempo "
+                f"{self.config.title_time_budget_seconds}s, estimativa "
+                f"~{estimate}s (quota YouTube 0, visual não regasta)")
+            results, retitled, cached, kept = [], 0, 0, 0
+            llm_status = "ok"
+            details = []
+            interrupted = False
+            for rank, row in enumerate(targets, start=1):
+                brief = _loads(row.get("brief_json"), {})
+                evidence = _loads(row.get("evidence_json"), {})
+                reference_title = ((evidence.get("reference") or {})
+                                   .get("title") or "")
+                current_title = row.get("title_suggested") or ""
+                fingerprint = title_config_fingerprint(
+                    self.config, brief, reference_title)
+                previous = brief.get("title_llm") or {}
+                if not force and previous.get("status") == "ok" and \
+                        previous.get("config_fingerprint") == fingerprint:
+                    cached += 1
+                    self._emit_progress(
+                        state, f"#{rank} título já gerado nesta config "
+                               "(cache, 0 chamadas)")
+                    results.append(self._row_to_dict(row, now=now))
+                    continue
+                self._emit_progress(
+                    state, f"#{rank} gerando candidatos p/ "
+                           f"{_clean(current_title, 48)}")
+                try:
+                    status, new_title, changed, detail = \
+                        self._retitle_brief(
+                            brief, current_title, reference_title,
+                            profile.language, budget, state)
+                except KeyboardInterrupt:
+                    interrupted = True
+                    llm_status = "partial_interrupted"
+                    details.append("interrompido pelo operador; "
+                                   "progresso persistido")
+                    results.append(self._row_to_dict(row, now=now))
+                    break
+                if status != "ok":
+                    llm_status = status
+                    if detail:
+                        details.append(f"#{rank} {detail}")
+                    kept += 1
+                    # Candidatos rejeitados ficam auditáveis no brief
+                    # mesmo sem trocar o título.
+                    if brief.get("title_candidates") is not None:
+                        with self.store.engine.begin() as conn:
+                            conn.execute(
+                                opp_opportunities.update().where(
+                                    opp_opportunities.c.id == row["id"]
+                                ).values(
+                                    brief_json=json.dumps(
+                                        brief, ensure_ascii=False),
+                                    updated_at=now))
+                        row = {**row, "brief_json": json.dumps(
+                            brief, ensure_ascii=False)}
+                    results.append(self._row_to_dict(row, now=now))
+                    if status in ("partial_unavailable",
+                                  "partial_time_budget",
+                                  "partial_budget"):
+                        # Provedor fora/orçamento: não queima as
+                        # demais; ficam como estão.
+                        for rest in targets[rank:]:
+                            kept += 1
+                            results.append(
+                                self._row_to_dict(rest, now=now))
+                        break
+                    continue
+                package_dir = row.get("package_dir")
+                if write_packages:
+                    candidate = {
+                        "title_suggested": new_title, "brief": brief,
+                        "visual_plan": _loads(
+                            row.get("visual_plan_json"), {}),
+                        "score": row.get("score"),
+                        "score_components": _loads(
+                            row.get("score_components_json"), {}),
+                        "input_fingerprint":
+                            row.get("input_fingerprint") or row["id"]}
+                    try:
+                        package_dir = self.write_package(candidate)
+                    except Exception as exc:
+                        details.append(
+                            f"#{rank} pacote não atualizado "
+                            f"({type(exc).__name__})")
+                with self.store.engine.begin() as conn:
+                    conn.execute(opp_opportunities.update().where(
+                        opp_opportunities.c.id == row["id"]).values(
+                        title_suggested=new_title,
+                        brief_json=json.dumps(brief, ensure_ascii=False),
+                        package_dir=package_dir, updated_at=now))
+                    fresh = conn.execute(select(opp_opportunities).where(
+                        opp_opportunities.c.id == row["id"])
+                    ).mappings().first()
+                if changed:
+                    retitled += 1
+                else:
+                    kept += 1
+                self._emit_progress(
+                    state, f"#{rank} {'novo título' if changed else 'título mantido (candidatos não superaram)'}: "
+                           f"{_clean(new_title, 64)}")
+                results.append(self._row_to_dict(dict(fresh), now=now))
+            partial = llm_status != "ok" or interrupted
+            return {
+                "status": "partial" if partial else "completed",
+                "profile_key": profile_key, "shadow_mode": True,
+                "quota_units": 0, "llm_status": llm_status,
+                "partial_reason": "; ".join(details) or None,
+                "retitled": retitled, "cached": cached, "kept": kept,
+                "skipped": skipped,
+                "title_model": self.config.title_model,
+                "title_time_budget_seconds":
+                    self.config.title_time_budget_seconds,
+                "estimated_seconds": estimate,
+                "elapsed_seconds": round(
+                    self._monotonic() - state["started_monotonic"], 1),
+                "opportunities": results,
+                "provider_calls": budget.summary(),
+                "note": "aprovar não produz nem publica; título novo "
+                        "só entra se pontuar acima do atual"}
+        finally:
+            self._release_lock(key, token)
 
     # geração ---------------------------------------------------------------
     def generate(self, profile_key: str = "us_aibusinessus", *,
@@ -3992,7 +4784,8 @@ class OpportunityEngine:
                 vision_state,
                 "interrompido pelo operador; persistindo progresso "
                 "parcial para retomada")
-        # Enriquecimento LLM opcional de títulos (teto 0 default), antes
+        # Enriquecimento LLM opcional de títulos (teto 0 default na
+        # geração; --retitle-top é o opt-in com teto próprio), antes
         # do pacote manual p/ o pacote refletir o brief final.
         llm_status = "disabled"
         if vision_state.get("interrupted"):
@@ -4003,32 +4796,33 @@ class OpportunityEngine:
         elif vision_state.get("time_budget_exceeded") and \
                 self.config.llm_max_calls > 0:
             llm_status = "partial_time_budget"
-        elif self.config.llm_max_calls > 0 and self._llm is not None:
+        elif self.config.llm_max_calls > 0:
             llm_status = "ok"
+            profile_language = self._profile(profile_key).language
             for cand in candidates:
                 if cand["input_fingerprint"] in existing_fps:
                     continue
-                if not budget.reserve("llm"):
-                    if llm_status == "ok":
-                        llm_status = "partial_budget"
-                    break
-                try:
-                    extra = _clean(self._llm(
-                        "Suggest ONE original YouTube title (no quotes) "
-                        f"for: {cand['brief']['angle']}"), 120)
-                    ref_title = ((cand.get("evidence") or {})
-                                 .get("reference") or {}).get("title") or ""
-                    if extra and _llm_title_ok(extra, ref_title) and \
-                            extra not in cand["brief"]["title_options"]:
-                        cand["brief"]["title_options"] = (
-                            cand["brief"]["title_options"][:2] + [extra])
-                    elif extra:
-                        # Quase-cópia/promessa garantida/link do LLM não
-                        # entra no brief; título determinístico fica.
-                        llm_status = "partial_invalid_title"
-                except Exception:
-                    llm_status = "partial_failed"
-                    break
+                ref_title = ((cand.get("evidence") or {})
+                             .get("reference") or {}).get("title") or ""
+                status, new_title, _changed, _detail = \
+                    self._retitle_brief(
+                        cand["brief"], cand.get("title_suggested") or "",
+                        ref_title, profile_language, budget,
+                        vision_state)
+                if status == "ok":
+                    cand["title_suggested"] = new_title
+                else:
+                    # Quase-cópia/promessa/falha do LLM não entra;
+                    # título determinístico fica, parcial honesto.
+                    # Teto esgotado depois de títulos inválidos não
+                    # apaga a causa principal do parcial.
+                    if not (status == "partial_budget" and
+                            llm_status == "partial_invalid_title"):
+                        llm_status = status
+                    if status in ("partial_unavailable",
+                                  "partial_budget",
+                                  "partial_time_budget"):
+                        break
         if write_packages:
             for cand in candidates:
                 if cand["input_fingerprint"] in existing_fps and \
@@ -4529,6 +5323,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "a próxima execução retoma")
     parser.add_argument("--quiet", action="store_true",
                         help="não imprimir linhas de progresso")
+    parser.add_argument("--retitle-top", type=int, default=None,
+                        metavar="N",
+                        help="re-titula as top N oportunidades "
+                             "existentes com LLM local estruturado "
+                             "(Ollama, custo/quota 0, visual não "
+                             "regasta; preserva decisão e cenas)")
+    parser.add_argument("--force-retitle", action="store_true",
+                        help="refaz o re-título mesmo com cache da "
+                             "mesma config/modelo")
+    parser.add_argument("--title-llm-max-calls", type=int, default=None,
+                        help="teto de chamadas do LLM local de "
+                             "títulos no --retitle-top (default 6)")
+    parser.add_argument("--title-model", default=None,
+                        help="modelo Ollama de títulos (default "
+                             "qwen2.5:3b; qwen2.5:14b é opcional e "
+                             "mais lento)")
     from cloud_hub.cli_output import add_output_arguments
     add_output_arguments(parser)
     args = parser.parse_args(argv)
@@ -4556,6 +5366,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.visual_time_budget_seconds is not None:
         config.visual_time_budget_seconds = _clamp(
             args.visual_time_budget_seconds, 0, 14400, 900)
+    if args.title_llm_max_calls is not None:
+        config.title_llm_max_calls = _clamp(
+            args.title_llm_max_calls, 0, 20, 6)
+    if args.title_model:
+        config.title_model = _clean(args.title_model, 80) or \
+            config.title_model
     now = datetime.now(timezone.utc)
     try:
         if args.dry_run:
@@ -4581,7 +5397,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 store, config=config,
                 progress=None if args.quiet else
                 (lambda line: print(line, file=sys.stderr, flush=True)))
-            if args.purge_expired:
+            if args.retitle_top is not None:
+                result = service.retitle_top(
+                    args.profile, args.retitle_top,
+                    force=args.force_retitle, now=now,
+                    write_packages=not args.no_packages)
+            elif args.purge_expired:
                 result = service.purge_expired(now)
             elif args.list:
                 result = {"profile_key": args.profile, "shadow_mode": True,

@@ -122,7 +122,10 @@ marcados `pending_resolution`.
 |---|---|---|
 | `OPP_GENERATION_MAX_CALLS_PER_RUN` | **0** | geração OpenRouter desligada até Derik definir teto |
 | `OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN` | **0** | visão paga desligada |
-| `OPP_LLM_MAX_CALLS_PER_RUN` | **0** | enriquecimento LLM de títulos desligado (brief é determinístico) |
+| `OPP_LLM_MAX_CALLS_PER_RUN` | **0** | títulos LLM na geração desligados (brief determinístico); subir = opt-in |
+| `OPP_TITLE_LLM_MAX_CALLS_PER_RUN` | 6 | teto do comando explícito `--retitle-top` (Ollama local, custo 0) |
+| `OLLAMA_MODEL_TITLE` | `qwen2.5:3b` | modelo local de títulos (`qwen2.5:14b` opcional, mais lento) |
+| `OPP_TITLE_TIME_BUDGET_SECONDS` | 300 | orçamento de tempo do re-título (0 = sem limite) |
 | `OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN` | 42 | buscas em fontes licenciadas gratuitas (2 fontes/cena em média p/ top 3 × 7 cenas) |
 | `OPP_VISION_MAX_CALLS_PER_RUN` | 32 | avaliações Ollama local (~1,5/cena com pré-filtro; health-check antes de consumir) |
 | `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 32 | downloads de preview p/ hash/avaliação (máx. 8 MB cada; só o preview que será avaliado) |
@@ -335,3 +338,39 @@ Comando recomendado:
 ollama run llava "Responda apenas: ok"
 python -m cloud_hub.opportunity_engine --profile us_aibusinessus --output-file resultado-opportunity.txt
 ```
+
+## Títulos com LLM local estruturado (`--retitle-top`)
+
+Os títulos determinísticos do brief são fracos (evidência real
+2026-12-14: top 1 "making money with AI Explained Slowly and Clearly,
+No Hype"). O comando explícito re-titula as top N existentes sem
+regastar visual/quota e sem tocar decisão, cenas, evidência ou
+retenção:
+
+```powershell
+ollama run qwen2.5:3b "Responda apenas: ok"
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --retitle-top 3 --output-file resultado-titulos.txt
+```
+
+- Default menos surpreendente: a geração normal continua sem LLM
+  (`OPP_LLM_MAX_CALLS_PER_RUN=0`); `--retitle-top` é o opt-in com
+  teto próprio pequeno (6). OpenRouter continua fora (teto 0).
+- Saída estruturada Ollama (schema estrito, fallback schema→json→text
+  só em HTTP 400, cada tentativa contando no teto): 5 candidatos no
+  idioma do perfil, com padrão nomeado (curiosity gap, número,
+  contraste, teste honesto, custo real, passo a passo, erro, pergunta).
+- Validação dura: quase-cópia da referência (similaridade ≥ 0,55),
+  promessa garantida de renda/resultado, HTML/markdown/link, caixa
+  alta/pontuação sensacionalista e comprimento fora de 20–100 são
+  rejeitados com motivo registrado.
+- Ranking explicável determinístico (clareza 30 + curiosidade 30 +
+  especificidade 25 + coerência com a thumbnail 15); candidatos,
+  scores e rejeições ficam no brief e no pacote manual para Derik
+  escolher. O título sugerido só muda se o melhor candidato pontuar
+  acima do atual — falha do LLM mantém o título, parcial honesto.
+- Idempotente por config/modelo/brief (`--force-retitle` refaz);
+  reprovada e pendente vencida são puladas. Progresso e estimativa
+  antes de gastar; orçamento de tempo próprio (300s). Estimativa:
+  qwen2.5:3b em CPU responde em segundos/dezenas de segundos por
+  chamada (premissa 30s/chamada) — top 3 em ~1–2 min; qwen2.5:14b
+  pode levar minutos por chamada, suba o orçamento se trocar.
