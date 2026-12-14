@@ -5707,6 +5707,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="orçamento de tempo do piloto (default "
                              "5400; 0 = sem limite); ao atingir antes "
                              "do render, para retomável sem regastar")
+    parser.add_argument("--thumbnail-max-cost-usd", type=float,
+                        default=None, metavar="USD",
+                        help="teto de custo da thumbnail OpenRouter "
+                             "por vídeo (default 1.00, teto DURO: "
+                             "valores acima são clampados p/ 1.00; "
+                             "0 desliga e usa variantes locais)")
+    parser.add_argument("--thumbnail-model", default=None,
+                        metavar="MODELO",
+                        help="modelo de imagem OpenRouter da "
+                             "thumbnail (default "
+                             "bytedance-seed/seedream-4.5, "
+                             "US$ 0.04/imagem)")
+    parser.add_argument("--thumbnail-max-attempts-per-variant",
+                        type=int, default=None, metavar="N",
+                        help="tentativas por variante de thumbnail "
+                             "(default 2, máx. 3; retries contam "
+                             "no teto de US$ 1.00)")
     from cloud_hub.cli_output import add_output_arguments
     add_output_arguments(parser)
     args = parser.parse_args(argv)
@@ -5755,10 +5772,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             or args.job_only or args.force_render
                             or args.script_llm_max_calls is not None
                             or args.production_time_budget_seconds
+                            is not None
+                            or args.thumbnail_max_cost_usd is not None
+                            or args.thumbnail_model is not None
+                            or args.thumbnail_max_attempts_per_variant
                             is not None):
         combo_error = ("--allow-partial-production/--job-only/"
                        "--force-render/--script-llm-max-calls/"
-                       "--production-time-budget-seconds só com "
+                       "--production-time-budget-seconds/"
+                       "--thumbnail-* só com "
                        "--produce-approved-rank/--produce-approved")
     elif producing and args.dry_run and (args.job_only
                                          or args.force_render):
@@ -5822,7 +5844,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 production_config=ProductionConfig(
                     script_llm_max_calls=args.script_llm_max_calls,
                     time_budget_seconds=
-                    args.production_time_budget_seconds),
+                    args.production_time_budget_seconds,
+                    thumbnail_max_cost_usd=
+                    args.thumbnail_max_cost_usd,
+                    thumbnail_model=args.thumbnail_model,
+                    thumbnail_max_attempts_per_variant=
+                    args.thumbnail_max_attempts_per_variant),
                 progress=None if args.quiet else
                 (lambda line: print(line, file=sys.stderr,
                                     flush=True)))

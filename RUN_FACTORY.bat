@@ -126,7 +126,7 @@ pause
 goto start
 
 :op13
-echo [PILOTO] Oportunidade aprovada rank 1 - primeiro o plano (dry-run, sem gasto)...
+echo [PILOTO] Oportunidade aprovada rank 1 - primeiro o plano (dry-run, sem gasto; thumbnail OpenRouter estimada US$0.12, teto duro US$1.00/video)...
 python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt --overwrite-output
 echo.
 echo Plano gravado em resultado-piloto-plano.txt

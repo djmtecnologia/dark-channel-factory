@@ -22,10 +22,17 @@ pipeline de render existente (``desktop_node.render_video``), SEM publicar:
   (proveniência/licença/SHA256 registrados); o render piloto usa o
   arquivo local materializado e NÃO busca b-roll novo, não gera hook
   por IA externa e não injeta cena de CTA/inscrição de terceiro;
-- thumbnail: variante A/B/C aprovada por Derik no pacote VCI é usada;
-  pendente gera variantes locais originais (Pillow, a partir de cena
-  licenciada) marcadas ``pending_derik`` sem bloquear o render e sem
-  copiar thumbnail de referência; nenhuma chamada OpenRouter/HF;
+- thumbnail: variante A/B/C aprovada por Derik no pacote VCI é usada
+  (zero chamada paga); pendente, gera A/B/C 1280x720 via OpenRouter
+  Images API a partir da estratégia remodelada do pacote VCI (sem
+  anexar/copiar referência, rosto, logo ou texto original), com teto
+  DURO de US$ 1.00/vídeo aprovado por Derik (configurável só p/ baixo;
+  reserva antes de cada tentativa, retries e reexecuções contam,
+  custo real de ``usage.cost`` registrado quando a API devolve) e
+  gate de legibilidade 320x180 + 168x94; sem chave/teto/modelo sem
+  custo estimado ou falha, cai p/ variantes locais originais
+  (Pillow) com parcial honesto declarado, marcadas ``pending_derik``
+  sem bloquear o render — aprovação final continua de Derik;
 - afiliado: sem produto configurado em ``OPP_AFFILIATE_JSON`` fica
   ``affiliate_pending`` e a descrição não contém link algum; com
   produto, injeta link na descrição/comentário fixado e QR local se a
@@ -47,8 +54,11 @@ Shorts derivados (piloto é só o vídeo longo aprovado).
 """
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
+import math
 import os
 import re
 import shutil
@@ -83,9 +93,29 @@ _PROFILE_TIMEZONES = {"us_aibusinessus": "America/New_York",
                       "fr_secretsargentia": "Europe/Paris"}
 
 # Tetos do comando explícito de produção (opt-in, como --retitle-top):
-# roteiro é Ollama local (custo/quota 0); OpenRouter continua 0.
+# roteiro é Ollama local (custo/quota 0). Thumbnail OpenRouter tem
+# teto próprio aprovado por Derik em 2026-12-14: US$ 1.00/vídeo
+# (correção dele: não US$ 5). É teto DURO no código: config/env/CLI
+# só reduzem ou desligam (0), nunca sobem acima de US$ 1.00.
 SCRIPT_LLM_DEFAULT_MAX_CALLS = 2
 MAX_ASSET_BYTES = {"image": 25 * 1024 * 1024, "video": 250 * 1024 * 1024}
+THUMBNAIL_HARD_CAP_USD = 1.00
+THUMBNAIL_DEFAULT_CAP_USD = 1.00
+# Modelo default custo-benefício (fonte oficial OpenRouter consultada
+# 2026-12-14): Seedream 4.5, US$ 0.04/imagem flat independente do
+# tamanho, 16:9 suportado, via Images API dedicada
+# (POST https://openrouter.ai/api/v1/images). 3 variantes = US$ 0.12
+# esperados; com 1 retry/variante, pior caso reservado US$ 0.24.
+THUMBNAIL_DEFAULT_MODEL = "bytedance-seed/seedream-4.5"
+THUMBNAIL_KNOWN_COST_USD_PER_CALL = {
+    "bytedance-seed/seedream-4.5": 0.04,
+}
+THUMBNAIL_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/images"
+THUMBNAIL_W, THUMBNAIL_H = 1280, 720
+THUMBNAIL_MAX_IMAGE_BYTES = 15 * 1024 * 1024
+THUMBNAIL_MAX_PIXELS = 3840 * 2160
+_MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/"
+                            r"[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 
 def _env_int(name: str, default: int) -> int:
@@ -103,11 +133,28 @@ def _clamp(value: Any, lo: int, hi: int, default: int) -> int:
     return max(lo, min(hi, number))
 
 
+def _money(value: Any) -> Optional[float]:
+    """Float monetário finito >= 0, ou None (inválido = fail-closed)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or number < 0:
+        return None
+    return round(number, 6)
+
+
 class ProductionConfig:
     """Config do piloto (envs OPP_PRODUCTION_*/OPP_SCRIPT_*; clampadas)."""
 
     def __init__(self, *, script_llm_max_calls: Optional[int] = None,
-                 time_budget_seconds: Optional[int] = None):
+                 time_budget_seconds: Optional[int] = None,
+                 thumbnail_max_cost_usd: Optional[float] = None,
+                 thumbnail_model: Optional[str] = None,
+                 thumbnail_max_attempts_per_variant: Optional[int]
+                 = None):
         self.script_llm_max_calls = _clamp(
             script_llm_max_calls if script_llm_max_calls is not None
             else _env_int("OPP_SCRIPT_LLM_MAX_CALLS_PER_RUN",
@@ -133,13 +180,98 @@ class ProductionConfig:
             0, 14400, 5400)
         self.ollama_base_url = os.getenv(
             "OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+        # --- thumbnail OpenRouter (teto duro US$ 1.00/vídeo) ---
+        # Valor inválido desliga (0) em vez de voltar ao default:
+        # dinheiro é fail-closed. Acima de 1.00 é clampado p/ 1.00.
+        raw_cap = thumbnail_max_cost_usd if \
+            thumbnail_max_cost_usd is not None else os.getenv(
+                "OPP_THUMBNAIL_MAX_COST_USD",
+                str(THUMBNAIL_DEFAULT_CAP_USD))
+        cap = _money(raw_cap)
+        self.thumbnail_max_cost_usd = min(
+            cap if cap is not None else 0.0, THUMBNAIL_HARD_CAP_USD)
+        model = _clean(thumbnail_model
+                       or os.getenv("OPP_THUMBNAIL_MODEL")
+                       or THUMBNAIL_DEFAULT_MODEL, 120)
+        self.thumbnail_model = model
+        self.thumbnail_model_valid = bool(_MODEL_SLUG_RE.match(model))
+        # Custo estimado/chamada p/ RESERVA antes de gastar: tabela
+        # conhecida (preço oficial) ou env do operador. Modelo
+        # desconhecido sem estimativa = nenhuma chamada paga (não
+        # chutamos preço). Env abaixo do preço conhecido não reduz
+        # a reserva (anti sub-reserva furando o teto).
+        known = THUMBNAIL_KNOWN_COST_USD_PER_CALL.get(model)
+        env_estimate = _money(os.getenv(
+            "OPP_THUMBNAIL_ESTIMATED_COST_USD_PER_CALL"))
+        if env_estimate is not None and env_estimate > 0:
+            self.thumbnail_estimated_cost_usd_per_call: \
+                Optional[float] = max(env_estimate, known or 0.0)
+        else:
+            self.thumbnail_estimated_cost_usd_per_call = known
+        self.thumbnail_max_attempts_per_variant = _clamp(
+            thumbnail_max_attempts_per_variant
+            if thumbnail_max_attempts_per_variant is not None
+            else _env_int("OPP_THUMBNAIL_MAX_ATTEMPTS_PER_VARIANT", 2),
+            1, 3, 2)
+        self.thumbnail_timeout_seconds = _clamp(
+            _env_int("OPP_THUMBNAIL_OPENROUTER_TIMEOUT_SECONDS", 300),
+            10, 900, 300)
+
+    def thumbnail_openrouter_blocker(self) -> Optional[str]:
+        """Motivo p/ NÃO chamar OpenRouter, ou None se pode chamar.
+
+        Só presença da chave é checada; o valor nunca é lido p/
+        relatório/log (só o provider usa, no header)."""
+        if self.thumbnail_max_cost_usd <= 0:
+            return ("teto de thumbnail US$ 0 (desligado por "
+                    "config); variantes locais")
+        if not self.thumbnail_model_valid:
+            return (f"modelo de thumbnail inválido "
+                    f"({self.thumbnail_model!r}); variantes locais")
+        if not self.thumbnail_estimated_cost_usd_per_call:
+            return (f"sem custo estimado conhecido p/ o modelo "
+                    f"{self.thumbnail_model} (defina "
+                    "OPP_THUMBNAIL_ESTIMATED_COST_USD_PER_CALL); "
+                    "nenhuma chamada paga sem reserva, variantes "
+                    "locais")
+        if self.thumbnail_estimated_cost_usd_per_call > \
+                self.thumbnail_max_cost_usd:
+            return ("custo estimado/chamada acima do teto do vídeo; "
+                    "variantes locais")
+        if not os.getenv("OPENROUTER_API_KEY", "").strip():
+            return ("OPENROUTER_API_KEY ausente; variantes locais "
+                    "(parcial honesto, sem gasto)")
+        return None
+
+    def thumbnail_max_calls_planned(self, variants_missing: int = 3,
+                                    prior_committed_usd: float = 0.0
+                                    ) -> int:
+        estimate = self.thumbnail_estimated_cost_usd_per_call
+        if not estimate or self.thumbnail_max_cost_usd <= 0:
+            return 0
+        remaining = self.thumbnail_max_cost_usd - max(
+            0.0, prior_committed_usd)
+        by_budget = int((remaining + 1e-9) // estimate)
+        return max(0, min(
+            variants_missing
+            * self.thumbnail_max_attempts_per_variant, by_budget))
 
     def public_dict(self) -> Dict[str, Any]:
         return {"script_llm_max_calls": self.script_llm_max_calls,
                 "script_model": self.script_model,
                 "script_timeout_seconds": self.script_timeout,
                 "time_budget_seconds": self.time_budget_seconds,
-                "openrouter_max_calls": 0, "youtube_quota_units": 0,
+                "thumbnail_model": self.thumbnail_model,
+                "thumbnail_max_cost_usd":
+                    self.thumbnail_max_cost_usd,
+                "thumbnail_hard_cap_usd": THUMBNAIL_HARD_CAP_USD,
+                "thumbnail_estimated_cost_usd_per_call":
+                    self.thumbnail_estimated_cost_usd_per_call,
+                "thumbnail_max_attempts_per_variant":
+                    self.thumbnail_max_attempts_per_variant,
+                "openrouter_thumbnail_max_calls":
+                    self.thumbnail_max_calls_planned(),
+                "youtube_quota_units": 0,
                 "upload_enabled": False}
 
 
@@ -561,6 +693,460 @@ def _timestamp(seconds: float) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
+# --------------------------------------------------------------------------
+# Thumbnail OpenRouter: teto, prompt remodelado, provider, legibilidade
+# --------------------------------------------------------------------------
+
+class ThumbnailBudget:
+    """Ledger do teto US$/vídeo: reserva ANTES de cada tentativa.
+
+    - reserva = custo estimado/chamada; só reserva se
+      comprometido + reserva <= teto (retries contam igual);
+    - tentativa que falha/ilegível NÃO devolve a reserva (cobrança
+      desconhecida é tratada como gasta — teto infurável);
+    - se a API devolve ``usage.cost``, o comprometido é ajustado p/
+      o custo real daquela tentativa e o real fica registrado;
+    - ``prior_committed_usd`` (manifest de execução anterior do
+      mesmo vídeo) entra no comprometido: reexecutar não regasta
+      acima do teto nem duplica variantes já geradas (cache).
+    """
+
+    def __init__(self, cap_usd: float, estimate_usd: float,
+                 prior_committed_usd: float = 0.0):
+        self.cap_usd = round(float(cap_usd), 6)
+        self.estimate_usd = round(float(estimate_usd), 6)
+        self.prior_committed_usd = round(
+            max(0.0, float(prior_committed_usd)), 6)
+        self.committed_usd = self.prior_committed_usd
+        self.actual_usd_total = 0.0
+        self.actual_known_attempts = 0
+        self.calls_made = 0
+        self.attempts: List[Dict[str, Any]] = []
+
+    def reserve(self, variant: str, attempt: int) -> Optional[Dict]:
+        if self.committed_usd + self.estimate_usd > \
+                self.cap_usd + 1e-9:
+            return None
+        self.committed_usd = round(
+            self.committed_usd + self.estimate_usd, 6)
+        self.calls_made += 1
+        record = {"variant": variant, "attempt": attempt,
+                  "reserved_usd": self.estimate_usd,
+                  "actual_cost_usd": None,
+                  "cost_source": "reserved_estimate",
+                  "outcome": "reserved"}
+        self.attempts.append(record)
+        return record
+
+    def settle(self, record: Dict[str, Any], outcome: str,
+               actual_cost_usd: Optional[float] = None) -> None:
+        record["outcome"] = outcome
+        actual = _money(actual_cost_usd)
+        if actual is None:
+            return  # reserva segue comprometida (cobrança incerta)
+        self.committed_usd = round(
+            self.committed_usd - record["reserved_usd"] + actual, 6)
+        self.actual_usd_total = round(
+            self.actual_usd_total + actual, 6)
+        self.actual_known_attempts += 1
+        record["actual_cost_usd"] = actual
+        record["cost_source"] = "api_usage_cost"
+
+    @property
+    def cap_reached(self) -> bool:
+        return self.committed_usd + self.estimate_usd > \
+            self.cap_usd + 1e-9
+
+    def summary(self) -> Dict[str, Any]:
+        return {
+            "cap_usd": self.cap_usd,
+            "hard_cap_usd": THUMBNAIL_HARD_CAP_USD,
+            "estimated_cost_usd_per_call": self.estimate_usd,
+            "prior_committed_usd": self.prior_committed_usd,
+            "cost_committed_usd": round(self.committed_usd, 6),
+            "cost_actual_usd": (round(self.actual_usd_total, 6)
+                                if self.actual_known_attempts
+                                else None),
+            "actual_cost_known_attempts":
+                self.actual_known_attempts,
+            "actual_cost_unknown_attempts":
+                self.calls_made - self.actual_known_attempts,
+            "calls_made": self.calls_made,
+            "cap_reached": self.cap_reached,
+            "cap_exceeded_by_provider":
+                self.committed_usd > self.cap_usd + 1e-9,
+            "attempts": self.attempts,
+        }
+
+
+def thumbnail_exact_text(brief: Dict[str, Any]) -> str:
+    """Texto exato curto da thumbnail (<=4 palavras, sem promessa/link)."""
+    text = _clean(brief.get("thumbnail_text"), 40).upper()
+    if not text or _guarantee_reason(text) \
+            or "http" in text.lower() or "www." in text.lower():
+        return "REAL COST"
+    words = re.findall(r"[A-Z0-9$%?!']+", text)[:4]
+    return " ".join(words)[:32] or "REAL COST"
+
+
+_THUMBNAIL_COMPOSITIONS = {
+    "A": ("original fictional presenter character on the right third, "
+          "surprised expression, pointing at an oversized paper bill "
+          "with a question mark; exact text large on the left"),
+    "B": ("original fictional presenter character on the left third, "
+          "holding an empty wallet upside down, coins falling out; "
+          "exact text large on the right"),
+    "C": ("one central visual metaphor: a glowing laptop beside a "
+          "tall stack of subscription receipts and a big clock; "
+          "exact text large across the top"),
+}
+_THUMBNAIL_ACCENTS = {"A": "bright yellow", "B": "electric cyan",
+                      "C": "hot pink"}
+
+
+def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
+                            text: str,
+                            strategy: Optional[Dict[str, Any]] = None
+                            ) -> Dict[str, str]:
+    """Prompts A/B/C remodelados da estratégia VCI, anti-cópia.
+
+    Nenhuma imagem de referência é anexada (sem input_references):
+    só a estratégia abstrata (contraste/foco/paleta) inspira. Texto
+    exato único, sem rosto/logo/texto de terceiro."""
+    strategy = strategy or {}
+    summary = _clean(strategy.get("strategy_summary"), 240)
+    summary = re.sub(r"https?://\S+", "", summary).strip()
+    colors = [c for c in (strategy.get("dominant_colors") or [])
+              if re.match(r"^#[0-9a-fA-F]{6}$", str(c))][:4]
+    label = THEME_LABELS.get(brief.get("theme") or "general",
+                             "AI business")
+    prompts = {}
+    for letter in "ABC":
+        prompts[letter] = (
+            "Create a completely ORIGINAL 16:9 YouTube thumbnail "
+            f"(1280x720) for a new video titled \"{_clean(title, 120)}\""
+            f" about {_clean(label, 60)}. "
+            + (f"Abstract creative strategy to remodel (contrast, "
+               f"single focal point, curiosity only): {summary}. "
+               if summary else
+               "High contrast, single focal point, curiosity. ")
+            + (f"Palette inspiration: {', '.join(colors)} with "
+               f"{_THUMBNAIL_ACCENTS[letter]} accent. "
+               if colors else
+               f"Dark uncluttered background with "
+               f"{_THUMBNAIL_ACCENTS[letter]} accent. ")
+            + f"Composition: {_THUMBNAIL_COMPOSITIONS[letter]}. "
+            "Cinematic rim light, bold saturated colors, safe "
+            "margins on all edges, nothing cropped at the border. "
+            f"The ONLY text in the image is exactly \"{text}\", "
+            "spelled exactly like that, shown once, very large bold "
+            "condensed sans-serif, white fill with thick black "
+            "outline, perfectly legible even at 168x94 pixels. "
+            "Do NOT copy or recreate any existing thumbnail: no "
+            "reference image is attached, do not depict any real "
+            "person or creator, no face likeness, no logos, no brand "
+            "marks, no watermark, no other words, letters or numbers "
+            "anywhere, no blurry or misspelled text, no clutter, no "
+            "distorted hands or faces.")
+    return prompts
+
+
+class ThumbnailProviderError(RuntimeError):
+    def __init__(self, kind: str, detail: str, *,
+                 retryable: bool = False,
+                 cost_usd: Optional[float] = None):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.retryable = retryable
+        self.cost_usd = cost_usd
+
+
+def _openrouter_url_allowed(url: str) -> bool:
+    """polling/urls assinadas: só https em host openrouter.ai."""
+    parsed = urlparse(url or "")
+    host = (parsed.hostname or "").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        return False
+    return (parsed.scheme == "https"
+            and (host == "openrouter.ai"
+                 or host.endswith(".openrouter.ai"))
+            and not parsed.username and not parsed.password
+            and port in (None, 443))
+
+
+class OpenRouterThumbnailProvider:
+    """Images API dedicada (doc oficial OpenRouter, 2026-12-14).
+
+    POST /api/v1/images {model, prompt, aspect_ratio 16:9,
+    resolution 1K, n 1, output_format jpeg, response_format
+    b64_json}; resposta síncrona com data[].b64_json ou job
+    assíncrono (status pending/in_progress + polling_url) que é
+    consultado até completed/failed; ``usage.cost`` é o custo real.
+    Sem input_references: nenhuma referência é enviada."""
+
+    def __init__(self, config: ProductionConfig, *,
+                 http_post: Optional[Callable] = None,
+                 http_get: Optional[Callable] = None,
+                 sleep: Callable[[float], None] = time.sleep,
+                 monotonic: Callable[[], float] = time.monotonic,
+                 poll_interval_seconds: float = 3.0):
+        self.config = config
+        self._http_post = http_post
+        self._http_get = http_get
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self.poll_interval_seconds = poll_interval_seconds
+
+    def _headers(self) -> Dict[str, str]:
+        key = os.getenv("OPENROUTER_API_KEY", "").strip()
+        if not key:
+            raise ThumbnailProviderError(
+                "no_key", "OPENROUTER_API_KEY ausente")
+        return {"Authorization": f"Bearer {key}",
+                "Content-Type": "application/json"}
+
+    def _post(self, url: str, payload: Dict[str, Any]):
+        if self._http_post:
+            return self._http_post(url, payload, self._headers(),
+                                   self.config.thumbnail_timeout_seconds)
+        import requests
+        try:
+            resp = requests.post(
+                url, json=payload, headers=self._headers(),
+                timeout=self.config.thumbnail_timeout_seconds,
+                allow_redirects=False)
+        except requests.Timeout:
+            raise ThumbnailProviderError(
+                "timeout", "timeout OpenRouter (cobrança incerta)",
+                retryable=True) from None
+        except requests.RequestException as exc:
+            raise ThumbnailProviderError(
+                "network",
+                f"rede OpenRouter ({type(exc).__name__})",
+                retryable=True) from None
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data if isinstance(data, dict) else {}
+
+    def _get_json(self, url: str):
+        if self._http_get:
+            return self._http_get(url, self._headers(),
+                                  self.config.thumbnail_timeout_seconds)
+        import requests
+        try:
+            resp = requests.get(
+                url, headers=self._headers(),
+                timeout=self.config.thumbnail_timeout_seconds,
+                allow_redirects=False)
+        except requests.RequestException as exc:
+            raise ThumbnailProviderError(
+                "network",
+                f"poll OpenRouter ({type(exc).__name__})",
+                retryable=True) from None
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        return resp.status_code, data if isinstance(data, dict) else {}
+
+    def _download(self, url: str) -> bytes:
+        if not _openrouter_url_allowed(url):
+            raise ThumbnailProviderError(
+                "bad_url", "URL de imagem fora de openrouter.ai; "
+                           "download recusado")
+        if self._http_get:
+            status, data = self._http_get(
+                url, {}, self.config.thumbnail_timeout_seconds)
+            raw = data.get("_bytes") if isinstance(data, dict) else None
+            if status != 200 or not isinstance(raw, (bytes, bytearray)):
+                raise ThumbnailProviderError(
+                    "download", f"download da imagem HTTP {status}",
+                    retryable=status >= 500)
+            raw = bytes(raw)
+        else:
+            import requests
+            try:
+                resp = requests.get(
+                    url, timeout=self.config.thumbnail_timeout_seconds,
+                    allow_redirects=False, stream=True)
+            except requests.RequestException as exc:
+                raise ThumbnailProviderError(
+                    "network",
+                    f"download da imagem ({type(exc).__name__})",
+                    retryable=True) from None
+            if resp.status_code != 200:
+                raise ThumbnailProviderError(
+                    "download",
+                    f"download da imagem HTTP {resp.status_code}",
+                    retryable=resp.status_code >= 500)
+            chunks, total = [], 0
+            for chunk in resp.iter_content(256 * 1024):
+                total += len(chunk)
+                if total > THUMBNAIL_MAX_IMAGE_BYTES:
+                    raise ThumbnailProviderError(
+                        "too_large", "imagem acima do teto de bytes")
+                chunks.append(chunk)
+            raw = b"".join(chunks)
+        if not raw or len(raw) > THUMBNAIL_MAX_IMAGE_BYTES:
+            raise ThumbnailProviderError(
+                "too_large", "imagem vazia ou acima do teto de bytes")
+        return raw
+
+    @staticmethod
+    def _usage_cost(data: Dict[str, Any]) -> Optional[float]:
+        usage = data.get("usage") if isinstance(data, dict) else None
+        if isinstance(usage, dict):
+            return _money(usage.get("cost"))
+        return None
+
+    def _extract_image(self, data: Dict[str, Any]) -> Optional[bytes]:
+        items = data.get("data") if isinstance(data, dict) else None
+        if isinstance(items, list):
+            for item in items:
+                if not isinstance(item, dict):
+                    continue
+                encoded = item.get("b64_json")
+                if isinstance(encoded, str) and encoded:
+                    if encoded.startswith("data:") and "," in encoded:
+                        encoded = encoded.split(",", 1)[1]
+                    if len(encoded) > THUMBNAIL_MAX_IMAGE_BYTES * 2:
+                        raise ThumbnailProviderError(
+                            "too_large",
+                            "imagem base64 acima do teto de bytes")
+                    try:
+                        raw = base64.b64decode(encoded, validate=True)
+                    except (ValueError, TypeError):
+                        raise ThumbnailProviderError(
+                            "bad_image",
+                            "base64 da imagem inválido") from None
+                    if len(raw) > THUMBNAIL_MAX_IMAGE_BYTES:
+                        raise ThumbnailProviderError(
+                            "too_large",
+                            "imagem acima do teto de bytes")
+                    return raw
+                url = item.get("url")
+                if isinstance(url, str) and url:
+                    return self._download(url)
+        urls = data.get("urls") if isinstance(data, dict) else None
+        if isinstance(urls, list) and urls:
+            return self._download(str(urls[0]))
+        return None
+
+    def __call__(self, prompt: str, variant: str) -> Dict[str, Any]:
+        payload = {
+            "model": self.config.thumbnail_model,
+            "prompt": prompt,
+            "aspect_ratio": "16:9",
+            "resolution": "1K",
+            "n": 1,
+            "output_format": "jpeg",
+            "response_format": "b64_json",
+        }
+        status, data = self._post(THUMBNAIL_OPENROUTER_ENDPOINT,
+                                  payload)
+        if status not in (200, 201, 202):
+            raise ThumbnailProviderError(
+                "http", f"OpenRouter Images HTTP {status}",
+                retryable=status == 429 or status >= 500,
+                cost_usd=self._usage_cost(data))
+        deadline = self._monotonic() + \
+            self.config.thumbnail_timeout_seconds
+        while True:
+            image = self._extract_image(data)
+            if image is not None:
+                return {"image_bytes": image,
+                        "cost_usd": self._usage_cost(data),
+                        "model": self.config.thumbnail_model,
+                        "generation_id": _clean(
+                            data.get("generation_id")
+                            or data.get("id"), 80) or None}
+            state = str(data.get("status") or "").lower()
+            if state == "failed":
+                raise ThumbnailProviderError(
+                    "job_failed",
+                    "job de imagem OpenRouter falhou: "
+                    + _clean(data.get("error"), 160),
+                    retryable=True, cost_usd=self._usage_cost(data))
+            if state not in ("pending", "in_progress", ""):
+                raise ThumbnailProviderError(
+                    "no_image",
+                    f"resposta OpenRouter sem imagem "
+                    f"(status={state or 'ausente'})",
+                    cost_usd=self._usage_cost(data))
+            polling_url = str(data.get("polling_url") or "")
+            if not polling_url and data.get("id"):
+                polling_url = (THUMBNAIL_OPENROUTER_ENDPOINT
+                               + "/jobs/" + str(data["id"]))
+            if not _openrouter_url_allowed(polling_url):
+                raise ThumbnailProviderError(
+                    "no_image",
+                    "job OpenRouter sem polling_url válido",
+                    cost_usd=self._usage_cost(data))
+            if self._monotonic() >= deadline:
+                raise ThumbnailProviderError(
+                    "timeout",
+                    "timeout aguardando job de imagem OpenRouter "
+                    "(cobrança incerta)", retryable=True)
+            self._sleep(self.poll_interval_seconds)
+            status, data = self._get_json(polling_url)
+            if status != 200:
+                raise ThumbnailProviderError(
+                    "http", f"poll OpenRouter HTTP {status}",
+                    retryable=status == 429 or status >= 500)
+
+
+def normalize_thumbnail_image(raw: bytes) -> bytes:
+    """Valida e normaliza p/ JPEG 1280x720 (crop central 16:9)."""
+    from PIL import Image
+    if not raw or len(raw) > THUMBNAIL_MAX_IMAGE_BYTES:
+        raise ThumbnailProviderError(
+            "bad_image", "imagem vazia ou acima do teto de bytes")
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            if img.format not in ("JPEG", "PNG", "WEBP"):
+                raise ThumbnailProviderError(
+                    "bad_image",
+                    f"formato de imagem não aceito: {img.format}")
+            if img.width * img.height > THUMBNAIL_MAX_PIXELS \
+                    or img.width < 320 or img.height < 180:
+                raise ThumbnailProviderError(
+                    "bad_image",
+                    f"dimensões fora do aceitável: "
+                    f"{img.width}x{img.height}")
+            image = img.convert("RGB")
+    except ThumbnailProviderError:
+        raise
+    except Exception as exc:
+        raise ThumbnailProviderError(
+            "bad_image",
+            f"imagem ilegível ({type(exc).__name__})") from None
+    target_ratio = THUMBNAIL_W / THUMBNAIL_H
+    ratio = image.width / image.height
+    if ratio > target_ratio:
+        width = int(image.height * target_ratio)
+        left = (image.width - width) // 2
+        image = image.crop((left, 0, left + width, image.height))
+    elif ratio < target_ratio:
+        height = int(image.width / target_ratio)
+        top = (image.height - height) // 2
+        image = image.crop((0, top, image.width, top + height))
+    image = image.resize((THUMBNAIL_W, THUMBNAIL_H))
+    buf = io.BytesIO()
+    image.save(buf, "JPEG", quality=92)
+    return buf.getvalue()
+
+
+def thumbnail_legibility(image_bytes: bytes) -> Dict[str, Any]:
+    """Gate 320x180 + 168x94 (métrica VCI: contraste + bordas)."""
+    from cloud_hub.viral_content_intelligence import legibility_report
+    return legibility_report(image_bytes)
+
+
 class OpportunityProduction:
     """Produz (ou planeja) o piloto de UMA oportunidade aprovada."""
 
@@ -572,6 +1158,7 @@ class OpportunityProduction:
                  = None,
                  render_fn: Optional[Callable[[Dict[str, Any]], Any]]
                  = None,
+                 thumbnail_provider: Optional[Callable] = None,
                  qr_writer: Optional[Callable[[str, Path], bool]] = None,
                  progress: Optional[Callable[[str], None]] = None,
                  monotonic: Callable[[], float] = time.monotonic):
@@ -581,6 +1168,7 @@ class OpportunityProduction:
         self._script_provider = script_provider
         self._download = download_transport
         self._render_fn = render_fn
+        self._thumbnail_provider = thumbnail_provider
         self._qr_writer = qr_writer
         self._progress = progress
         self._monotonic = monotonic
@@ -752,12 +1340,12 @@ class OpportunityProduction:
             session.expunge(job)
             return job
 
-    def _thumbnail_plan(self, opp: Dict[str, Any]) -> Dict[str, Any]:
-        """Variante VCI aprovada por Derik, se existir p/ a referência."""
+    def _vci_thumbnail_row(self, opp: Dict[str, Any]
+                           ) -> Optional[Dict[str, Any]]:
+        """Linha VCI da referência (estratégia/aprovação), ou None."""
         from sqlalchemy import inspect as sa_inspect
         if not sa_inspect(self.store.engine).has_table("vci_analyses"):
-            return {"status": "pending_derik", "approved_variant": None,
-                    "source": "local_variants_to_generate"}
+            return None
         from cloud_hub.viral_content_intelligence import vci_analyses
         with self.store.engine.connect() as conn:
             rows = [dict(r) for r in conn.execute(
@@ -774,25 +1362,170 @@ class OpportunityProduction:
                     row.get("video_id") != \
                     opp.get("reference_video_id"):
                 continue
-            if row.get("approval_status") == "approved_by_derik" and \
-                    row.get("approved_variant") in ("A", "B", "C"):
-                variant_file = Path(row.get("package_dir") or "") / \
-                    "geradas" / \
-                    f"variante_{row['approved_variant']}.jpg"
-                if variant_file.is_file() and \
-                        not variant_file.is_symlink():
-                    return {"status": "approved",
-                            "approved_variant":
-                                row["approved_variant"],
-                            "source": "vci_package",
-                            "variant_file": str(variant_file)}
-                return {"status": "pending_derik",
+            return row
+        return None
+
+    def _thumbnail_strategy(self, opp: Dict[str, Any]
+                            ) -> Dict[str, Any]:
+        """Estratégia abstrata do pacote VCI p/ remodelar (sem copiar).
+
+        Só resumo/paleta saneados; a imagem de referência nunca é
+        lida nem enviada ao provider."""
+        row = self._vci_thumbnail_row(opp)
+        if row:
+            analysis = _loads(row.get("thumbnail_analysis_json"), {})
+            if isinstance(analysis, dict) and analysis:
+                return {
+                    "source": "vci_package",
+                    "strategy_summary": _clean(
+                        analysis.get("strategy_summary"), 240),
+                    "dominant_colors": [
+                        c for c in
+                        (analysis.get("dominant_colors") or [])
+                        if re.match(r"^#[0-9a-fA-F]{6}$", str(c))][:4],
+                    "vci_prompts_available": bool(
+                        row.get("prompts_json")),
+                }
+        return {"source": "brief_default", "strategy_summary": "",
+                "dominant_colors": [], "vci_prompts_available": False}
+
+    @staticmethod
+    def _thumbnail_cache_state(production_dir: Path
+                               ) -> Dict[str, Any]:
+        """Manifest anterior (somente leitura): cache + gasto prévio.
+
+        Manifest ilegível/symlink = gasto prévio DESCONHECIDO:
+        nenhuma chamada paga nova (fail-closed), fallback local."""
+        manifest_path = production_dir / "thumbnail" / "manifest.json"
+        state: Dict[str, Any] = {"manifest_present": False,
+                                 "corrupt": False,
+                                 "prior_spend_unknown": False,
+                                 "prior_committed_usd": 0.0,
+                                 "cached_variants": {}}
+        if manifest_path.is_symlink():
+            state.update(manifest_present=True, corrupt=True)
+            return state
+        if not manifest_path.is_file():
+            return state
+        state["manifest_present"] = True
+        try:
+            manifest = json.loads(manifest_path.read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            state["corrupt"] = True
+            return state
+        if not isinstance(manifest, dict):
+            state["corrupt"] = True
+            return state
+        openrouter = manifest.get("openrouter")
+        if openrouter is not None:
+            if not isinstance(openrouter, dict):
+                state["corrupt"] = True
+                return state
+            prior = _money(openrouter.get("cost_committed_usd"))
+            if prior is None:
+                state["corrupt"] = True
+                return state
+            state["prior_committed_usd"] = prior
+            # Manifest anterior já declarou gasto desconhecido
+            # (ex.: corrompido numa execução passada): continua
+            # bloqueando chamada paga até Derik revisar/apagar.
+            state["prior_spend_unknown"] = bool(
+                openrouter.get("prior_spend_unknown"))
+        for variant in manifest.get("variants") or []:
+            if isinstance(variant, dict) and \
+                    variant.get("variant") in ("A", "B", "C") and \
+                    variant.get("source") == "openrouter":
+                state["cached_variants"][variant["variant"]] = variant
+        return state
+
+    def _thumbnail_openrouter_plan(
+            self, *, approved: bool, production_dir: Path,
+            text: str) -> Dict[str, Any]:
+        cache = self._thumbnail_cache_state(production_dir)
+        cached_ok = [letter for letter, variant in
+                     cache["cached_variants"].items()
+                     if variant.get("text") == text]
+        missing = 3 - len(cached_ok)
+        blocker = self.pconfig.thumbnail_openrouter_blocker()
+        if approved:
+            blocker = ("variante VCI já aprovada por Derik; "
+                       "nenhuma chamada paga")
+        elif cache["corrupt"] or cache["prior_spend_unknown"]:
+            blocker = ("manifest de thumbnail anterior ilegível/"
+                       "symlink ou gasto prévio desconhecido; "
+                       "nenhuma chamada paga (fallback local)")
+        elif missing <= 0:
+            blocker = ("3 variantes OpenRouter já em cache; "
+                       "nenhuma chamada paga")
+        estimate = self.pconfig.thumbnail_estimated_cost_usd_per_call
+        max_calls = 0 if blocker else \
+            self.pconfig.thumbnail_max_calls_planned(
+                missing, cache["prior_committed_usd"])
+        return {
+            "model": self.pconfig.thumbnail_model,
+            "endpoint": THUMBNAIL_OPENROUTER_ENDPOINT,
+            "cap_usd": self.pconfig.thumbnail_max_cost_usd,
+            "hard_cap_usd": THUMBNAIL_HARD_CAP_USD,
+            "estimated_cost_usd_per_call": estimate,
+            "variants_planned": missing,
+            "variants_from_cache": sorted(cached_ok),
+            "prior_committed_usd": cache["prior_committed_usd"],
+            "max_calls_planned": max_calls,
+            "estimated_cost_usd": (
+                round(min(missing, max_calls) * estimate, 6)
+                if estimate and not blocker else 0.0),
+            "worst_case_reserved_usd": (
+                round(max_calls * estimate, 6)
+                if estimate and not blocker else 0.0),
+            "max_attempts_per_variant":
+                self.pconfig.thumbnail_max_attempts_per_variant,
+            "api_key_present": bool(
+                os.getenv("OPENROUTER_API_KEY", "").strip()),
+            "would_call": bool(max_calls),
+            "blocker": blocker,
+            "dry_run_cost_usd": 0.0,
+        }
+
+    def _thumbnail_plan(self, opp: Dict[str, Any],
+                        production_dir: Optional[Path] = None,
+                        brief: Optional[Dict[str, Any]] = None
+                        ) -> Dict[str, Any]:
+        """Variante VCI aprovada por Derik, se existir p/ a referência,
+        + plano OpenRouter (estimativa; dry-run gasta US$ 0)."""
+        production_dir = production_dir or self._production_dir(opp)
+        text = thumbnail_exact_text(brief or opp.get("brief") or {})
+        row = self._vci_thumbnail_row(opp)
+        base: Dict[str, Any]
+        if row is None:
+            base = {"status": "pending_derik",
+                    "approved_variant": None,
+                    "source": "openrouter_variants_to_generate"}
+        elif row.get("approval_status") == "approved_by_derik" and \
+                row.get("approved_variant") in ("A", "B", "C"):
+            variant_file = Path(row.get("package_dir") or "") / \
+                "geradas" / f"variante_{row['approved_variant']}.jpg"
+            if variant_file.is_file() and \
+                    not variant_file.is_symlink():
+                base = {"status": "approved",
+                        "approved_variant": row["approved_variant"],
+                        "source": "vci_package",
+                        "variant_file": str(variant_file)}
+            else:
+                base = {"status": "pending_derik",
                         "approved_variant": row["approved_variant"],
                         "source": "vci_package_file_missing"}
-            return {"status": "pending_derik", "approved_variant": None,
+        else:
+            base = {"status": "pending_derik",
+                    "approved_variant": None,
                     "source": "vci_package_not_approved"}
-        return {"status": "pending_derik", "approved_variant": None,
-                "source": "local_variants_to_generate"}
+        base["text"] = text
+        base["strategy_source"] = self._thumbnail_strategy(
+            opp)["source"]
+        base["openrouter"] = self._thumbnail_openrouter_plan(
+            approved=base["status"] == "approved",
+            production_dir=production_dir, text=text)
+        return base
 
     def _plan(self, opp: Dict[str, Any], rank: int,
               scenes: List[Dict[str, Any]],
@@ -813,6 +1546,9 @@ class OpportunityProduction:
         # render 1080p30 ~1,2x a duração em CPU/QSV de notebook,
         # roteiro LLM local até teto x timeout no pior caso.
         render_estimate = int(total_seconds * 1.2) + 300
+        thumbnail_plan = self._thumbnail_plan(
+            opp, production_dir=production_dir,
+            brief=opp.get("brief") or {})
         return {
             "status": "dry_run_plan", "pilot_version": PILOT_VERSION,
             "profile_key": opp["profile_key"], "rank": rank or None,
@@ -842,7 +1578,7 @@ class OpportunityProduction:
             "affiliate": {k: v for k, v in affiliate.items()
                           if k != "url"},
             "affiliate_url_present": bool(affiliate.get("url")),
-            "thumbnail": self._thumbnail_plan(opp),
+            "thumbnail": thumbnail_plan,
             "existing_video_job": (
                 {"job_id": str(existing.id),
                  "db_status": existing.status} if existing else None),
@@ -865,7 +1601,14 @@ class OpportunityProduction:
             "quota_units": 0, "provider_calls_planned": {
                 "script_llm_local_max": script_calls,
                 "asset_downloads_max": len(scenes) - cached,
-                "openrouter": 0, "youtube": 0},
+                "openrouter_thumbnail_max":
+                    thumbnail_plan["openrouter"]["max_calls_planned"],
+                "openrouter_thumbnail_estimated_cost_usd":
+                    thumbnail_plan["openrouter"]
+                    ["estimated_cost_usd"],
+                "openrouter_thumbnail_cap_usd":
+                    thumbnail_plan["openrouter"]["cap_usd"],
+                "youtube": 0},
             "upload_enabled": False, "publishes": False,
             "final_db_status": DB_STATUS_AWAITING,
             "review_status": REVIEW_STATUS,
@@ -1310,10 +2053,69 @@ class OpportunityProduction:
         return materialized
 
     # -- thumbnail ---------------------------------------------------------
+    def _local_thumbnail_variant(
+            self, letter: str, text: str,
+            materialized: List[Dict[str, Any]],
+            thumb_dir: Path) -> Dict[str, Any]:
+        """Variante local original (Pillow) — fallback honesto."""
+        from PIL import Image, ImageDraw, ImageFont
+        bases = [m["local_asset_path"] for m in materialized
+                 if str(m["local_asset_path"]).lower().endswith(
+                     (".jpg", ".jpeg", ".png", ".webp"))]
+        accents = {"A": (255, 210, 0), "B": (0, 229, 255),
+                   "C": (255, 92, 92)}
+        index = "ABC".index(letter)
+        image = None
+        if bases:
+            try:
+                with Image.open(bases[index % len(bases)]) as src:
+                    image = src.convert("RGB").resize(
+                        (THUMBNAIL_W, THUMBNAIL_H))
+            except Exception:
+                image = None  # base ilegível: gradiente, sem travar
+        if image is None:
+            image = Image.new("RGB", (THUMBNAIL_W, THUMBNAIL_H),
+                              (12 + index * 10, 16, 42))
+        overlay = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
+                            (0, 0, 0, 110))
+        image = Image.alpha_composite(
+            image.convert("RGBA"), overlay).convert("RGB")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 96)
+        except Exception:
+            try:
+                font = ImageFont.truetype(
+                    "/usr/share/fonts/truetype/dejavu/"
+                    "DejaVuSans-Bold.ttf", 96)
+            except Exception:
+                font = ImageFont.load_default()
+        words = text.split()
+        lines = [" ".join(words[:2]), " ".join(words[2:])] \
+            if len(words) > 2 else [text]
+        y = 70
+        for line in [ln for ln in lines if ln]:
+            draw.text((60, y), line, font=font, fill=accents[letter],
+                      stroke_width=6, stroke_fill=(0, 0, 0))
+            y += 120
+        path = thumb_dir / f"variante_{letter}.jpg"
+        if path.is_symlink():
+            raise OpportunityBlocked(
+                "destino de variante de thumbnail é symlink; recusado")
+        image.save(path, "JPEG", quality=92)
+        return {"variant": letter, "path": str(path), "text": text,
+                "source": "local_pillow",
+                "composition": "original_local_pillow",
+                "base": "licensed_scene_still" if bases else "gradient",
+                "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                "sha256": _sha256_file(path),
+                "legibility": thumbnail_legibility(path.read_bytes())}
+
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
                    production_dir: Path) -> Dict[str, Any]:
-        plan = self._thumbnail_plan(opp)
+        plan = self._thumbnail_plan(
+            opp, production_dir=production_dir, brief=brief)
         thumb_dir = production_dir / "thumbnail"
         if thumb_dir.is_symlink() or production_dir.is_symlink():
             raise OpportunityBlocked(
@@ -1329,82 +2131,228 @@ class OpportunityProduction:
             return {"status": "approved",
                     "approved_variant": plan["approved_variant"],
                     "source": "vci_package_remodelled",
-                    "selected_path": str(selected), "variants": []}
-        # Pendente: variantes locais originais (sem OpenRouter/HF, sem
-        # copiar referência) a partir de cena licenciada já baixada.
-        from PIL import Image, ImageDraw, ImageFont
-        bases = [m["local_asset_path"] for m in materialized
-                 if str(m["local_asset_path"]).lower().endswith(
-                     (".jpg", ".jpeg", ".png", ".webp"))]
-        text = _clean(brief.get("thumbnail_text"), 40).upper() \
-            or "REAL COST"
-        if _guarantee_reason(text) or "http" in text.lower() \
-                or "www." in text.lower():
-            text = "REAL COST"  # thumbnail não promete nem linka
-        accents = [(255, 210, 0), (0, 229, 255), (255, 92, 92)]
-        variants = []
-        for i, letter in enumerate("ABC"):
-            image = None
-            if bases:
-                try:
-                    with Image.open(bases[i % len(bases)]) as src:
-                        image = src.convert("RGB").resize((1280, 720))
-                except Exception:
-                    image = None  # base ilegível: gradiente, sem travar
-            if image is None:
-                image = Image.new("RGB", (1280, 720),
-                                  (12 + i * 10, 16, 42))
-            overlay = Image.new("RGBA", (1280, 720), (0, 0, 0, 110))
-            image = Image.alpha_composite(
-                image.convert("RGBA"), overlay).convert("RGB")
-            draw = ImageDraw.Draw(image)
-            try:
-                font = ImageFont.truetype(
-                    "C:/Windows/Fonts/arialbd.ttf", 96)
-            except Exception:
-                try:
-                    font = ImageFont.truetype(
-                        "/usr/share/fonts/truetype/dejavu/"
-                        "DejaVuSans-Bold.ttf", 96)
-                except Exception:
-                    font = ImageFont.load_default()
-            words = text.split()
-            lines = [" ".join(words[:2]), " ".join(words[2:])] \
-                if len(words) > 2 else [text]
-            y = 70
-            for line in [ln for ln in lines if ln]:
-                draw.text((60, y), line, font=font,
-                          fill=accents[i], stroke_width=6,
-                          stroke_fill=(0, 0, 0))
-                y += 120
+                    "selected_path": str(selected), "variants": [],
+                    "openrouter": {
+                        "calls_made": 0,
+                        "cost_committed_usd": 0.0,
+                        "cost_actual_usd": None,
+                        "reason": "variante VCI já aprovada por "
+                                  "Derik; nenhuma chamada paga"}}
+        # Pendente: OpenRouter primeiro (exigência de Derik), local
+        # só como fallback declarado. Aprovação segue pending_derik.
+        text = thumbnail_exact_text(brief)
+        strategy = self._thumbnail_strategy(opp)
+        prompts = build_thumbnail_prompts(
+            title=title, brief=brief, text=text, strategy=strategy)
+        cache = self._thumbnail_cache_state(production_dir)
+        variants: Dict[str, Dict[str, Any]] = {}
+        # Cache válido (mesmo texto, arquivo íntegro, legível): reusa
+        # sem gastar; gasto prévio continua contando no teto.
+        for letter, cached in cache["cached_variants"].items():
             path = thumb_dir / f"variante_{letter}.jpg"
-            if path.is_symlink():
-                raise OpportunityBlocked(
-                    "destino de variante de thumbnail é symlink; "
-                    "recusado")
-            image.save(path, "JPEG", quality=92)
-            variants.append({"variant": letter, "path": str(path),
-                             "text": text,
-                             "composition": "original_local_pillow",
-                             "base": "licensed_scene_still"
-                             if bases else "gradient"})
-        manifest = {"status": "pending_derik", "variants": variants,
-                    "note": "variantes originais geradas localmente; "
-                            "nenhuma copia a thumbnail de referência; "
-                            "escolha de Derik pendente, render não "
-                            "bloqueado"}
+            if cached.get("text") != text or path.is_symlink() \
+                    or not path.is_file():
+                continue
+            if cached.get("sha256") != _sha256_file(path):
+                continue
+            legibility = thumbnail_legibility(path.read_bytes())
+            if not legibility.get("pass"):
+                continue
+            variants[letter] = {
+                "variant": letter, "path": str(path), "text": text,
+                "source": "openrouter", "from_cache": True,
+                "model": cached.get("model"),
+                "generation_id": cached.get("generation_id"),
+                "cost_usd": cached.get("cost_usd"),
+                "cost_source": cached.get("cost_source"),
+                "prompt": cached.get("prompt") or prompts[letter],
+                "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                "sha256": cached["sha256"],
+                "legibility": legibility}
+        blocker = self.pconfig.thumbnail_openrouter_blocker()
+        if (cache["corrupt"] or cache["prior_spend_unknown"]) \
+                and not blocker:
+            blocker = ("manifest de thumbnail anterior ilegível/"
+                       "symlink ou gasto prévio desconhecido; "
+                       "nenhuma chamada paga (fallback local)")
+        estimate = self.pconfig.thumbnail_estimated_cost_usd_per_call
+        budget = ThumbnailBudget(
+            self.pconfig.thumbnail_max_cost_usd,
+            estimate or 0.0,
+            prior_committed_usd=cache["prior_committed_usd"]
+            if not cache["corrupt"] else 0.0)
+        errors: List[str] = []
+        if blocker:
+            errors.append(blocker)
+        else:
+            provider = self._thumbnail_provider or \
+                OpenRouterThumbnailProvider(self.pconfig)
+            stop_paid = False
+            for letter in "ABC":
+                if letter in variants or stop_paid:
+                    continue
+                for attempt in range(
+                        1, self.pconfig
+                        .thumbnail_max_attempts_per_variant + 1):
+                    if self._budget_exceeded():
+                        errors.append(
+                            "orçamento de tempo antes da thumbnail "
+                            f"{letter}; fallback local")
+                        stop_paid = True
+                        break
+                    record = budget.reserve(letter, attempt)
+                    if record is None:
+                        errors.append(
+                            f"teto US$ {budget.cap_usd:.2f} atingido "
+                            f"antes da variante {letter} (comprometido "
+                            f"US$ {budget.committed_usd:.2f}); "
+                            "fallback local")
+                        stop_paid = True
+                        break
+                    self._emit(
+                        f"thumbnail {letter} via OpenRouter "
+                        f"({self.pconfig.thumbnail_model}, tentativa "
+                        f"{attempt}, reserva US$ {estimate:.2f}, "
+                        f"teto US$ {budget.cap_usd:.2f})")
+                    prompt_used = prompts[letter] if attempt == 1 \
+                        else prompts[letter] + (
+                            " Retry: make the exact text even "
+                            "larger, bolder and higher contrast, "
+                            "simpler background, fewer details.")
+                    try:
+                        outcome = provider(prompt_used, letter)
+                        raw = outcome.get("image_bytes") \
+                            if isinstance(outcome, dict) else None
+                        if not isinstance(raw, (bytes, bytearray)):
+                            raise ThumbnailProviderError(
+                                "no_image",
+                                "provider sem bytes de imagem",
+                                cost_usd=outcome.get("cost_usd")
+                                if isinstance(outcome, dict) else None)
+                        normalized = normalize_thumbnail_image(
+                            bytes(raw))
+                    except ThumbnailProviderError as exc:
+                        budget.settle(record, f"error:{exc.kind}",
+                                      exc.cost_usd)
+                        errors.append(
+                            f"variante {letter} tentativa {attempt}: "
+                            f"{exc.detail}")
+                        if not exc.retryable:
+                            # Auth/modelo/4xx: repetir as outras
+                            # variantes só queimaria reserva.
+                            stop_paid = True
+                            break
+                        continue
+                    except Exception as exc:  # provider injetado
+                        budget.settle(record, "error:provider")
+                        errors.append(
+                            f"variante {letter} tentativa {attempt}: "
+                            f"provider falhou ({type(exc).__name__})")
+                        continue
+                    legibility = thumbnail_legibility(normalized)
+                    cost = outcome.get("cost_usd") \
+                        if isinstance(outcome, dict) else None
+                    if not legibility.get("pass"):
+                        budget.settle(record, "rejected_legibility",
+                                      cost)
+                        rejected_dir = thumb_dir / "rejected"
+                        if not rejected_dir.is_symlink():
+                            rejected_dir.mkdir(exist_ok=True)
+                            rejected = rejected_dir / (
+                                f"variante_{letter}_tentativa"
+                                f"{attempt}.jpg")
+                            if not rejected.is_symlink():
+                                rejected.write_bytes(normalized)
+                        errors.append(
+                            f"variante {letter} tentativa {attempt} "
+                            "reprovada na legibilidade 320x180/"
+                            "168x94; "
+                            + ("retry contando no teto"
+                               if attempt < self.pconfig
+                               .thumbnail_max_attempts_per_variant
+                               else "fallback local"))
+                        continue
+                    budget.settle(record, "generated", cost)
+                    path = thumb_dir / f"variante_{letter}.jpg"
+                    if path.is_symlink():
+                        raise OpportunityBlocked(
+                            "destino de variante de thumbnail é "
+                            "symlink; recusado")
+                    path.write_bytes(normalized)
+                    variants[letter] = {
+                        "variant": letter, "path": str(path),
+                        "text": text, "source": "openrouter",
+                        "from_cache": False,
+                        "model": outcome.get("model")
+                        or self.pconfig.thumbnail_model,
+                        "generation_id": outcome.get("generation_id"),
+                        "cost_usd": record["actual_cost_usd"],
+                        "cost_source": record["cost_source"],
+                        "reserved_usd": record["reserved_usd"],
+                        "prompt": prompt_used,
+                        "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                        "sha256": _sha256_bytes(normalized),
+                        "legibility": legibility}
+                    break
+        fallback_letters = []
+        for letter in "ABC":
+            if letter not in variants:
+                variants[letter] = self._local_thumbnail_variant(
+                    letter, text, materialized, thumb_dir)
+                fallback_letters.append(letter)
+        ordered = [variants[letter] for letter in "ABC"]
+        openrouter_variants = [v for v in ordered
+                               if v["source"] == "openrouter"]
+        if len(openrouter_variants) == 3:
+            source = "openrouter_variants"
+        elif openrouter_variants:
+            source = "mixed_openrouter_local"
+        else:
+            source = "local_variants"
+        summary = budget.summary()
+        if estimate is None:
+            summary["estimated_cost_usd_per_call"] = None
+        summary["prior_spend_unknown"] = bool(
+            cache["corrupt"] or cache["prior_spend_unknown"])
+        summary.update({
+            "model": self.pconfig.thumbnail_model,
+            "endpoint": THUMBNAIL_OPENROUTER_ENDPOINT,
+            "variants_generated": len(
+                [v for v in openrouter_variants
+                 if not v.get("from_cache")]),
+            "variants_from_cache": len(
+                [v for v in openrouter_variants
+                 if v.get("from_cache")]),
+            "fallback_local_variants": fallback_letters,
+            "partial": bool(fallback_letters),
+            "blocker": blocker,
+            "errors": errors,
+            "strategy_source": strategy["source"],
+        })
+        manifest = {
+            "status": "pending_derik", "variants": ordered,
+            "text": text, "source": source,
+            "openrouter": summary,
+            "note": "variantes originais remodeladas da estratégia "
+                    "VCI; nenhuma copia a thumbnail de referência "
+                    "(sem imagem de referência enviada); escolha/"
+                    "aprovação de Derik pendente, variante "
+                    "provisória marcada não é seleção; render não "
+                    "bloqueado"}
         if (thumb_dir / "manifest.json").is_symlink():
             raise OpportunityBlocked(
                 "manifest de thumbnail é symlink; recusado")
         (thumb_dir / "manifest.json").write_text(json.dumps(
             manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-        # Variante A provisória só p/ o ValidatorAgent existente
-        # (exige arquivo de thumbnail em vídeo longo): NÃO é seleção,
-        # status segue pending_derik e Derik escolhe depois.
+        provisional = ordered[0]
         return {"status": "pending_derik", "approved_variant": None,
-                "source": "local_variants", "selected_path": None,
-                "provisional_path": variants[0]["path"] if variants
-                else None, "variants": variants}
+                "source": source, "selected_path": None,
+                "provisional_path": provisional["path"],
+                "provisional_variant": provisional["variant"],
+                "provisional": True,
+                "partial": bool(fallback_letters),
+                "text": text, "variants": ordered,
+                "openrouter": summary}
 
     def _qr(self, affiliate: Dict[str, Any],
             production_dir: Path) -> Dict[str, Any]:
@@ -1767,7 +2715,15 @@ class OpportunityProduction:
             "elapsed_seconds": round(
                 self._monotonic() - self._started, 1),
             "time_budget_seconds": self.pconfig.time_budget_seconds,
-            "quota_units": 0, "openrouter_calls": 0,
+            "quota_units": 0,
+            "openrouter_calls": (thumbnail.get("openrouter") or {})
+            .get("calls_made", 0),
+            "openrouter_cost_committed_usd":
+                (thumbnail.get("openrouter") or {}).get(
+                    "cost_committed_usd"),
+            "openrouter_cost_actual_usd":
+                (thumbnail.get("openrouter") or {}).get(
+                    "cost_actual_usd"),
             "upload_enabled": False, "publishes": False,
             "warnings": warnings,
             "note": "piloto local p/ revisão de Derik; nada foi "
