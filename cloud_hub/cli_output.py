@@ -109,6 +109,31 @@ def summarize_result(result: Any, output_path: str) -> List[str]:
                        ("quota_units", "quota YouTube (unidades)")):
         if key in result:
             lines.append(f"{label}: {result[key]}")
+    # Decisão individual (approve/reject/adjust): título final e
+    # status no resumo curto, sem despejar brief/evidência.
+    if result.get("title_suggested") and result.get("status") in (
+            "approved", "rejected", "adjust_requested"):
+        selected = ((result.get("brief") or {})
+                    .get("title_selected") or {})
+        final_title = result.get("title_final") or \
+            selected.get("title") or result["title_suggested"]
+        rank = result.get("rank")
+        label = "título final" if result["status"] == "approved" \
+            else "título"
+        lines.append(
+            (f"#{rank} " if rank else "") +
+            f"{label}: {final_title}")
+        scenes = (result.get("visual_plan") or {}).get("scenes") or []
+        if scenes:
+            resolved = sum(
+                1 for sc in scenes
+                if sc.get("resolution_status") == "resolved")
+            lines.append(
+                f"score {result.get('score')} · cenas resolvidas "
+                f"{resolved}/{len(scenes)}")
+        if result.get("idempotent"):
+            lines.append("idempotente: aprovação/título já "
+                         "registrados, nada alterado")
     opps = result.get("opportunities")
     if isinstance(opps, list) and opps:
         ranked = sorted(

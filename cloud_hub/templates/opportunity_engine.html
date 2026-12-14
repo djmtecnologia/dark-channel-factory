@@ -33,6 +33,9 @@
         <div class="flex flex-wrap justify-between gap-3">
             <div>
                 <p class="font-bold text-lg">{{ o.title_suggested }}</p>
+                {% if o.status == 'approved' and o.brief.title_selected %}
+                <p class="text-emerald-300 text-sm">Título escolhido por Derik: {{ o.brief.title_selected.title }} (padrão {{ o.brief.title_selected.pattern }})</p>
+                {% endif %}
                 <p class="text-gray-400 text-sm">{{ o.line }} · tema {{ o.theme }}{% if o.intent %} · {{ o.intent }}{% endif %} · status <strong>{{ o.status }}</strong>{% if o.partial %} · parcial{% endif %}{% if o.evidence_expired %} · evidência expurgada (retenção){% endif %}</p>
                 <ul class="list-disc ml-5 mt-2 text-sm text-gray-300">
                     {% for t in o.brief.title_options %}<li>{{ t }}</li>{% endfor %}
@@ -86,6 +89,14 @@
         {% if o.status == 'pending_derik' %}
         <form class="mt-4 flex flex-wrap gap-2 items-center" method="post" action="/admin/opportunity-engine/{{ o.id }}/decision" onsubmit="return submitDecision(this)">
             <input type="text" name="note" placeholder="nota (opcional)" class="bg-slate-900/80 rounded-xl px-3 py-2 text-sm flex-1 min-w-48">
+            {% if o.brief.title_candidates %}
+            <select name="title" class="bg-slate-900/80 rounded-xl px-3 py-2 text-sm max-w-full">
+                <option value="">título: manter o sugerido</option>
+                {% for c in o.brief.title_candidates if c.valid %}
+                <option value="{{ c.title_clean or c.title }}">{{ c.title_clean or c.title }} ({{ c.pattern }})</option>
+                {% endfor %}
+            </select>
+            {% endif %}
             <button name="status" value="approved" class="px-4 py-2 rounded-xl bg-emerald-600 font-bold text-sm">Aprovar</button>
             <button name="status" value="adjust_requested" class="px-4 py-2 rounded-xl bg-amber-600 font-bold text-sm">Pedir ajuste</button>
             <button name="status" value="rejected" class="px-4 py-2 rounded-xl bg-rose-700 font-bold text-sm">Reprovar</button>
@@ -108,6 +119,7 @@ async function submitDecision(form) {
     const data = new FormData(form);
     const status = document.activeElement && document.activeElement.value;
     if (status) data.set('status', status);
+    if (status !== 'approved') data.delete('title');
     const resp = await fetch(form.action, {
         method: 'POST',
         headers: {'X-OPP-Decision': '1'},

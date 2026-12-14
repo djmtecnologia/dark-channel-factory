@@ -780,6 +780,35 @@ TITLE_PATTERNS = (
     "curiosity_gap", "number", "contrast", "honest_test", "real_cost",
     "step_by_step", "mistake", "question")
 TITLE_SCHEMA_VERSION = "opp-title-v1"
+
+
+def strip_title_pattern_prefix(title: Any,
+                               pattern: Optional[str] = None) -> str:
+    """Remove prefixo de padrão vazado pelo LLM ("real_cost - Título").
+
+    Com ``pattern``, só remove quando o prefixo é exatamente esse
+    padrão (forma com ``_``, espaço ou ``-``); sem, remove qualquer
+    padrão conhecido. Candidato já gravado com prefixo continua
+    válido/auditável no brief — a forma limpa é a que vale p/
+    exibição, comparação e título final."""
+    clean = re.sub(r"\s+", " ", str(title or "")).strip().strip('"')
+    patterns = [str(pattern)] if pattern else list(TITLE_PATTERNS)
+    for name in patterns:
+        variants = {name, name.replace("_", " "),
+                    name.replace("_", "-")}
+        for variant in variants:
+            match = re.match(
+                rf"(?i)^{re.escape(variant)}\s*[-–—:]\s+(.+)$", clean)
+            if match and match.group(1).strip():
+                return match.group(1).strip().strip('"')
+    return clean
+
+
+def _title_match_key(title: Any,
+                     pattern: Optional[str] = None) -> str:
+    """Chave de comparação de título: sem prefixo de padrão, caixa e
+    espaços insensíveis (acentos dobrados via _norm_text)."""
+    return _norm_text(strip_title_pattern_prefix(title, pattern))
 _TITLE_STOPWORDS = {
     "the", "a", "an", "and", "or", "of", "to", "in", "on", "for",
     "with", "my", "i", "you", "your", "is", "are", "it", "this",
@@ -861,7 +890,11 @@ def score_title_candidate(title: str, pattern: str,
     HTML/markdown/link e comprimento fora da faixa REJEITAM o
     candidato (não é só nota baixa)."""
     reasons: List[str] = []
-    clean = re.sub(r"\s+", " ", str(title or "")).strip().strip('"')
+    # Prefixo de padrão vazado ("real_cost - ...") sai na origem,
+    # antes de validar/pontuar/gravar: candidato novo nunca carrega
+    # o nome do padrão dentro do título.
+    clean = strip_title_pattern_prefix(
+        strip_title_pattern_prefix(title, pattern or None))
     if not clean:
         reasons.append("vazio")
     if len(clean) < 20 or len(clean) > 100:
@@ -2311,7 +2344,9 @@ class OllamaTitleProvider:
             "Rules: never copy or paraphrase the reference title; "
             "never promise guaranteed income/results; no clickbait "
             "lies; no HTML, markdown or links; complement the "
-            "thumbnail text instead of repeating it.\n"
+            "thumbnail text instead of repeating it. The pattern "
+            "name goes ONLY in the pattern field, never inside "
+            "the title text (no 'real_cost - ...' prefix).\n"
             f"Topic/theme: {_clean(context.get('theme_label'), 80)}\n"
             f"Audience demand/intent: "
             f"{_clean(context.get('intent'), 60)}\n"
@@ -4129,16 +4164,34 @@ class OpportunityEngine:
         for key in ("created_at", "updated_at", "expires_at", "decided_at"):
             if isinstance(data.get(key), datetime):
                 data[key] = _aware(data[key]).isoformat()
+        # Título final p/ list/painel/resumo: o escolhido por Derik
+        # na aprovação (limpo, sem prefixo de padrão) ou o sugerido.
+        brief = data.get("brief") or {}
+        for cand in brief.get("title_candidates") or []:
+            if isinstance(cand, dict):
+                cand["title_clean"] = strip_title_pattern_prefix(
+                    cand.get("title"), cand.get("pattern"))
+        selected = brief.get("title_selected") or {}
+        data["title_final"] = (
+            selected.get("title")
+            if data.get("status") == STATUS_APPROVED
+            and selected.get("title")
+            else data.get("title_suggested"))
         data["shadow_mode"] = True
         data["produces_or_publishes"] = False
         return data
 
     # pacote manual de prompts (fora do git) -------------------------------
     def write_package(self, candidate: Dict[str, Any],
-                      base_dir: Optional[str] = None) -> str:
+                      base_dir: Optional[str] = None,
+                      existing_dir: Optional[str] = None) -> str:
         base = Path(base_dir or self.config.package_base)
         slug = _slug(candidate.get("title_suggested") or "oportunidade")
-        package_dir = base / f"{slug}-{candidate['input_fingerprint'][:8]}"
+        # existing_dir: regrava NO pacote já registrado (decisão com
+        # título escolhido) sem trocar de pasta por causa do slug
+        # novo — assets/previews já baixados não se perdem.
+        package_dir = Path(existing_dir) if existing_dir else \
+            base / f"{slug}-{candidate['input_fingerprint'][:8]}"
         if base.is_symlink() or package_dir.is_symlink():
             raise OpportunityBlocked("pacote é symlink; escrita recusada")
         package_dir.mkdir(parents=True, exist_ok=True)
@@ -4163,6 +4216,12 @@ class OpportunityEngine:
         ]
         lines += [f"- {t}" for t in
                   candidate["brief"].get("title_options") or []]
+        selected = candidate["brief"].get("title_selected") or {}
+        if selected.get("title"):
+            lines += ["", "## Título escolhido por Derik (aprovação)",
+                      f"- {selected['title']} "
+                      f"(padrão {selected.get('pattern')}; decidido "
+                      f"em {selected.get('decided_at')})"]
         title_candidates = candidate["brief"].get(
             "title_candidates") or []
         if title_candidates:
@@ -4170,10 +4229,11 @@ class OpportunityEngine:
                       "ranking explicável)"]
             for cand_title in title_candidates:
                 scores = cand_title.get("scores") or {}
+                clean_title = strip_title_pattern_prefix(
+                    cand_title.get("title"), cand_title.get("pattern"))
                 if cand_title.get("valid"):
                     lines.append(
-                        f"- [{scores.get('total')}] "
-                        f"{cand_title.get('title')} "
+                        f"- [{scores.get('total')}] {clean_title} "
                         f"({cand_title.get('pattern')}; clareza "
                         f"{scores.get('clarity')}, curiosidade "
                         f"{scores.get('curiosity')}, especificidade "
@@ -4185,7 +4245,7 @@ class OpportunityEngine:
                     lines.append(
                         f"- [rejeitado: "
                         f"{'; '.join(cand_title.get('rejection_reasons') or [])}] "
-                        f"{cand_title.get('title')}")
+                        f"{clean_title}")
         lines += ["", f"Texto de thumbnail: "
                       f"{candidate['brief'].get('thumbnail_text')}", ""]
         for scene in candidate["visual_plan"]["scenes"]:
@@ -4281,6 +4341,18 @@ class OpportunityEngine:
         valid = [c for c in ranked if c["valid"]]
         brief["title_candidates"] = ranked
         brief["title_llm"] = meta
+        selected = brief.get("title_selected") or {}
+        if selected.get("title"):
+            # Título já escolhido por Derik na aprovação não é
+            # trocado por re-título; candidatos novos só auditam.
+            options = [selected["title"]] + [
+                c["title"] for c in valid
+                if _title_match_key(c["title"]) !=
+                _title_match_key(selected["title"])]
+            brief["title_options"] = options[:5]
+            return selected["title"], \
+                _title_match_key(selected["title"]) != \
+                _title_match_key(current_title or "")
         if not valid:
             return current_title, False
         best = valid[0]
@@ -4965,7 +5037,31 @@ class OpportunityEngine:
     # decisão de Derik -------------------------------------------------------
     def decide(self, opportunity_id: str, status: str,
                note: Optional[str] = None,
-               now: Optional[datetime] = None) -> Dict[str, Any]:
+               now: Optional[datetime] = None, *,
+               title: Optional[str] = None,
+               change_title: bool = False,
+               allow_partial: bool = False,
+               change_decision: bool = False,
+               write_package: bool = True) -> Dict[str, Any]:
+        """Registra a decisão de Derik (modo sombra: aprovar NÃO
+        produz/publica/cria VideoJob).
+
+        ``title`` (só com approve): título final escolhido entre os
+        candidatos VÁLIDOS de ``brief.title_candidates`` — comparação
+        caixa/espaço-insensível e aceitando a forma limpa de
+        candidato gravado com prefixo de padrão vazado
+        ("real_cost - The True Cost..."); grava limpo em
+        ``title_suggested`` + ``brief.title_selected`` preservando
+        candidatos, cenas, evidência, score e retenção. Título fora
+        dos candidatos, candidato rejeitado ou título atual sem
+        candidato correspondente recusam sem alterar nada.
+
+        Idempotência: repetir a mesma aprovação com o mesmo título
+        é no-op (decided_at/nota/título_selected preservados).
+        Trocar o título de oportunidade já aprovada exige
+        ``change_title=True`` explícito (CLI --change-title); sem a
+        flag, recusa clara. Registrar seleção igual ao título atual
+        de já aprovada sem seleção é permitido (não troca nada)."""
         status = str(status or "").strip().lower()
         aliases = {"approve": STATUS_APPROVED, "approved": STATUS_APPROVED,
                    "reject": STATUS_REJECTED, "rejected": STATUS_REJECTED,
@@ -4976,7 +5072,23 @@ class OpportunityEngine:
             raise OpportunityBlocked(
                 f"status de decisão inválido: {status!r} (use approved/"
                 "rejected/adjust_requested)")
+        if title is not None:
+            title = re.sub(r"\s+", " ", str(title)).strip().strip('"')
+            if not title:
+                raise OpportunityBlocked(
+                    "--title vazio; informe o título candidato "
+                    "escolhido ou omita a flag")
+            if status != STATUS_APPROVED:
+                raise OpportunityBlocked(
+                    "--title só é aceito ao aprovar "
+                    "(--approve/--approve-rank); decisão não alterada")
+        if change_title and not title:
+            raise OpportunityBlocked(
+                "--change-title exige --title com o novo título "
+                "candidato; decisão não alterada")
         now = _aware(now) or datetime.now(timezone.utc)
+        idempotent = False
+        package_dir = None
         with self.store.engine.begin() as conn:
             row = conn.execute(select(opp_opportunities).where(
                 opp_opportunities.c.id == opportunity_id)).mappings().first()
@@ -4993,18 +5105,205 @@ class OpportunityEngine:
                 raise OpportunityBlocked(
                     "oportunidade pendente vencida (retenção 30d); "
                     "gere de novo com dado vigente antes de decidir")
-            result_update = conn.execute(opp_opportunities.update().where(
-                opp_opportunities.c.id == opportunity_id).values(
-                status=status, decision_note=_clean(note, 1000) or None,
-                decided_at=now, updated_at=now))
-            if not result_update.rowcount:
+            current_status = row.get("status")
+            if current_status in DECISION_STATUSES and \
+                    current_status != status and not change_decision:
                 raise OpportunityBlocked(
-                    "oportunidade removida durante a decisão; recarregue")
-            row = conn.execute(select(opp_opportunities).where(
-                opp_opportunities.c.id == opportunity_id)).mappings().first()
+                    f"oportunidade já decidida como {current_status}; "
+                    "trocar a decisão exige --change-decision "
+                    "explícito; decisão não alterada")
+            if expires and expires <= now and \
+                    current_status != status:
+                raise OpportunityBlocked(
+                    "oportunidade vencida (retenção 30d); decisão "
+                    "não pode mudar com evidência vencida")
+            if status == STATUS_APPROVED and \
+                    current_status != STATUS_APPROVED and \
+                    not allow_partial:
+                plan = _loads(row.get("visual_plan_json"), {})
+                scenes = [sc for sc in plan.get("scenes") or []
+                          if isinstance(sc, dict)]
+                resolved = sum(1 for sc in scenes
+                               if sc.get("selected_asset"))
+                if scenes and resolved < len(scenes):
+                    raise OpportunityBlocked(
+                        f"cenas resolvidas {resolved}/{len(scenes)}; "
+                        "aprovar parcial exige "
+                        "--allow-partial-scenes explícito; decisão "
+                        "não alterada")
+            brief = _loads(row.get("brief_json"), {})
+            values: Dict[str, Any] = {
+                "status": status,
+                "decision_note": _clean(note, 1000) or None,
+                "decided_at": now, "updated_at": now}
+            if not title and current_status == status:
+                idempotent = True  # repetir decisão: no-op total
+            if title:
+                selected = self._match_title_candidate(brief, title)
+                previous = brief.get("title_selected") or {}
+                same_as_selected = bool(previous.get("title")) and \
+                    _title_match_key(previous["title"],
+                                     previous.get("pattern")) == \
+                    _title_match_key(selected["title"],
+                                     selected["pattern"])
+                same_as_current = _title_match_key(
+                    row.get("title_suggested"),
+                    selected["pattern"]) == _title_match_key(
+                        selected["title"], selected["pattern"])
+                if row.get("status") == STATUS_APPROVED and \
+                        same_as_selected and same_as_current:
+                    # Mesma aprovação + mesmo título: no-op total.
+                    idempotent = True
+                elif row.get("status") == STATUS_APPROVED and \
+                        same_as_selected:
+                    # Seleção reafirmada, mas title_suggested tinha
+                    # divergido (ex.: re-título antigo): restaura o
+                    # escolhido sem mexer em decided_at/seleção.
+                    values = {
+                        "title_suggested": selected["title"],
+                        "updated_at": now}
+                elif row.get("status") == STATUS_APPROVED and \
+                        not same_as_current and not change_title:
+                    raise OpportunityBlocked(
+                        "oportunidade já aprovada com título "
+                        f"{previous.get('title') or row.get('title_suggested')!r}; "
+                        "trocar o título exige --change-title "
+                        "explícito; decisão não alterada")
+                else:
+                    if expires and expires <= now:
+                        raise OpportunityBlocked(
+                            "oportunidade vencida (retenção 30d); "
+                            "título não pode mudar com evidência "
+                            "vencida")
+                    selected["decided_at"] = now.isoformat()
+                    brief["title_selected"] = selected
+                    options = [selected["title"]]
+                    for option in brief.get("title_options") or []:
+                        clean_option = strip_title_pattern_prefix(
+                            option)
+                        if _title_match_key(clean_option) != \
+                                _title_match_key(selected["title"]) \
+                                and clean_option not in options:
+                            options.append(clean_option)
+                    brief["title_options"] = options[:5]
+                    values["title_suggested"] = selected["title"]
+                    values["brief_json"] = json.dumps(
+                        brief, ensure_ascii=False)
+            if not idempotent:
+                result_update = conn.execute(
+                    opp_opportunities.update().where(
+                        opp_opportunities.c.id == opportunity_id
+                    ).values(**values))
+                if not result_update.rowcount:
+                    raise OpportunityBlocked(
+                        "oportunidade removida durante a decisão; "
+                        "recarregue")
+                row = conn.execute(select(opp_opportunities).where(
+                    opp_opportunities.c.id == opportunity_id)
+                ).mappings().first()
+            package_dir = row.get("package_dir")
         result = self._row_to_dict(dict(row))
-        result["note"] = ("decisão registrada; nada foi produzido/"
-                          "publicado (modo sombra)")
+        result["quota_units"] = 0
+        result["idempotent"] = idempotent
+        result["package_updated"] = False
+        if title and not idempotent and write_package and package_dir:
+            # Pacote manual existente acompanha o título escolhido,
+            # na mesma pasta (assets/previews preservados).
+            candidate = {
+                "title_suggested": result["title_suggested"],
+                "brief": result["brief"],
+                "visual_plan": result["visual_plan"],
+                "score": result.get("score"),
+                "score_components": result.get("score_components"),
+                "input_fingerprint":
+                    result.get("input_fingerprint") or result["id"]}
+            try:
+                self.write_package(candidate,
+                                   existing_dir=package_dir)
+                result["package_updated"] = True
+            except Exception as exc:  # decisão já registrada
+                result["package_error"] = type(exc).__name__
+        result["note"] = (
+            "aprovação e título já registrados (idempotente); nada "
+            "foi produzido/publicado (modo sombra)" if idempotent else
+            "decisão registrada; nada foi produzido/publicado "
+            "(modo sombra)")
+        return result
+
+    @staticmethod
+    def _match_title_candidate(brief: Dict[str, Any],
+                               title: str) -> Dict[str, Any]:
+        """Casa o título pedido com candidato válido do brief.
+
+        Aceita forma limpa ou com prefixo do padrão do próprio
+        candidato; devolve o registro title_selected (sem
+        decided_at). Recusa clara p/ candidato rejeitado e p/
+        título fora dos candidatos (inclusive o título atual
+        divergente sem candidato correspondente)."""
+        candidates = [c for c in brief.get("title_candidates") or []
+                      if isinstance(c, dict)]
+        valid_titles = []
+        rejected_match = None
+        for cand in candidates:
+            pattern = cand.get("pattern")
+            clean = strip_title_pattern_prefix(cand.get("title"),
+                                               pattern)
+            if cand.get("valid") is True and clean and \
+                    pattern in TITLE_PATTERNS:
+                valid_titles.append(clean)
+                if _title_match_key(title, pattern) == \
+                        _title_match_key(cand.get("title"), pattern):
+                    return {"title": clean, "pattern": pattern,
+                            "source_candidate": cand.get("title"),
+                            "source": cand.get("source")}
+            elif _title_match_key(title, pattern) == \
+                    _title_match_key(cand.get("title"), pattern):
+                rejected_match = cand
+        if rejected_match is not None:
+            reasons = "; ".join(
+                rejected_match.get("rejection_reasons") or
+                ["candidato inválido"])
+            raise OpportunityBlocked(
+                f"título {title!r} é candidato rejeitado na "
+                f"validação ({reasons}); escolha um candidato "
+                "válido; decisão não alterada")
+        raise OpportunityBlocked(
+            f"título {title!r} não está entre os candidatos "
+            "válidos desta oportunidade"
+            + (f" ({'; '.join(valid_titles)})" if valid_titles
+               else " (nenhum candidato de título gravado; rode "
+                    "--retitle-top antes)")
+            + "; decisão não alterada")
+
+    def decide_by_rank(self, profile_key: str, rank: int, status: str,
+                       note: Optional[str] = None,
+                       now: Optional[datetime] = None, *,
+                       title: Optional[str] = None,
+                       change_title: bool = False,
+                       allow_partial: bool = False,
+                       change_decision: bool = False,
+                       write_package: bool = True) -> Dict[str, Any]:
+        """Decide pela posição no ranking do perfil, na MESMA ordem
+        do --list (score desc; pendente vencida fora da lista)."""
+        if not isinstance(rank, int) or isinstance(rank, bool) \
+                or rank < 1:
+            raise OpportunityBlocked(
+                f"rank inválido: {rank!r} (use inteiro >= 1, como "
+                "no --list)")
+        listed = self.list_opportunities(
+            profile_key, limit=max(50, rank), now=now)
+        if rank > len(listed):
+            raise OpportunityBlocked(
+                f"rank {rank} fora da lista do perfil "
+                f"{profile_key} ({len(listed)} oportunidade(s) no "
+                "--list); decisão não alterada")
+        result = self.decide(listed[rank - 1]["id"], status, note,
+                             now=now, title=title,
+                             change_title=change_title,
+                             allow_partial=allow_partial,
+                             change_decision=change_decision,
+                             write_package=write_package)
+        result["rank"] = rank
         return result
 
     def list_opportunities(self, profile_key: str = "us_aibusinessus",
@@ -5019,7 +5318,8 @@ class OpportunityEngine:
         with self.store.engine.connect() as conn:
             rows = [dict(r) for r in conn.execute(stmt.order_by(
                 opp_opportunities.c.score.desc(),
-                opp_opportunities.c.created_at.desc()).limit(
+                opp_opportunities.c.created_at.desc(),
+                opp_opportunities.c.id.asc()).limit(
                 max(1, min(limit, 200)))).mappings().all()]
         out = []
         for row in rows:
@@ -5295,6 +5595,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--panel-json", action="store_true")
     parser.add_argument("--approve", default=None, metavar="OPPORTUNITY_ID")
+    parser.add_argument("--approve-rank", type=int, default=None,
+                        metavar="N",
+                        help="aprova a oportunidade de rank N no "
+                             "perfil (mesma ordem do --list)")
+    parser.add_argument("--title", default=None, metavar="TITULO",
+                        help="título final escolhido entre os "
+                             "candidatos válidos (só com "
+                             "--approve/--approve-rank; aceita a "
+                             "forma limpa sem prefixo de padrão)")
+    parser.add_argument("--change-title", action="store_true",
+                        help="autoriza trocar o título de "
+                             "oportunidade já aprovada (exige "
+                             "--title); sem a flag a troca é recusada")
+    parser.add_argument("--allow-partial-scenes", action="store_true",
+                        help="autoriza aprovar com cenas sem asset "
+                             "(explícito; sem a flag, parcial recusa)")
+    parser.add_argument("--change-decision", action="store_true",
+                        help="autoriza trocar decisão já registrada "
+                             "(ex.: reprovada -> aprovada)")
     parser.add_argument("--reject", default=None, metavar="OPPORTUNITY_ID")
     parser.add_argument("--adjust", default=None, metavar="OPPORTUNITY_ID")
     parser.add_argument("--note", default=None)
@@ -5343,6 +5662,33 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     add_output_arguments(parser)
     args = parser.parse_args(argv)
     from cloud_hub.cli_output import emit_result, validate_output_path
+    decisions = [bool(args.approve), args.approve_rank is not None,
+                 bool(args.reject), bool(args.adjust)]
+    combo_error = None
+    if any(decisions) and (args.retitle_top is not None or args.list
+                           or args.panel_json or args.purge_expired):
+        combo_error = ("decisão é exclusiva: não combine "
+                       "--approve/--approve-rank/--reject/--adjust "
+                       "com --retitle-top/--list/--panel-json/"
+                       "--purge-expired")
+    elif sum(decisions) > 1:
+        combo_error = ("use só uma decisão por execução "
+                       "(--approve/--approve-rank/--reject/--adjust)")
+    elif args.title is not None and not (args.approve or
+                                         args.approve_rank is not None):
+        combo_error = ("--title só é aceito com --approve ou "
+                       "--approve-rank")
+    elif args.change_title and args.title is None:
+        combo_error = "--change-title exige --title"
+    elif args.approve_rank is not None and args.approve_rank < 1:
+        combo_error = "--approve-rank exige inteiro >= 1 (como no --list)"
+    elif args.dry_run and any(decisions):
+        combo_error = ("decisão não roda em --dry-run (fixture); "
+                       "rode sem --dry-run no banco real")
+    if combo_error:
+        print(json.dumps({"status": "blocked", "error": combo_error,
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
     output_error = validate_output_path(args.output_file,
                                         args.overwrite_output)
     if output_error:
@@ -5410,15 +5756,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                               args.profile, now=now)}
             elif args.panel_json:
                 result = service.panel_data(args.profile, now=now)
+            elif args.approve_rank is not None:
+                result = service.decide_by_rank(
+                    args.profile, args.approve_rank, STATUS_APPROVED,
+                    args.note, now=now, title=args.title,
+                    change_title=args.change_title,
+                    allow_partial=args.allow_partial_scenes,
+                    change_decision=args.change_decision,
+                    write_package=not args.no_packages)
             elif args.approve:
-                result = service.decide(args.approve, STATUS_APPROVED,
-                                        args.note, now=now)
+                result = service.decide(
+                    args.approve, STATUS_APPROVED, args.note, now=now,
+                    title=args.title, change_title=args.change_title,
+                    allow_partial=args.allow_partial_scenes,
+                    change_decision=args.change_decision,
+                    write_package=not args.no_packages)
             elif args.reject:
                 result = service.decide(args.reject, STATUS_REJECTED,
-                                        args.note, now=now)
+                                        args.note, now=now,
+                                        change_decision=args.change_decision)
             elif args.adjust:
                 result = service.decide(args.adjust, STATUS_ADJUST,
-                                        args.note, now=now)
+                                        args.note, now=now,
+                                        change_decision=args.change_decision)
             else:
                 result = service.generate(
                     args.profile, dry_run=False, now=now,
