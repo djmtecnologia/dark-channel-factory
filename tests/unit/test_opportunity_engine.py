@@ -1011,3 +1011,76 @@ def test_dotenv_warning_without_reading_value(tmp_path, monkeypatch):
     monkeypatch.setenv("PEXELS_API_KEY", "test-key")
     assert dotenv_source_warning(_pexels_only_config(tmp_path),
                                  cwd=str(tmp_path)) is None
+
+
+def test_review_rejected_partial_rerun_no_spend_not_partial(
+        tmp_path, monkeypatch):
+    """Reprovada parcial não gasta busca/visão a cada rerun nem
+    mantém a run partial para sempre (só --force-visual re-resolve)."""
+    cfg = _pexels_only_config(
+        tmp_path, visual_resolve_top_n=12, visual_search_max_calls=100,
+        vision_max_calls=100, asset_download_max_calls=200,
+        candidates_per_scene=10)
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    _, service = make_service(tmp_path, config=cfg)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    service.decide(top["id"], "rejected", "não", now=NOW)
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    second = service.generate(now=NOW)
+    top2 = [o for o in second["opportunities"]
+            if o["id"] == top["id"]][0]
+    assert top2["status"] == "rejected"
+    assert all(sc["resolution_status"] == "partial_unresolved"
+               for sc in top2["visual_plan"]["scenes"])
+    assert second["visual_reresolved"] == \
+        first["opportunities_created"] - 1
+    assert second["status"] == "completed"
+    assert second["partial_reason"] is None
+
+
+def test_review_expired_partial_not_reresolved(tmp_path, monkeypatch):
+    """Vencida não é re-resolvida além da retenção nem mantém a run
+    partial; decisão/evidência seguem o expurgo já existente."""
+    cfg = _pexels_only_config(
+        tmp_path, visual_resolve_top_n=12, visual_search_max_calls=100,
+        vision_max_calls=100, asset_download_max_calls=200,
+        candidates_per_scene=10)
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    store, service = make_service(tmp_path, config=cfg)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    with store.engine.begin() as conn:
+        conn.execute(opp_opportunities.update().where(
+            opp_opportunities.c.id == top["id"]).values(
+            expires_at=NOW - timedelta(days=1)))
+    monkeypatch.setenv("PEXELS_API_KEY", "test-key")
+    second = service.generate(now=NOW)
+    top2 = [o for o in second["opportunities"]
+            if o["id"] == top["id"]][0]
+    assert all(sc["resolution_status"] == "partial_unresolved"
+               for sc in top2["visual_plan"]["scenes"])
+    assert second["visual_reresolved"] == \
+        first["opportunities_created"] - 1
+    assert second["status"] == "completed"
+
+
+def test_review_package_stale_asset_removed_when_unresolved(tmp_path):
+    """Cena que volta a ficar sem seleção não mantém asset velho no
+    pacote; cena resolvida sem bytes novos preserva o arquivo."""
+    _, service, result = generate(tmp_path)
+    top = result["opportunities"][0]
+    package_dir = Path(top["package_dir"])
+    asset1 = package_dir / "assets" / "scene_01.jpg"
+    asset2 = package_dir / "assets" / "scene_02.jpg"
+    assert asset1.is_file() and asset2.is_file()
+    plan = json.loads(json.dumps(top["visual_plan"]))
+    plan["scenes"][0]["selected_asset"] = None
+    plan["scenes"][0]["resolution_status"] = "partial_unresolved"
+    cand = {"title_suggested": top["title_suggested"],
+            "input_fingerprint": top["input_fingerprint"],
+            "score": top["score"], "score_components": {},
+            "brief": top["brief"], "visual_plan": plan}
+    service.write_package(cand)
+    assert not asset1.exists()
+    assert asset2.is_file()

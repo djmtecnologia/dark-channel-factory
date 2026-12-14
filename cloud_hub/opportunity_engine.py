@@ -2563,14 +2563,20 @@ class OpportunityEngine:
                     f"· sha256 {selected.get('sha256')}")
             lines.append("")
             selected_bytes = scene.get("_selected_bytes")
+            assets_dir = package_dir / "assets"
+            asset_file = assets_dir / f"scene_{scene['index']:02d}.jpg"
+            if asset_file.is_symlink():
+                raise OpportunityBlocked(
+                    "asset do pacote é symlink; escrita recusada")
             if selected_bytes:
-                assets_dir = package_dir / "assets"
                 assets_dir.mkdir(exist_ok=True)
-                asset_file = assets_dir / f"scene_{scene['index']:02d}.jpg"
-                if asset_file.is_symlink():
-                    raise OpportunityBlocked(
-                        "asset do pacote é symlink; escrita recusada")
                 asset_file.write_bytes(selected_bytes)
+            elif not selected and asset_file.is_file():
+                # Cena que voltou a ficar sem seleção (re-resolução/
+                # force que falhou) não mantém asset velho no pacote
+                # como se ainda estivesse selecionado. Cena resolvida
+                # sem bytes novos preserva o arquivo existente.
+                asset_file.unlink()
         (package_dir / "prompt-pack.md").write_text(
             "\n".join(lines), encoding="utf-8")
         return str(package_dir)
@@ -2641,6 +2647,16 @@ class OpportunityEngine:
             evidence_partial = bool(cand.get("partial"))
             cand["partial"] = bool(existing.get("partial"))
             if not in_top:
+                continue
+            expires = _aware(existing.get("expires_at"))
+            if expires is not None and expires <= now:
+                # Vencida: retenção encerrada, não gasta busca/visão
+                # nem atualiza plano além da retenção (nem com force).
+                continue
+            if existing.get("status") == STATUS_REJECTED and \
+                    not force_visual:
+                # Reprovada por Derik não consome teto a cada rerun;
+                # só --force-visual explícito re-resolve.
                 continue
             plan = _loads(existing.get("visual_plan_json"), {})
             scenes = plan.get("scenes") or []
@@ -2717,13 +2733,27 @@ class OpportunityEngine:
             profile_key, mode, candidates, now)
         # Status honesto: completed só sem parcial relevante persistido
         # (reutilizada parcial conta, mesmo com 0 chamadas na execução).
-        partial_saved = [o for o in saved if o.get("partial")]
+        def _relevant(o):
+            # Reprovada/vencida não mantém a run parcial para sempre.
+            if o.get("status") == STATUS_REJECTED:
+                return False
+            exp = o.get("expires_at")
+            if isinstance(exp, str):
+                try:
+                    exp = datetime.fromisoformat(exp)
+                except ValueError:
+                    exp = None
+            exp = _aware(exp) if isinstance(exp, datetime) else None
+            return exp is None or exp > now
+
+        partial_saved = [o for o in saved
+                         if o.get("partial") and _relevant(o)]
         partial = bool(partial_saved) or bool(budget.exhausted) or \
             llm_status.startswith("partial")
         partial_reason = None
         if partial:
             unresolved_scenes = sum(
-                1 for o in saved
+                1 for o in saved if _relevant(o)
                 for sc in (o.get("visual_plan") or {}).get("scenes") or []
                 if sc.get("resolution_status") != "resolved")
             parts = []
