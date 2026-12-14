@@ -1084,3 +1084,238 @@ def test_review_package_stale_asset_removed_when_unresolved(tmp_path):
     service.write_package(cand)
     assert not asset1.exists()
     assert asset2.is_file()
+
+
+# ---------------- orçamento visual + piso de relevância (fix)
+
+def test_relevance_and_quality_floor_veto_despite_high_overall():
+    """Caso real: relevance=10, overall 67.5 — média não compensa
+    cena fora do roteiro."""
+    low_rel = normalize_evaluation(
+        {"relevance": 10, "quality": 80, "continuity": 85,
+         "aspect_fit": 95}, 60)
+    assert low_rel["overall"] == 67.5
+    assert low_rel["status"] == "vetoed"
+    assert any("relevance" in r and "piso" in r
+               for r in low_rel["veto_reasons"])
+    low_qual = normalize_evaluation(
+        {"relevance": 90, "quality": 20, "continuity": 90,
+         "aspect_fit": 90}, 60)
+    assert low_qual["status"] == "vetoed"
+    assert any("quality" in r for r in low_qual["veto_reasons"])
+    ok = normalize_evaluation(
+        {"relevance": 50, "quality": 40, "continuity": 60,
+         "aspect_fit": 90}, 60)
+    assert ok["status"] == "approved"  # no piso, passa
+
+
+def test_low_relevance_candidate_not_selected_next_tried(tmp_path):
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {"relevance": 10, "quality": 80, "continuity": 85,
+                    "aspect_fit": 95, "has_logo_or_brand": False,
+                    "has_readable_third_party_text": False,
+                    "has_known_person_face": False,
+                    "has_watermark": False, "is_black_or_empty": False,
+                    "notes": "bonita, fora do roteiro"}
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(
+        tmp_path, config=_pexels_only_config(
+            tmp_path, visual_resolve_top_n=1), vision=vision)
+    scene = result["opportunities"][0]["visual_plan"]["scenes"][0]
+    statuses = [c.get("status") for c in scene["candidates"]]
+    assert statuses[0] == "vetoed" and "selected" in statuses
+    selected = scene["selected_asset"]
+    assert selected["evaluation"]["criteria"]["relevance"] >= 50
+
+
+def test_selected_below_floor_reresolves_preserving_decision(tmp_path):
+    """Asset selecionado antes do piso não continua aprovado em
+    silêncio: rerun troca, decisão de Derik intacta."""
+    def low_vision(scene, cand, image_bytes):
+        return {"relevance": 10, "quality": 80, "continuity": 85,
+                "aspect_fit": 95, "has_logo_or_brand": False,
+                "has_readable_third_party_text": False,
+                "has_known_person_face": False, "has_watermark": False,
+                "is_black_or_empty": False, "notes": "fora do roteiro"}
+
+    cfg_old = _pexels_only_config(
+        tmp_path, visual_resolve_top_n=1, vision_relevance_floor=0,
+        vision_quality_floor=0)
+    store, service = make_service(tmp_path, config=cfg_old,
+                                  vision=low_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    assert all(sc["resolution_status"] == "resolved"
+               for sc in top["visual_plan"]["scenes"])
+    service.decide(top["id"], "approved", "vai", now=NOW)
+
+    cfg_new = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+    service2 = OpportunityEngine(
+        store, config=cfg_new,
+        search_transport=fixture_search_transport,
+        download_transport=fixture_preview_bytes,
+        vision_provider=fixture_vision_provider)
+    second = service2.generate(now=NOW)
+    assert second["opportunities_created"] == 0
+    assert second["visual_reresolved"] == 1
+    assert second["provider_calls"]["used"]["vision_ollama"] > 0
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    assert top2["status"] == "approved"
+    assert top2["decision_note"] == "vai"
+    for sc in top2["visual_plan"]["scenes"]:
+        assert sc["resolution_status"] == "resolved"
+        assert sc["selected_asset"]["evaluation"]["criteria"][
+            "relevance"] >= 50
+        assert "replacement_reason" not in sc
+
+
+def test_round_robin_top3_all_advance_under_tight_vision_budget(tmp_path):
+    """Fixture do caso real: teto de visão curto não pode deixar
+    top 2/3 com zero cenas enquanto a top 1 consome tudo."""
+    cfg = _pexels_only_config(tmp_path, vision_max_calls=6)
+    _, _, result = generate(tmp_path, config=cfg)
+    resolved = [
+        sum(1 for sc in o["visual_plan"]["scenes"]
+            if sc["resolution_status"] == "resolved")
+        for o in result["opportunities"][:3]]
+    assert resolved == [2, 2, 2]  # cena 1 e 2 de cada uma
+    assert result["provider_calls"]["used"]["vision_ollama"] == 6
+    assert "visão local" in result["partial_reason"]
+    for rank in ("#1", "#2", "#3"):
+        assert rank in result["partial_reason"]
+
+
+def test_approval_on_first_candidate_no_extra_download(tmp_path):
+    calls = {"search": 0, "download": 0, "vision": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type,
+                                        per_page)
+
+    def download(url):
+        calls["download"] += 1
+        return fixture_preview_bytes(url)
+
+    def vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(
+        tmp_path, config=_pexels_only_config(
+            tmp_path, visual_resolve_top_n=1),
+        search=search, download=download, vision=vision)
+    top = result["opportunities"][0]
+    assert all(sc["resolution_status"] == "resolved"
+               for sc in top["visual_plan"]["scenes"])
+    # 1 download + 1 avaliação por cena; nada baixado "por garantia".
+    assert calls["download"] == 7
+    assert calls["vision"] == 7
+    assert calls["search"] <= 7  # cache de query reaproveita
+
+
+def test_pending_resumed_without_search_or_download(tmp_path):
+    """Pendente com preview no pacote é julgado no rerun sem nova
+    busca/download daquela cena; vetado não é reavaliado."""
+    calls = {"search": 0, "download": 0, "vision": 0}
+
+    def search(source, query, asset_type, per_page):
+        calls["search"] += 1
+        return fixture_search_transport(source, query, asset_type,
+                                        per_page)
+
+    def download(url):
+        calls["download"] += 1
+        return fixture_preview_bytes(url)
+
+    def broken_vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        raise RuntimeError("ollama fora do ar")
+
+    cfg = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+    store, service = make_service(
+        tmp_path, config=cfg, search=search, download=download,
+        vision=broken_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    scene1 = top["visual_plan"]["scenes"][0]
+    pending = [c for c in scene1["candidates"]
+               if c.get("status") == "pending_evaluation"]
+    assert len(pending) == 1 and pending[0].get("preview_file")
+    preview = Path(top["package_dir"]) / pending[0]["preview_file"]
+    assert preview.is_file()
+    # Sem visão, não gastou busca/download nas outras cenas.
+    assert calls == {"search": 1, "download": 1, "vision": 1}
+
+    calls.update(search=0, download=0, vision=0)
+
+    def good_vision(scene, cand, image_bytes):
+        calls["vision"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    service2 = OpportunityEngine(
+        store, config=cfg, search_transport=search,
+        download_transport=download, vision_provider=good_vision)
+    second = service2.generate(now=NOW)
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    scene1_after = top2["visual_plan"]["scenes"][0]
+    assert scene1_after["resolution_status"] == "resolved"
+    # O asset selecionado é o pendente retomado, não um novo da busca.
+    assert scene1_after["selected_asset"]["source_asset_id"] == \
+        pending[0]["source_asset_id"]
+    # Só as cenas 2-7 buscaram/baixaram; a cena 1 retomou do pacote.
+    assert calls["search"] <= 6
+    assert calls["download"] == 6
+    assert calls["vision"] == 7
+    assert not preview.exists()  # órfão limpo após julgamento
+
+
+def test_budget_caps_unbreakable_under_concurrency(tmp_path):
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            vision_max_calls=10,
+                            visual_search_max_calls=5,
+                            asset_download_max_calls=7)
+    budget = CallBudget(cfg)
+
+    def hammer(kind, results):
+        results.append(sum(1 for _ in range(50)
+                           if budget.reserve(kind)))
+
+    for kind, cap in (("vision_ollama", 10), ("visual_search", 5),
+                      ("asset_download", 7)):
+        results = []
+        threads = [threading.Thread(target=hammer, args=(kind, results))
+                   for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert sum(results) == cap
+        assert budget.used[kind] == cap
+        assert kind in budget.exhausted
+
+
+def test_visual_budget_defaults_dimensioned_top3x7(tmp_path, monkeypatch):
+    for name in ("OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN",
+                 "OPP_VISION_MAX_CALLS_PER_RUN",
+                 "OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN",
+                 "OPP_CANDIDATES_PER_SCENE",
+                 "OPP_MAX_EVALUATIONS_PER_SCENE",
+                 "OPP_VISION_RELEVANCE_FLOOR",
+                 "OPP_VISION_QUALITY_FLOOR"):
+        monkeypatch.delenv(name, raising=False)
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    assert cfg.visual_search_max_calls == 42
+    assert cfg.vision_max_calls == 42
+    assert cfg.asset_download_max_calls == 42
+    assert cfg.candidates_per_scene == 2
+    assert cfg.max_evaluations_per_scene == 6
+    assert cfg.vision_relevance_floor == 50
+    assert cfg.vision_quality_floor == 40
+    assert cfg.generation_max_calls == 0
+    assert cfg.openrouter_vision_max_calls == 0

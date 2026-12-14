@@ -123,15 +123,41 @@ marcados `pending_resolution`.
 | `OPP_GENERATION_MAX_CALLS_PER_RUN` | **0** | geração OpenRouter desligada até Derik definir teto |
 | `OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN` | **0** | visão paga desligada |
 | `OPP_LLM_MAX_CALLS_PER_RUN` | **0** | enriquecimento LLM de títulos desligado (brief é determinístico) |
-| `OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN` | 28 | buscas em fontes licenciadas gratuitas |
-| `OPP_VISION_MAX_CALLS_PER_RUN` | 21 | avaliações Ollama local (health-check antes de consumir) |
-| `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 64 | downloads de preview p/ hash/avaliação (máx. 8 MB cada) |
+| `OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN` | 42 | buscas em fontes licenciadas gratuitas (2 fontes/cena em média p/ top 3 × 7 cenas) |
+| `OPP_VISION_MAX_CALLS_PER_RUN` | 42 | avaliações Ollama local (2/cena em média; health-check antes de consumir) |
+| `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 42 | downloads de preview p/ hash/avaliação (máx. 8 MB cada; só o preview que será avaliado) |
 | `OPP_VISUAL_RESOLVE_TOP_N` | 3 | oportunidades com resolução visual por execução |
+| `OPP_CANDIDATES_PER_SCENE` | 2 | candidatos por fonte/cena, avaliados um a um até aprovar |
+| `OPP_MAX_EVALUATIONS_PER_SCENE` | 6 | avaliações de visão por cena (cena difícil não consome o resto) |
 | `OPP_VISION_VETO_THRESHOLD` | 60 | overall mínimo p/ selecionar asset |
+| `OPP_VISION_RELEVANCE_FLOOR` | 50 | piso de relevância: abaixo veta mesmo com overall alto |
+| `OPP_VISION_QUALITY_FLOOR` | 40 | piso de qualidade: abaixo veta mesmo com overall alto |
 | `OPP_PACKAGE_DIR` | `opportunities` | pacotes manuais (fora do git) |
 
 Env inválida não fura teto (clamp). Falha de provedor não é retentada
 na mesma execução; retry/fallback também consome teto.
+
+Orçamento visual justo/eficiente (fix pós-run real 2026-12-13, em que
+a top 1 consumiu busca/download e top 2/3 ficaram com zero, com 64
+downloads p/ 13 avaliações e uma cena aprovada com relevance=10):
+
+- Resolução em **round-robin por cena** entre as top N (cena 1 de
+  todas, depois cena 2...): nenhuma oportunidade consome o orçamento
+  inteiro antes das outras avançarem.
+- **Piso de relevância/qualidade** veta mesmo com overall alto; asset
+  já selecionado abaixo do piso vira pendente de troca com motivo na
+  reexecução, sem apagar a decisão de Derik.
+- Candidato `pending_evaluation` é **retomado primeiro** na
+  reexecução, sem nova busca e sem novo download quando o preview
+  ficou salvo no pacote (`candidates/scene_XX_<hash>.jpg`);
+  vetado/duplicado nunca é reavaliado.
+- Avalia um candidato antes de baixar o próximo e para na primeira
+  aprovação; sem visão utilizável (health/teto) não busca nem baixa;
+  busca repetida (fonte+query+tipo) e download repetido (URL) reusam
+  cache da execução sem consumir teto; fonte indisponível não consome
+  teto de busca.
+- `partial_reason` detalha cenas sem asset por oportunidade e qual
+  teto estourou (busca visual, download de preview, visão local...).
 
 ## Comandos exatos
 
