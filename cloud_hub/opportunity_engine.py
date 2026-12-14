@@ -1452,10 +1452,19 @@ class VisionEvaluationError(Exception):
 
 
 def _sanitize_snippet(text: Any, max_len: int = 160) -> str:
-    """Trecho da resposta do modelo seguro p/ log/relato: sem controle,
-    sem token longo (base64/chave), truncado."""
-    cleaned = re.sub(r"[A-Za-z0-9+/=_-]{40,}", "[omitido]",
-                     str(text or ""))
+    """Trecho da resposta do modelo seguro p/ log/relato/pacote: sem
+    controle, sem HTML/markdown/link, sem token (base64/chave curta
+    tipo sk-/Bearer), truncado. O trecho vai p/ reason persistido e
+    partial_reason: modelo ecoando instrução/HTML não pode virar
+    injeção no painel nem no pacote manual."""
+    cleaned = str(text or "")
+    cleaned = re.sub(r"https?://\S+", "[link omitido]", cleaned)
+    cleaned = re.sub(r"[<>\[\](){}|\\]", " ", cleaned)
+    cleaned = re.sub(
+        r"(?i)\b(bearer|api[_-]?key|token|secret|password)\b\s*[:=]?\s*"
+        r"[A-Za-z0-9._~+/=-]{4,}", r"\1 [omitido]", cleaned)
+    cleaned = re.sub(r"\bsk-[A-Za-z0-9_-]{4,}", "[omitido]", cleaned)
+    cleaned = re.sub(r"[A-Za-z0-9+/=_-]{40,}", "[omitido]", cleaned)
     return _clean(cleaned, max_len)
 
 
@@ -1489,7 +1498,10 @@ def parse_vision_response(text: Any) -> Dict[str, Any]:
             parsed, _end = decoder.raw_decode(raw_text[match.start():])
         except ValueError:
             continue
-        if isinstance(parsed, dict):
+        # Só objeto COM critério é avaliação: dict de eco/nota antes
+        # do JSON real não pode sequestrar o parse (review PR #23).
+        if isinstance(parsed, dict) and any(
+                key in parsed for key in EVAL_CRITERIA):
             return parsed
     raise VisionEvaluationError(
         "invalid_json", "resposta de visão sem JSON válido",
@@ -1520,8 +1532,11 @@ def normalize_evaluation(raw: Any, threshold: float,
             invalid.append(key)
         else:
             criteria[key] = round(float(value), 2)
+    # Flag ausente também é inválida: o schema exige todas, e no
+    # fallback text omitir has_watermark/has_logo_or_brand não pode
+    # virar "falso" silencioso furando o veto duro (review PR #23).
     bad_flags = [flag for flag in EVAL_HARD_VETO_FLAGS
-                 if flag in raw and not isinstance(raw.get(flag), bool)]
+                 if not isinstance(raw.get(flag), bool)]
     if invalid or bad_flags:
         parts = []
         if invalid:
@@ -2054,16 +2069,22 @@ class OpportunityEngine:
             return fallback
         seconds = data.get("seconds_per_eval")
         samples = data.get("samples")
+        # Uma avaliação nunca passa do timeout configurado: média
+        # acima disso é arquivo adulterado/velho e travaria a guarda
+        # de tempo p/ sempre (restante < estimativa em toda run, sem
+        # nunca avaliar p/ recalibrar — review PR #23).
         if isinstance(seconds, bool) \
                 or not isinstance(seconds, (int, float)) \
                 or not math.isfinite(seconds) \
-                or not 1.0 <= float(seconds) <= 1800.0:
+                or not 1.0 <= float(seconds) <= \
+                float(self.config.ollama_timeout):
             return fallback
         if data.get("model") != self.config.ollama_vision_model or \
                 data.get("image_max_side") != \
                 self.config.vision_image_max_side:
             return fallback
-        n = samples if isinstance(samples, int) and samples > 0 else 1
+        n = samples if isinstance(samples, int) \
+            and not isinstance(samples, bool) and samples > 0 else 1
         return float(seconds), f"média medida local ({n} amostra(s))"
 
     def _record_vision_latency(self, vision_state: Dict[str, Any],
@@ -2093,21 +2114,39 @@ class OpportunityEngine:
             if isinstance(prev, (int, float)) \
                     and not isinstance(prev, bool) \
                     and math.isfinite(prev) \
-                    and isinstance(samples, int) and samples > 0:
+                    and 1.0 <= float(prev) <= \
+                    float(self.config.ollama_timeout) \
+                    and isinstance(samples, int) \
+                    and not isinstance(samples, bool) and samples > 0:
                 weight = min(samples, 20)
                 average = (float(prev) * weight + seconds) / (weight + 1)
                 samples += 1
             else:
                 average, samples = seconds, 1
             path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({
-                "seconds_per_eval": round(average, 1),
-                "samples": samples,
-                "model": self.config.ollama_vision_model,
-                "image_max_side": self.config.vision_image_max_side,
-            }), encoding="utf-8")
-            tmp.replace(path)
+            # Temporário imprevisível com O_EXCL: nome previsível
+            # permitia symlink pré-plantado desviar a escrita
+            # (mesmo achado do review PR #22).
+            import tempfile
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(path.parent), prefix=".vision-latency-",
+                suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    handle.write(json.dumps({
+                        "seconds_per_eval": round(average, 1),
+                        "samples": samples,
+                        "model": self.config.ollama_vision_model,
+                        "image_max_side":
+                            self.config.vision_image_max_side,
+                    }))
+                os.replace(tmp_name, path)
+            except OSError:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
             vision_state["seconds_per_eval_estimate"] = average
             vision_state["seconds_per_eval_source"] = \
                 f"média medida local ({samples} amostra(s))"
@@ -2122,12 +2161,19 @@ class OpportunityEngine:
         measured = [s for s in vision_state.get("eval_seconds") or []
                     if isinstance(s, (int, float)) and s >= 1.0]
         if measured:
-            return sum(measured) / len(measured)
-        estimate = vision_state.get("seconds_per_eval_estimate")
-        if isinstance(estimate, (int, float)) \
-                and not isinstance(estimate, bool) and estimate > 0:
-            return float(estimate)
-        return float(self.config.vision_seconds_per_eval_estimate)
+            estimate = sum(measured) / len(measured)
+        else:
+            raw = vision_state.get("seconds_per_eval_estimate")
+            if isinstance(raw, (int, float)) \
+                    and not isinstance(raw, bool) and raw > 0:
+                estimate = float(raw)
+            else:
+                estimate = float(
+                    self.config.vision_seconds_per_eval_estimate)
+        # Teto plausível = timeout de uma avaliação: estimativa acima
+        # disso (config/arquivo adulterado) bloquearia toda avaliação
+        # dentro do orçamento e nunca recalibraria (review PR #23).
+        return min(estimate, float(self.config.ollama_timeout))
 
     # lock (mesmo padrão VCI/ACI: gvs_state, órfão após 30 min) ----------
     def _dispose_pool(self) -> None:
@@ -3223,13 +3269,18 @@ class OpportunityEngine:
                 except Exception as exc:
                     duration = round(
                         self._monotonic() - eval_started, 3)
-                    vision_state.setdefault(
-                        "eval_seconds", []).append(duration)
-                    if kind == "vision_ollama":
-                        self._record_vision_latency(
-                            vision_state, duration)
                     error_kind, detail, snippet = \
                         self._classify_vision_error(exc, label)
+                    # Só falha DE AVALIAÇÃO (timeout/JSON inválido)
+                    # calibra a latência: schema recusado/HTTP rápido
+                    # não é tempo de avaliação e derrubaria a média,
+                    # enfraquecendo a guarda de tempo (review PR #23).
+                    if error_kind in ("timeout", "invalid_json"):
+                        vision_state.setdefault(
+                            "eval_seconds", []).append(duration)
+                        if kind == "vision_ollama":
+                            self._record_vision_latency(
+                                vision_state, duration)
                     logger.warning(
                         "[OPP] avaliação visual falhou (%s): %s%s",
                         kind, detail,

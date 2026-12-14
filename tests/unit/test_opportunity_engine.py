@@ -506,7 +506,7 @@ def test_vision_unavailable_partial_no_invented_score(tmp_path):
 def test_normalize_evaluation_threshold_and_invalid():
     low = normalize_evaluation(
         {"relevance": 10, "quality": 10, "continuity": 10,
-         "aspect_fit": 10}, 60)
+         "aspect_fit": 10, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}, 60)
     assert low["status"] == "vetoed"
     invalid = normalize_evaluation({"relevance": "alto"}, 60)
     assert invalid["status"] == "partial_invalid_response"
@@ -1093,19 +1093,19 @@ def test_relevance_and_quality_floor_veto_despite_high_overall():
     cena fora do roteiro."""
     low_rel = normalize_evaluation(
         {"relevance": 10, "quality": 80, "continuity": 85,
-         "aspect_fit": 95}, 60)
+         "aspect_fit": 95, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}, 60)
     assert low_rel["overall"] == 67.5
     assert low_rel["status"] == "vetoed"
     assert any("relevance" in r and "piso" in r
                for r in low_rel["veto_reasons"])
     low_qual = normalize_evaluation(
         {"relevance": 90, "quality": 20, "continuity": 90,
-         "aspect_fit": 90}, 60)
+         "aspect_fit": 90, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}, 60)
     assert low_qual["status"] == "vetoed"
     assert any("quality" in r for r in low_qual["veto_reasons"])
     ok = normalize_evaluation(
         {"relevance": 50, "quality": 40, "continuity": 60,
-         "aspect_fit": 90}, 60)
+         "aspect_fit": 90, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}, 60)
     assert ok["status"] == "approved"  # no piso, passa
 
 
@@ -1376,7 +1376,7 @@ def test_review_candidates_per_source_limit_top3(tmp_path):
 
     def low_vision(scene, cand, image_bytes):
         return {"relevance": 10, "quality": 90, "continuity": 90,
-                "aspect_fit": 90}
+                "aspect_fit": 90, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}
 
     _, _, result = generate(tmp_path, config=cfg, search=search,
                             vision=low_vision)
@@ -1560,7 +1560,7 @@ def test_evaluation_history_does_not_block_scene(tmp_path):
 
     def low_vision(scene, cand, image_bytes):
         return {"relevance": 10, "quality": 90, "continuity": 90,
-                "aspect_fit": 90}
+                "aspect_fit": 90, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}
 
     store, service = make_service(tmp_path, config=cfg,
                                   vision=low_vision)
@@ -1794,7 +1794,7 @@ def test_evaluation_cache_narration_floor_and_opportunity(tmp_path):
     def vision(scene, cand, image_bytes):
         calls["n"] += 1
         return {"relevance": 55, "quality": 80, "continuity": 80,
-                "aspect_fit": 80}
+                "aspect_fit": 80, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}
 
     _, service = make_service(tmp_path, vision=vision)
     budget = CallBudget(service.config)
@@ -1918,7 +1918,7 @@ def test_parse_vision_response_tolerant_and_sanitized():
 
 def test_normalize_rejects_out_of_range_bool_nan_and_bad_flags():
     base = {"relevance": 80, "quality": 75, "continuity": 70,
-            "aspect_fit": 90}
+            "aspect_fit": 90, "has_logo_or_brand": False, "has_readable_third_party_text": False, "has_known_person_face": False, "has_watermark": False, "is_black_or_empty": False}
     for bad in ({"relevance": 120}, {"relevance": True},
                 {"quality": float("nan")}, {"quality": -5},
                 {"continuity": "alto"}):
@@ -2067,3 +2067,49 @@ def test_invalid_response_duration_calibrates_and_blocks_next(tmp_path):
         scene, {**cand, "sha256": "other999"}, img, budget, state)
     assert second["pending_kind"] == "time_budget"
     assert calls["n"] == 1  # não queimou outra avaliação de ~220s
+
+
+def test_review_pr23_snippet_parse_flags_and_latency_guard(tmp_path):
+    """Review PR #23: snippet sem HTML/link/token curto; parse não é
+    sequestrado por dict sem critério; flag ausente não fura veto;
+    latência adulterada acima do timeout não trava a guarda."""
+    from cloud_hub.opportunity_engine import _sanitize_snippet
+    snippet = _sanitize_snippet(
+        "<script>alert(1)</script> [clique](https://evil.example) "
+        "Bearer abc123def456 sk-curta123")
+    assert "<" not in snippet and ">" not in snippet
+    assert "evil.example" not in snippet
+    assert "abc123def456" not in snippet
+    assert "sk-curta123" not in snippet
+    parsed = parse_vision_response(
+        '{"note": "eco"} {"relevance": 80, "quality": 80, '
+        '"continuity": 80, "aspect_fit": 80}')
+    assert parsed["relevance"] == 80
+    with pytest.raises(VisionEvaluationError):
+        parse_vision_response('{"note": "sem critério"}')
+    missing_flags = normalize_evaluation(
+        {"relevance": 90, "quality": 90, "continuity": 90,
+         "aspect_fit": 90}, 60)
+    assert missing_flags["status"] == "partial_invalid_response"
+    assert "has_watermark" in missing_flags["reason"]
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
+    _, service = make_service(tmp_path, config=cfg)
+    latency = Path(cfg.package_base) / ".vision-latency.json"
+    latency.parent.mkdir(parents=True, exist_ok=True)
+    latency.write_text(json.dumps({
+        "seconds_per_eval": 1800, "samples": True,
+        "model": cfg.ollama_vision_model,
+        "image_max_side": cfg.vision_image_max_side}), encoding="utf-8")
+    estimate, source = service._load_vision_latency()
+    assert estimate == 220 and "premissa" in source
+    assert service._effective_seconds_per_eval(
+        {"seconds_per_eval_estimate": 1800.0}) == cfg.ollama_timeout
+    # Symlink pré-plantado no temporário previsível não desvia escrita.
+    victim = tmp_path / "victim.txt"
+    victim.write_text("original", encoding="utf-8")
+    planted = latency.with_suffix(".tmp")
+    planted.symlink_to(victim)
+    service._record_vision_latency({}, 200.0)
+    assert victim.read_text(encoding="utf-8") == "original"
+    assert json.loads(latency.read_text(
+        encoding="utf-8"))["seconds_per_eval"] == 200.0
