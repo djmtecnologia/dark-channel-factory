@@ -453,14 +453,16 @@ class OpportunityConfig:
     # Avaliações de visão por cena: teto de gasto por cena p/ uma cena
     # difícil não consumir o orçamento das outras oportunidades.
     max_evaluations_per_scene: int = field(default_factory=lambda: _env_int(
-        "OPP_MAX_EVALUATIONS_PER_SCENE", 6))
+        "OPP_MAX_EVALUATIONS_PER_SCENE", 4))
     # Tetos por execução. Geração/OpenRouter/LLM: 0 = desligado (default
     # seguro até Derik definir teto). Busca licenciada gratuita e visão
     # local têm teto finito; health-check antes de consumir. Defaults
     # dimensionados p/ top 3 × 7 cenas = 21 cenas, com round-robin
     # entre oportunidades: busca 42 = 2 fontes/cena em média; visão
-    # 42 = 2 avaliações/cena em média; download 42 = só o preview que
-    # será avaliado (cache por URL e retomada de pendente não regastam).
+    # 32 ≈ 1,5 avaliação/cena (pré-filtro textual ordena candidatos
+    # e cache de avaliação evita regastar); download 32 = só o preview
+    # que será avaliado. O teto que manda no relógio é o orçamento de
+    # tempo abaixo — teto de chamadas sozinho virou ~3h no notebook.
     generation_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_GENERATION_MAX_CALLS_PER_RUN", 0))
     openrouter_vision_max_calls: int = field(default_factory=lambda: _env_int(
@@ -470,9 +472,9 @@ class OpportunityConfig:
     visual_search_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN", 42))
     vision_max_calls: int = field(default_factory=lambda: _env_int(
-        "OPP_VISION_MAX_CALLS_PER_RUN", 42))
+        "OPP_VISION_MAX_CALLS_PER_RUN", 32))
     asset_download_max_calls: int = field(default_factory=lambda: _env_int(
-        "OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN", 42))
+        "OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN", 32))
     vision_veto_threshold: float = field(default_factory=lambda: float(
         _env_int("OPP_VISION_VETO_THRESHOLD", 60)))
     # Pisos por critério: média alta não compensa cena fora do roteiro
@@ -495,7 +497,26 @@ class OpportunityConfig:
     ollama_vision_model: str = field(default_factory=lambda: os.getenv(
         "OLLAMA_MODEL_VISION", "llava"))
     ollama_timeout: int = field(default_factory=lambda: _env_int(
-        "OPP_OLLAMA_TIMEOUT_SECONDS", 300))
+        "OPP_OLLAMA_TIMEOUT_SECONDS", 240))
+    # Orçamento de TEMPO da resolução visual (segundos; 0 = sem limite).
+    # Evidência real 2026-12-14: ~42 avaliações llava sequenciais em
+    # notebook sem GPU levaram ~3h. Default 900s (15 min): para
+    # graciosamente com parcial honesto e a próxima execução retoma
+    # sem regastar cena resolvida/avaliação já feita.
+    visual_time_budget_seconds: int = field(
+        default_factory=lambda: _env_int(
+            "OPP_VISUAL_TIME_BUDGET_SECONDS", 900))
+    # Lado maior da cópia enviada à visão. 896px era o padrão herdado;
+    # 640px mantém legibilidade de composição/logo/texto p/ o llava e
+    # reduz muito o custo por avaliação em CPU. Original intacto.
+    vision_image_max_side: int = field(default_factory=lambda: _env_int(
+        "OPP_VISION_IMAGE_MAX_SIDE", 640))
+    # Estimativa inicial de segundos/avaliação p/ o plano impresso
+    # antes de gastar (premissa configurável, não medição); a média
+    # medida durante a run aparece nas linhas de progresso.
+    vision_seconds_per_eval_estimate: int = field(
+        default_factory=lambda: _env_int(
+            "OPP_VISION_SECONDS_PER_EVAL_ESTIMATE", 30))
     openrouter_image_model: str = field(default_factory=lambda: os.getenv(
         "OPENROUTER_IMAGE_MODEL", "black-forest-labs/flux-1-schnell"))
     openrouter_vision_model: str = field(default_factory=lambda: os.getenv(
@@ -524,7 +545,7 @@ class OpportunityConfig:
             DEFAULT_SOURCE_ORDER)
         self.candidates_per_scene = _clamp(self.candidates_per_scene, 1, 10, 2)
         self.max_evaluations_per_scene = _clamp(
-            self.max_evaluations_per_scene, 1, 20, 6)
+            self.max_evaluations_per_scene, 1, 20, 4)
         self.vision_transient_max_failures = _clamp(
             self.vision_transient_max_failures, 1, 10, 3)
         self.generation_max_calls = _clamp(self.generation_max_calls, 0, 50, 0)
@@ -533,9 +554,9 @@ class OpportunityConfig:
         self.llm_max_calls = _clamp(self.llm_max_calls, 0, 20, 0)
         self.visual_search_max_calls = _clamp(
             self.visual_search_max_calls, 0, 200, 42)
-        self.vision_max_calls = _clamp(self.vision_max_calls, 0, 100, 42)
+        self.vision_max_calls = _clamp(self.vision_max_calls, 0, 100, 32)
         self.asset_download_max_calls = _clamp(
-            self.asset_download_max_calls, 0, 300, 42)
+            self.asset_download_max_calls, 0, 300, 32)
         for attr, default in (("vision_veto_threshold", 60.0),
                               ("vision_relevance_floor", 50.0),
                               ("vision_quality_floor", 40.0)):
@@ -544,7 +565,13 @@ class OpportunityConfig:
                     0.0, min(100.0, float(getattr(self, attr)))))
             except (TypeError, ValueError):
                 setattr(self, attr, default)
-        self.ollama_timeout = _clamp(self.ollama_timeout, 5, 900, 300)
+        self.ollama_timeout = _clamp(self.ollama_timeout, 5, 900, 240)
+        self.visual_time_budget_seconds = _clamp(
+            self.visual_time_budget_seconds, 0, 14400, 900)
+        self.vision_image_max_side = _clamp(
+            self.vision_image_max_side, 320, 1280, 640)
+        self.vision_seconds_per_eval_estimate = _clamp(
+            self.vision_seconds_per_eval_estimate, 1, 1800, 30)
         self.openrouter_timeout = _clamp(self.openrouter_timeout, 5, 600, 120)
         self.retention_days = _clamp(self.retention_days, 1, 30, 30)
         if not self.affiliate_by_country:
@@ -1195,6 +1222,7 @@ def parse_pexels(payload: Dict[str, Any], asset_type: str
                 "width": best.get("width") or item.get("width"),
                 "height": best.get("height") or item.get("height"),
                 "duration_seconds": item.get("duration"),
+                "tags_text": _clean(item.get("url"), 200),
                 "cost_estimated": 0.0, "attribution_required": False})
     else:
         for item in payload.get("photos") or []:
@@ -1209,7 +1237,9 @@ def parse_pexels(payload: Dict[str, Any], asset_type: str
                 "license_url": "https://www.pexels.com/license/",
                 "author": item.get("photographer"),
                 "width": item.get("width"), "height": item.get("height"),
-                "duration_seconds": None, "cost_estimated": 0.0,
+                "duration_seconds": None,
+                "tags_text": _clean(item.get("alt"), 300),
+                "cost_estimated": 0.0,
                 "attribution_required": False})
     return out
 
@@ -1238,6 +1268,7 @@ def parse_pixabay(payload: Dict[str, Any], asset_type: str
                 "author": item.get("user"),
                 "width": best.get("width"), "height": best.get("height"),
                 "duration_seconds": item.get("duration"),
+                "tags_text": _clean(item.get("tags"), 300),
                 "cost_estimated": 0.0, "attribution_required": False,
                 "is_ai_generated": bool(item.get("isAiGenerated"))})
         else:
@@ -1252,7 +1283,9 @@ def parse_pixabay(payload: Dict[str, Any], asset_type: str
                 "author": item.get("user"),
                 "width": item.get("imageWidth"),
                 "height": item.get("imageHeight"),
-                "duration_seconds": None, "cost_estimated": 0.0,
+                "duration_seconds": None,
+                "tags_text": _clean(item.get("tags"), 300),
+                "cost_estimated": 0.0,
                 "attribution_required": False,
                 "is_ai_generated": bool(item.get("isAiGenerated"))})
     return out
@@ -1280,6 +1313,10 @@ def parse_coverr(payload: Dict[str, Any], asset_type: str
             "author": item.get("author") or item.get("creator"),
             "width": item.get("width"), "height": item.get("height"),
             "duration_seconds": item.get("duration"),
+            "tags_text": _clean(
+                " ".join(str(t) for t in (item.get("tags") or [])
+                         if isinstance(t, str))
+                or item.get("title") or item.get("name"), 300),
             "cost_estimated": 0.0,
             # Tier gratuito da API credita Coverr: registramos a
             # atribuição como requerida p/ não descumprir por omissão.
@@ -1306,7 +1343,12 @@ def parse_openverse(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
             "author": item.get("creator"),
             "attribution": item.get("attribution"),
             "width": item.get("width"), "height": item.get("height"),
-            "duration_seconds": None, "cost_estimated": 0.0,
+            "duration_seconds": None,
+            "tags_text": _clean(
+                " ".join(str(t.get("name") or "") for t in
+                         (item.get("tags") or []) if isinstance(t, dict))
+                or item.get("title"), 300),
+            "cost_estimated": 0.0,
             "attribution_required": mapped in ATTRIBUTION_LICENSES,
             "license_verification": "conferir página de origem antes de "
                                     "publicar (Openverse não verifica)"})
@@ -1426,6 +1468,102 @@ def evaluation_below_floor(evaluation: Any, relevance_floor: float,
             and quality < quality_floor:
         return f"quality {quality} abaixo do piso {quality_floor}"
     return None
+
+
+_PREFILTER_STOPWORDS = {
+    "the", "and", "with", "for", "from", "into", "over", "under",
+    "close", "shot", "scene", "video", "image", "photo", "professional",
+    "youtube", "screen", "showing", "person", "people",
+}
+
+
+def _prefilter_tokens(text: Any) -> set:
+    return {t for t in re.findall(r"[a-z0-9]{3,}", _norm_text(text))
+            if t not in _PREFILTER_STOPWORDS}
+
+
+def prefilter_score(scene: Dict[str, Any],
+                    candidate: Dict[str, Any]) -> float:
+    """Score barato query×tags/metadados p/ ORDENAR candidatos antes
+    do llava (avaliação em CPU é o gargalo: ~minutos/candidato).
+    Nunca aprova sozinho: quem decide é a visão com pisos/vetos.
+    Orientação retrato p/ cena 16:9 e duração absurda pontuam baixo
+    o bastante p/ ir p/ o fim da fila, sem descarte silencioso de
+    candidato que a visão poderia aprovar com crop."""
+    query_tokens = _prefilter_tokens(
+        f"{scene.get('search_query') or ''} "
+        f"{scene.get('visual_description') or ''}")
+    tag_tokens = _prefilter_tokens(candidate.get("tags_text"))
+    score = 0.0
+    if query_tokens and tag_tokens:
+        score += 10.0 * len(query_tokens & tag_tokens) / len(query_tokens)
+    width, height = _num(candidate.get("width")), _num(candidate.get("height"))
+    if width and height:
+        ratio = width / height
+        if ratio >= 1.5:
+            score += 2.0
+        elif ratio < 1.0:
+            score -= 6.0  # retrato p/ 16:9: crop destrói composição
+        if width >= 1920:
+            score += 1.0
+    duration = candidate.get("duration_seconds")
+    if candidate.get("asset_type") == "video" and isinstance(
+            duration, (int, float)) and not isinstance(duration, bool):
+        if duration < 3 or duration > 120:
+            score -= 3.0
+    return round(score, 3)
+
+
+def scene_eval_key(scene: Dict[str, Any]) -> str:
+    """Chave da cena p/ cache de avaliação: query+descrição+narração
+    (o prompt de visão usa descrição E trecho narrado — narração
+    diferente é pergunta diferente e nunca reusa nota)."""
+    basis = (f"{_norm_text(scene.get('search_query'))}|"
+             f"{_norm_text(scene.get('visual_description'))}|"
+             f"{_norm_text(scene.get('narration_excerpt'))}")
+    return hashlib.sha256(basis.encode()).hexdigest()[:16]
+
+
+def revalidate_cached_evaluation(evaluation: Dict[str, Any],
+                                 threshold: float,
+                                 relevance_floor: float,
+                                 quality_floor: float) -> Dict[str, Any]:
+    """Reaplica limiar/pisos ATUAIS a uma avaliação em cache.
+
+    Sem isso, avaliação aprovada sob piso antigo continuava aprovada
+    depois de Derik subir o piso (review PR #22), e vetada só pelo
+    piso antigo continuava vetada com piso novo mais baixo. Veto duro
+    registrado é preservado; critérios são os já medidos (sem
+    regastar visão)."""
+    criteria = evaluation.get("criteria") or {}
+    if not criteria:
+        return dict(evaluation)
+    hard = [v for v in evaluation.get("veto_reasons") or []
+            if v in EVAL_HARD_VETO_FLAGS]
+    veto = list(hard)
+    relevance = criteria.get("relevance")
+    quality = criteria.get("quality")
+    if isinstance(relevance, (int, float)) and \
+            not isinstance(relevance, bool) and \
+            relevance < relevance_floor:
+        veto.append(f"relevance {relevance} abaixo do piso "
+                    f"{relevance_floor}")
+    if isinstance(quality, (int, float)) and \
+            not isinstance(quality, bool) and \
+            quality < quality_floor:
+        veto.append(f"quality {quality} abaixo do piso "
+                    f"{quality_floor}")
+    overall = evaluation.get("overall")
+    if isinstance(overall, (int, float)) and \
+            not isinstance(overall, bool) and overall < threshold:
+        veto.append(f"overall {overall} abaixo do limiar {threshold}")
+    out = dict(evaluation)
+    out["veto_reasons"] = veto
+    out["status"] = "vetoed" if veto else "approved"
+    out["threshold"] = threshold
+    out["relevance_floor"] = relevance_floor
+    out["quality_floor"] = quality_floor
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -1565,10 +1703,12 @@ class OllamaVisionEvaluator:
         self._http_post = http_post
         self._http_get = http_get
         self._health: Optional[Tuple[bool, str]] = None
+        self.health_latency_seconds: Optional[float] = None
 
     def health(self) -> Tuple[bool, str]:
         if self._health is not None:
             return self._health
+        started = time.monotonic()
         try:
             if self._http_get:
                 status, data = self._http_get(
@@ -1595,6 +1735,8 @@ class OllamaVisionEvaluator:
         except Exception as exc:  # sem Ollama: parcial honesto
             self._health = (False, f"ollama indisponível "
                                    f"({type(exc).__name__})")
+        self.health_latency_seconds = round(
+            time.monotonic() - started, 3)
         return self._health
 
     def __call__(self, scene: Dict[str, Any], candidate: Dict[str, Any],
@@ -1608,7 +1750,9 @@ class OllamaVisionEvaluator:
                    # keep_alive evita recarregar o modelo entre cenas
                    # (timeout de modelo frio); saída curta e estável.
                    "keep_alive": "10m",
-                   "options": {"temperature": 0, "num_predict": 300},
+                   # JSON de critérios é curto; num_predict alto só
+                   # faz o modelo gerar texto que ninguém lê em CPU.
+                   "options": {"temperature": 0, "num_predict": 160},
                    "images": [base64.b64encode(image_bytes).decode()]}
         if self._http_post:
             status, data = self._http_post(
@@ -1703,6 +1847,8 @@ class OpportunityEngine:
                  openrouter_vision_provider: Optional[VisionProvider] = None,
                  generation_provider: Optional[GenerationProvider] = None,
                  llm_provider: Optional[Callable[[str], str]] = None,
+                 progress: Optional[Callable[[str], None]] = None,
+                 monotonic: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep):
         self.store = store
         self.config = config or OpportunityConfig()
@@ -1712,6 +1858,8 @@ class OpportunityEngine:
         self._or_vision = openrouter_vision_provider
         self._generation = generation_provider
         self._llm = llm_provider
+        self._progress = progress
+        self._monotonic = monotonic
         self._sleep = sleep
         upgrade(store.engine)
         # Tabelas de leitura das sprints anteriores: nunca criadas aqui
@@ -1724,6 +1872,22 @@ class OpportunityEngine:
             except OperationalError as exc:
                 if "already exists" not in str(exc).lower():
                     raise
+
+    def _emit_progress(self, vision_state: Dict[str, Any],
+                       message: str) -> None:
+        """Linha curta de progresso (sem autor/comentário/segredo)."""
+        if self._progress is None:
+            return
+        started = vision_state.get("started_monotonic")
+        elapsed = (self._monotonic() - started) if started else 0.0
+        try:
+            self._progress(f"[+{elapsed:6.1f}s] {message}")
+        except Exception:
+            pass  # progresso nunca quebra a execução
+
+    def _time_budget_exceeded(self, vision_state: Dict[str, Any]) -> bool:
+        deadline = vision_state.get("deadline_monotonic")
+        return deadline is not None and self._monotonic() >= deadline
 
     # lock (mesmo padrão VCI/ACI: gvs_state, órfão após 30 min) ----------
     def _dispose_pool(self) -> None:
@@ -2177,6 +2341,8 @@ class OpportunityEngine:
         pending_evaluation e a cena parcial — asset não avaliado nunca
         é selecionado como profissional."""
         plan = candidate["visual_plan"]
+        vision_state["current_opportunity_fingerprint"] = \
+            candidate.get("input_fingerprint")
         search = self._search or default_search_transport(self.config)
         download = self._download or default_download_transport
         search_cache = vision_state.setdefault("search_cache", {})
@@ -2192,6 +2358,28 @@ class OpportunityEngine:
                 # Cena já resolvida com asset válido não regasta busca,
                 # download nem visão numa reexecução.
                 continue
+            if self._time_budget_exceeded(vision_state):
+                # Parada graciosa por relógio: progresso já resolvido
+                # persiste, cena pendente retoma na próxima execução
+                # sem regastar avaliação feita.
+                vision_state["time_budget_exceeded"] = True
+                if scene.get("resolution_status") != "resolved":
+                    scene["resolution_status"] = "partial_unresolved"
+                    scene["pending_reason"] = (
+                        "orçamento de tempo visual atingido "
+                        f"({self.config.visual_time_budget_seconds}s); "
+                        "retoma na próxima execução")
+                    any_partial = True
+                self._emit_progress(
+                    vision_state,
+                    f"cena {scene['index']} adiada: orçamento de "
+                    "tempo visual atingido")
+                continue
+            self._emit_progress(
+                vision_state,
+                f"{_clean(candidate.get('title_suggested'), 40)} · "
+                f"cena {scene['index']} ({scene.get('section')}): "
+                "buscando/avaliando candidatos")
             selected = None
             evaluations = 0
             # Motivo pendente é desta execução: o da run anterior
@@ -2230,6 +2418,19 @@ class OpportunityEngine:
                 evaluation = self._evaluate(
                     scene, entry, image_bytes, budget, vision_state)
                 entry["evaluation"] = evaluation
+                measured = vision_state.get("eval_seconds") or []
+                avg = (f" · média medida "
+                       f"{sum(measured) / len(measured):.0f}s/avaliação"
+                       if measured else "")
+                self._emit_progress(
+                    vision_state,
+                    f"cena {scene['index']} candidato "
+                    f"{entry.get('source')} avaliação {evaluations}/"
+                    f"{self.config.max_evaluations_per_scene}: "
+                    f"{evaluation.get('status')}"
+                    + (f" overall {evaluation.get('overall')}"
+                       if evaluation.get("overall") is not None
+                       else "") + avg)
                 if evaluation["status"] == "approved":
                     _accept(entry, image_bytes)
                     return True
@@ -2286,7 +2487,15 @@ class OpportunityEngine:
             if vision_ok:
                 for entry in scene_candidates:
                     if selected or stop_scene or evaluations >= \
-                            self.config.max_evaluations_per_scene:
+                            self.config.max_evaluations_per_scene or \
+                            self._time_budget_exceeded(vision_state):
+                        if self._time_budget_exceeded(vision_state):
+                            vision_state["time_budget_exceeded"] = True
+                            stop_scene = True
+                            scene["pending_reason"] = (
+                                "orçamento de tempo visual atingido "
+                                f"({self.config.visual_time_budget_seconds}"
+                                "s); retoma na próxima execução")
                         break
                     if entry.get("status") != "pending_evaluation":
                         continue
@@ -2336,6 +2545,18 @@ class OpportunityEngine:
                 for source in self.config.source_order:
                     if selected or stop_scene or evaluations >= \
                             self.config.max_evaluations_per_scene:
+                        break
+                    if self._time_budget_exceeded(vision_state):
+                        # Não buscar/gerar depois do deadline: a
+                        # parada é graciosa entre avaliações, mas
+                        # chamada nova após o limite é gasto fora do
+                        # orçamento que Derik aprovou.
+                        vision_state["time_budget_exceeded"] = True
+                        stop_scene = True
+                        scene["pending_reason"] = (
+                            "orçamento de tempo visual atingido "
+                            f"({self.config.visual_time_budget_seconds}"
+                            "s); retoma na próxima execução")
                         break
                     availability = self.config.source_available(source)
                     if not availability["available"]:
@@ -2440,11 +2661,27 @@ class OpportunityEngine:
                     # as 6 avaliações da cena e as outras nem são
                     # buscadas.
                     source_considered = 0
-                    for raw in raw_candidates[:search_per_page]:
+                    # Pré-filtro barato ordena antes de baixar/avaliar:
+                    # quem tem tags/dimensões aderentes à cena é
+                    # julgado primeiro; o llava decide, o pré-filtro
+                    # só evita gastar minutos nos óbvios errados.
+                    raw_candidates = sorted(
+                        raw_candidates,
+                        key=lambda c: -prefilter_score(scene, c)
+                        if isinstance(c, dict) else 0)
+                    for raw in raw_candidates:
                         if selected or stop_scene or evaluations >= \
                                 self.config.max_evaluations_per_scene or \
                                 source_considered >= \
-                                self.config.candidates_per_scene:
+                                self.config.candidates_per_scene or \
+                                self._time_budget_exceeded(vision_state):
+                            if self._time_budget_exceeded(vision_state):
+                                vision_state["time_budget_exceeded"] = True
+                                stop_scene = True
+                                scene["pending_reason"] = (
+                                    "orçamento de tempo visual atingido "
+                                    f"({self.config.visual_time_budget_seconds}"
+                                    "s); retoma na próxima execução")
                             break
                         cand = dict(raw)
                         # Transporte não reescreve a fonte: candidato de
@@ -2475,7 +2712,12 @@ class OpportunityEngine:
                             "license", "license_url", "author",
                             "attribution", "attribution_required",
                             "width", "height", "duration_seconds",
-                            "cost_estimated", "generation_model")}
+                            "tags_text", "cost_estimated",
+                            "generation_model")}
+                        entry["tags_text"] = _clean(
+                            entry.get("tags_text"), 300) or None
+                        entry["prefilter_score"] = prefilter_score(
+                            scene, cand)
                         if cand.get("local_path"):
                             entry["local_file"] = Path(
                                 str(cand["local_path"])).name
@@ -2572,6 +2814,11 @@ class OpportunityEngine:
                 scene["_selected_bytes"] = selected.get("_image_bytes")
                 scene.pop("pending_reason", None)
                 scene.pop("replacement_reason", None)
+                self._emit_progress(
+                    vision_state,
+                    f"cena {scene['index']} resolvida: "
+                    f"{selected.get('source')} "
+                    f"({selected.get('license')})")
             else:
                 scene["selected_asset"] = None
                 scene["resolution_status"] = "partial_unresolved"
@@ -2618,13 +2865,42 @@ class OpportunityEngine:
                     "pending_kind": "no_preview",
                     "reason": "sem preview/bytes para avaliar "
                               "(download indisponível ou teto)"}
+        # Cache de avaliação: mesmo asset (hash) + mesma cena
+        # (query+descrição) já julgado nesta ou em execução anterior
+        # não regasta minutos de llava. Cena diferente = chave
+        # diferente, nunca reusa nota de outra pergunta.
+        cache = vision_state.setdefault("eval_cache", {})
+        # Cache estrito: mesmo asset + mesma cena (query/descrição/
+        # narração) + mesma oportunidade + mesmo provedor/modelo.
+        # Nota de outra oportunidade/perfil/modelo nunca é reusada, e
+        # limiar/pisos atuais são reaplicados ao hit.
+        opp_fp = vision_state.get("current_opportunity_fingerprint")
+        scene_key = scene_eval_key(scene)
+        if cand.get("sha256"):
+            for kind, model in (
+                    ("vision_ollama", self.config.ollama_vision_model),
+                    ("vision_openrouter",
+                     self.config.openrouter_vision_model)):
+                if kind == "vision_openrouter" and \
+                        self.config.openrouter_vision_max_calls <= 0:
+                    continue
+                hit = cache.get((cand["sha256"], scene_key, opp_fp,
+                                 kind, model))
+                if hit is not None:
+                    cached = revalidate_cached_evaluation(
+                        hit, self.config.vision_veto_threshold,
+                        self.config.vision_relevance_floor,
+                        self.config.vision_quality_floor)
+                    cached["cached_evaluation"] = True
+                    return cached
         # Bytes que não são imagem válida nunca viram asset selecionado;
-        # a visão recebe cópia reduzida (896px), o original fica intacto
-        # p/ hash/pacote.
+        # a visão recebe cópia reduzida (default 640px), o original
+        # fica intacto p/ hash/pacote/produção.
         try:
             from cloud_hub.viral_content_intelligence import \
                 vision_image_bytes
-            vision_bytes = vision_image_bytes(image_bytes)
+            vision_bytes = vision_image_bytes(
+                image_bytes, max_side=self.config.vision_image_max_side)
         except Exception:
             return {"status": "pending_evaluation", "overall": None,
                     "criteria": {}, "veto_reasons": [],
@@ -2660,6 +2936,7 @@ class OpportunityEngine:
             if not budget.reserve(kind):
                 budget_blocked = True
                 continue
+            eval_started = self._monotonic()
             try:
                 raw = provider(scene, cand, vision_bytes)
             except Exception as exc:
@@ -2764,6 +3041,8 @@ class OpportunityEngine:
                 # Só avaliação válida (aprovada ou vetada) zera o
                 # contador de falhas consecutivas.
                 vision_state[f"{kind}_transient_failures"] = 0
+            vision_state.setdefault("eval_seconds", []).append(
+                round(self._monotonic() - eval_started, 3))
             result["provider"] = kind
             result["model"] = self.config.ollama_vision_model \
                 if kind == "vision_ollama" else \
@@ -2771,6 +3050,10 @@ class OpportunityEngine:
             result["evaluation_basis"] = \
                 "preview_frame" if cand.get("asset_type") == "video" \
                 else "image"
+            if result["status"] in ("approved", "vetoed") and \
+                    cand.get("sha256"):
+                cache[(cand["sha256"], scene_key, opp_fp, kind,
+                       result["model"])] = dict(result)
             return result
         return {"status": "pending_evaluation", "overall": None,
                 "criteria": {}, "veto_reasons": [],
@@ -3150,7 +3433,28 @@ class OpportunityEngine:
                         opp_opportunities.c.mode == mode)).mappings().all()}
         existing_fps = set(existing_by_fp)
         budget = CallBudget(self.config)
-        vision_state: Dict[str, Any] = {}
+        vision_state: Dict[str, Any] = {
+            "started_monotonic": self._monotonic()}
+        if self.config.visual_time_budget_seconds > 0:
+            vision_state["deadline_monotonic"] = (
+                vision_state["started_monotonic"]
+                + self.config.visual_time_budget_seconds)
+        # Cache de avaliação entre execuções: julgamentos já
+        # persistidos (mesmo hash + mesma cena) não regastam llava.
+        eval_cache: Dict[Any, Dict[str, Any]] = {}
+        for fp, existing in existing_by_fp.items():
+            plan = _loads(existing.get("visual_plan_json"), {})
+            for sc in plan.get("scenes") or []:
+                for entry in sc.get("candidates") or []:
+                    evaluation = entry.get("evaluation") or {}
+                    if entry.get("sha256") and evaluation.get(
+                            "status") in ("approved", "vetoed") and \
+                            evaluation.get("provider") and \
+                            evaluation.get("model"):
+                        eval_cache[(entry["sha256"], scene_eval_key(sc),
+                                    fp, evaluation["provider"],
+                                    evaluation["model"])] = evaluation
+        vision_state["eval_cache"] = eval_cache
         used_hashes = self._selected_hashes_elsewhere(None, mode, now)
         visual_reresolved = 0
         # Jobs visuais das top N, resolvidos em ROUND-ROBIN por cena
@@ -3248,17 +3552,62 @@ class OpportunityEngine:
         max_scene_index = max(
             (max(job["indexes"]) for job in visual_jobs if job["indexes"]),
             default=0)
-        for scene_index in range(1, max_scene_index + 1):
-            for job in visual_jobs:
-                if scene_index in job["indexes"]:
-                    self._resolve_visuals(
-                        job["cand"], budget, used_hashes, vision_state,
-                        only_unresolved=job["only_unresolved"],
-                        scene_indexes={scene_index})
+        # Plano + estimativa ANTES de gastar: cenas pendentes, tetos e
+        # tempo estimado (premissa configurável; a média medida durante
+        # a run aparece no progresso). Avisa se passar do orçamento.
+        pending_scenes = sum(len(job["indexes"]) for job in visual_jobs)
+        # ~1,5 avaliação/cena com pré-filtro ordenando candidatos.
+        est_evals = min(self.config.vision_max_calls,
+                        int(pending_scenes * 1.5 + 0.5))
+        est_seconds = est_evals * \
+            self.config.vision_seconds_per_eval_estimate
+        self._emit_progress(
+            vision_state,
+            f"plano visual: {len(visual_jobs)} oportunidade(s), "
+            f"{pending_scenes} cena(s) pendente(s), tetos busca "
+            f"{self.config.visual_search_max_calls}/visão "
+            f"{self.config.vision_max_calls}/download "
+            f"{self.config.asset_download_max_calls}, orçamento de "
+            f"tempo {self.config.visual_time_budget_seconds}s, "
+            f"estimativa ~{est_seconds}s "
+            f"({est_evals} avaliações × "
+            f"{self.config.vision_seconds_per_eval_estimate}s)")
+        if self.config.visual_time_budget_seconds > 0 and \
+                est_seconds > self.config.visual_time_budget_seconds:
+            self._emit_progress(
+                vision_state,
+                "aviso: estimativa passa do orçamento de tempo; a "
+                "execução para graciosamente no limite e a próxima "
+                "retoma sem regastar o já resolvido")
+        try:
+            for scene_index in range(1, max_scene_index + 1):
+                for job in visual_jobs:
+                    if scene_index in job["indexes"]:
+                        self._resolve_visuals(
+                            job["cand"], budget, used_hashes,
+                            vision_state,
+                            only_unresolved=job["only_unresolved"],
+                            scene_indexes={scene_index})
+        except KeyboardInterrupt:
+            # Ctrl+C não perde o progresso: persiste o resolvido até
+            # aqui como parcial honesto e a próxima execução retoma.
+            vision_state["interrupted"] = True
+            self._emit_progress(
+                vision_state,
+                "interrompido pelo operador; persistindo progresso "
+                "parcial para retomada")
         # Enriquecimento LLM opcional de títulos (teto 0 default), antes
         # do pacote manual p/ o pacote refletir o brief final.
         llm_status = "disabled"
-        if self.config.llm_max_calls > 0 and self._llm is not None:
+        if vision_state.get("interrupted"):
+            # Ctrl+C é ordem de parar: não chamar LLM depois dele
+            # (sonda review PR #22: 3 chamadas após a interrupção).
+            llm_status = "partial_interrupted" \
+                if self.config.llm_max_calls > 0 else "disabled"
+        elif vision_state.get("time_budget_exceeded") and \
+                self.config.llm_max_calls > 0:
+            llm_status = "partial_time_budget"
+        elif self.config.llm_max_calls > 0 and self._llm is not None:
             llm_status = "ok"
             for cand in candidates:
                 if cand["input_fingerprint"] in existing_fps:
@@ -3314,7 +3663,9 @@ class OpportunityEngine:
         partial_saved = [o for o in saved
                          if o.get("partial") and _relevant(o)]
         partial = bool(partial_saved) or bool(budget.exhausted) or \
-            llm_status.startswith("partial")
+            llm_status.startswith("partial") or \
+            bool(vision_state.get("time_budget_exceeded")) or \
+            bool(vision_state.get("interrupted"))
         partial_reason = None
         if partial:
             # Motivo por oportunidade (rank por score) + teto que
@@ -3353,6 +3704,14 @@ class OpportunityEngine:
                     for kind in sorted(budget.exhausted)))
             if llm_status.startswith("partial"):
                 parts.append(f"llm_status={llm_status}")
+            if vision_state.get("time_budget_exceeded"):
+                parts.append(
+                    "orçamento de tempo visual atingido "
+                    f"({self.config.visual_time_budget_seconds}s); "
+                    "rode de novo para retomar")
+            if vision_state.get("interrupted"):
+                parts.append("interrompido pelo operador; progresso "
+                             "persistido para retomada")
             vision_reason = "; ".join(
                 str(vision_state[k]) for k in (
                     "ollama_unavailable_reason",
@@ -3385,6 +3744,15 @@ class OpportunityEngine:
                 "opportunities_created": created,
                 "opportunities_reused": reused,
                 "visual_reresolved": visual_reresolved,
+                "visual_time_budget_seconds":
+                    self.config.visual_time_budget_seconds,
+                "visual_elapsed_seconds": round(
+                    self._monotonic()
+                    - vision_state.get("started_monotonic",
+                                       self._monotonic()), 1),
+                "time_budget_exceeded": bool(
+                    vision_state.get("time_budget_exceeded")),
+                "interrupted": bool(vision_state.get("interrupted")),
                 "partial_reason": partial_reason,
                 "opportunities": saved, "inputs": inputs,
                 "provider_calls": budget.summary(),
@@ -3750,7 +4118,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                              "resolvido (sem a flag, só cena parcial/"
                              "pendente é re-resolvida); respeita tetos, "
                              "não duplica e preserva decisão")
+    parser.add_argument("--visual-time-budget-seconds", type=int,
+                        default=None,
+                        help="orçamento de tempo da resolução visual "
+                             "(default 900; 0 = sem limite). Ao atingir, "
+                             "para graciosamente com parcial honesto e "
+                             "a próxima execução retoma")
+    parser.add_argument("--quiet", action="store_true",
+                        help="não imprimir linhas de progresso")
+    from cloud_hub.cli_output import add_output_arguments
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
+    from cloud_hub.cli_output import emit_result, validate_output_path
+    output_error = validate_output_path(args.output_file,
+                                        args.overwrite_output)
+    if output_error:
+        print(json.dumps({"status": "blocked", "error": output_error,
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
     config = OpportunityConfig()
     if args.package_dir:
         config.package_base = args.package_dir
@@ -3765,6 +4150,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.visual_resolve_top_n is not None:
         config.visual_resolve_top_n = _clamp(
             args.visual_resolve_top_n, 0, 12, 3)
+    if args.visual_time_budget_seconds is not None:
+        config.visual_time_budget_seconds = _clamp(
+            args.visual_time_budget_seconds, 0, 14400, 900)
     now = datetime.now(timezone.utc)
     try:
         if args.dry_run:
@@ -3777,14 +4165,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 store, config=config,
                 search_transport=fixture_search_transport,
                 download_transport=lambda url: fixture_preview_bytes(url),
-                vision_provider=fixture_vision_provider)
+                vision_provider=fixture_vision_provider,
+                progress=None if args.quiet else
+                (lambda line: print(line, file=sys.stderr, flush=True)))
             result: Any = service.generate(
                 args.profile, dry_run=True, now=now,
                 write_packages=not args.no_packages,
                 force_visual=args.force_visual)
         else:
             store = ScoutStore(_engine_from_env(args.db_url))
-            service = OpportunityEngine(store, config=config)
+            service = OpportunityEngine(
+                store, config=config,
+                progress=None if args.quiet else
+                (lambda line: print(line, file=sys.stderr, flush=True)))
             if args.purge_expired:
                 result = service.purge_expired(now)
             elif args.list:
@@ -3827,7 +4220,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"status": "blocked", "error": str(exc),
                           "shadow_mode": True}, ensure_ascii=False))
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    if not emit_result(result, args.output_file,
+                       args.overwrite_output):
+        return 2  # erro já no stderr e resultado completo no stdout
     return 0
 
 

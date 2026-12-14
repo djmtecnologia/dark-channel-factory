@@ -2679,7 +2679,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--panel-json", action="store_true")
     parser.add_argument("--purge-expired", action="store_true")
+    from cloud_hub.cli_output import add_output_arguments
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
+    from cloud_hub.cli_output import emit_result, validate_output_path
+    output_error = validate_output_path(args.output_file,
+                                        args.overwrite_output)
+    if output_error:
+        print(json.dumps({"status": "blocked", "error": output_error,
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
     config = AudienceConfig()
     if args.top_videos is not None:
         config.top_videos = _clamp(args.top_videos, 1, 10, 3)
@@ -2729,7 +2738,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"status": "blocked", "error": str(exc),
                           "shadow_mode": True}, ensure_ascii=False))
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    if not emit_result(result, args.output_file,
+                       args.overwrite_output):
+        return 2
     return 0
 
 

@@ -124,11 +124,11 @@ marcados `pending_resolution`.
 | `OPP_OPENROUTER_VISION_MAX_CALLS_PER_RUN` | **0** | visão paga desligada |
 | `OPP_LLM_MAX_CALLS_PER_RUN` | **0** | enriquecimento LLM de títulos desligado (brief é determinístico) |
 | `OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN` | 42 | buscas em fontes licenciadas gratuitas (2 fontes/cena em média p/ top 3 × 7 cenas) |
-| `OPP_VISION_MAX_CALLS_PER_RUN` | 42 | avaliações Ollama local (2/cena em média; health-check antes de consumir) |
-| `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 42 | downloads de preview p/ hash/avaliação (máx. 8 MB cada; só o preview que será avaliado) |
+| `OPP_VISION_MAX_CALLS_PER_RUN` | 32 | avaliações Ollama local (~1,5/cena com pré-filtro; health-check antes de consumir) |
+| `OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN` | 32 | downloads de preview p/ hash/avaliação (máx. 8 MB cada; só o preview que será avaliado) |
 | `OPP_VISUAL_RESOLVE_TOP_N` | 3 | oportunidades com resolução visual por execução |
 | `OPP_CANDIDATES_PER_SCENE` | 2 | candidatos por fonte/cena, avaliados um a um até aprovar |
-| `OPP_MAX_EVALUATIONS_PER_SCENE` | 6 | avaliações de visão por cena (cena difícil não consome o resto) |
+| `OPP_MAX_EVALUATIONS_PER_SCENE` | 4 | avaliações de visão por cena (cena difícil não consome o resto) |
 | `OPP_VISION_VETO_THRESHOLD` | 60 | overall mínimo p/ selecionar asset |
 | `OPP_VISION_RELEVANCE_FLOOR` | 50 | piso de relevância: abaixo veta mesmo com overall alto |
 | `OPP_VISION_QUALITY_FLOOR` | 40 | piso de qualidade: abaixo veta mesmo com overall alto |
@@ -273,3 +273,47 @@ indisponível, com motivo em `vision_unavailable_reason`,
 pendente sem preview volta para busca nova, e a busca pede resultados
 além dos candidatos já vistos na cena para o rerun não travar nos
 mesmos primeiros resultados.
+
+
+## Performance visual e saída em arquivo (fix 2026-12-14)
+
+Evidência real: a execução levou ~3h no notebook (llava sequencial em
+CPU, até 42 avaliações de minutos cada, imagem de 896px) e o JSON
+completo quebrou ao copiar do PowerShell. Correções:
+
+- `--output-file CAMINHO` (Opportunity, Scout, VCI e ACI): JSON
+  completo em UTF-8 no arquivo, resumo curto no console. Arquivo
+  existente nunca é sobrescrito sem `--overwrite-output` — a recusa
+  acontece antes de gastar tempo/quota. Sem a opção, JSON completo no
+  stdout como antes.
+- Progresso no stderr com tempo decorrido (plano + estimativa antes de
+  gastar, cena a cena, avaliação x/y e resultado); `--quiet` desliga.
+- Orçamento de tempo `OPP_VISUAL_TIME_BUDGET_SECONDS` (default 900s,
+  `--visual-time-budget-seconds`; 0 = sem limite): ao atingir, para
+  graciosamente com parcial honesto, persiste o resolvido e a próxima
+  execução retoma sem regastar cena resolvida/avaliação feita. Ctrl+C
+  também persiste o progresso parcial.
+- Pré-filtro barato ordena candidatos por tags/metadados da fonte
+  (Pixabay `tags`, Pexels `alt`, Coverr/Openverse título/tags),
+  orientação e resolução antes de baixar/avaliar; quem decide continua
+  sendo a visão com pisos/vetos.
+- Imagem de avaliação 640px (era 896px), `num_predict` 160, timeout
+  Ollama default 240s, avaliações/cena 6→4, tetos visão/download
+  42→32. Cache de avaliação por hash do asset + cena (query+descrição+
+  narração) + oportunidade + provedor/modelo, dentro e entre
+  execuções, com limiar/pisos atuais reaplicados ao hit; cena,
+  oportunidade ou modelo diferente nunca reusa nota. Falha ao
+  gravar `--output-file` imprime erro no stderr e o JSON completo
+  no stdout (resultado nunca se perde) e o CLI sai com código 2.
+- Estimativa do novo default, com premissas: 21 cenas × ~1,5
+  avaliação × 30s/avaliação (640px em CPU) ≈ 16 min no pior caso de
+  teto, limitada a 15 min pelo orçamento de tempo — sem promessa de
+  tempo no hardware específico; o plano impresso usa
+  `OPP_VISION_SECONDS_PER_EVAL_ESTIMATE` (default 30).
+
+Comando recomendado:
+
+```powershell
+ollama run llava "Responda apenas: ok"
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --output-file resultado-opportunity.txt
+```
