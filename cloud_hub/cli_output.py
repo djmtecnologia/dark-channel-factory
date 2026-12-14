@@ -148,6 +148,31 @@ def summarize_result(result: Any, output_path: str) -> List[str]:
                     f"#{rank} score {opp.get('score')} "
                     f"cenas resolvidas {resolved}/{len(scenes)} "
                     f"status {opp.get('status')}")
+    # Produção piloto: título/status/job/QC no resumo curto.
+    if result.get("pilot_version"):
+        if result.get("title_final"):
+            lines.append(f"título final: {result['title_final']}")
+        if result.get("video_job_id"):
+            lines.append(f"VideoJob: {result['video_job_id']} "
+                         f"db={result.get('db_status')} "
+                         f"review={result.get('review_status')}")
+        if result.get("scenes_resolved") is not None:
+            lines.append(
+                f"cenas licenciadas {result['scenes_resolved']}/"
+                f"{result.get('scenes_total')} · afiliado "
+                f"{(result.get('affiliate') or {}).get('status')} · "
+                f"thumbnail "
+                f"{(result.get('thumbnail') or {}).get('status')}")
+        render = result.get("render") or {}
+        if render.get("estimated_range_minutes"):
+            lo, hi = render["estimated_range_minutes"]
+            lines.append(f"render estimado: ~{lo}-{hi} min "
+                         "(1080p30 local; sem publicar)")
+        if result.get("qc_report_path"):
+            lines.append(f"relatório QC: {result['qc_report_path']}")
+        if result.get("video_path"):
+            lines.append(f"vídeo: {result['video_path']}")
+        lines.append("upload/publicação: desligados neste caminho")
     calls = result.get("provider_calls")
     if isinstance(calls, dict) and isinstance(calls.get("used"), dict):
         used = {k: v for k, v in calls["used"].items() if v}

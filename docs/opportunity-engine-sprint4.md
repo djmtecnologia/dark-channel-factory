@@ -414,3 +414,13 @@ python -m cloud_hub.opportunity_engine --profile us_aibusinessus --approve-rank 
   decisão já registrada exige `--change-decision`; aprovar com
   cenas sem asset exige `--allow-partial-scenes`; decisão/título
   não mudam após o vencimento da retenção.
+
+## Produção piloto (sprint seguinte, sem publicar)
+
+A oportunidade aprovada avança pelo comando explícito
+`--produce-approved-rank N` (dry-run = plano somente-leitura):
+VideoJob idempotente, roteiro do brief/demanda, 7 cenas licenciadas,
+render local existente 1080p30 + Quality Gate, terminando em
+`AWAITING_APPROVAL` p/ revisão de Derik. Upload/publicação
+desligados por construção. Detalhes em
+`docs/opportunity-production-pilot.md`.
