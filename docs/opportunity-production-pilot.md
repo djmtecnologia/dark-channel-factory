@@ -41,10 +41,15 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
 - Idempotente: `VideoJob.idempotency_key = opp-pilot:<id>`. Repetir
   não duplica job, não regasta roteiro (cache no `script_data`), não
   rebaixa cena materializada (cache em
-  `<pacote>/production/assets/` com SHA256) e job já em
-  `AWAITING_APPROVAL` é no-op sem `--force-render`.
+  `<pacote>/production/assets/` com SHA256, vinculado ao asset
+  selecionado) e job já em `AWAITING_APPROVAL` é no-op sem
+  `--force-render`, preservando o relatório anterior. Execução
+  concorrente do mesmo piloto é recusada (claim atômico
+  `PROCESSING`); travado há mais de 4h, retoma.
 - `--dry-run` de produção lê o banco real em modo plano: não cria
-  job, não baixa asset, não chama LLM/render, quota/custo 0.
+  job/tabela, não baixa asset, não chama LLM/render, quota/custo 0.
+  Reexecutar com o mesmo `--output-file` exige `--overwrite-output`
+  (a opção 13 do .bat já passa).
 - Roteiro hook/desenvolvimento/prova/CTA do brief/demanda: LLM local
   estruturado (Ollama `qwen2.5:3b`, teto do comando explícito,
   schema→json→text) validado (sem promessa garantida, sem link
@@ -55,8 +60,10 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
 - Cenas: somente os assets licenciados selecionados (proveniência,
   licença e SHA256 no job e no relatório; dedup SHA256 entre cenas).
   Download só da `download_url` registrada em host de fonte
-  licenciada, com fallback p/ o preview licenciado do pacote
-  conferindo o SHA256. O render piloto usa o arquivo local: **não**
+  licenciada (redirect validado salto a salto, anti-SSRF), com
+  fallback p/ o preview licenciado do pacote só conferindo o
+  SHA256 dos bytes avaliados. Cena licenciada ausente no render
+  aborta sem substituto; SFX/TTS pago (ElevenLabs) não entram. O render piloto usa o arquivo local: **não**
   busca b-roll novo, não gera hook externo, não injeta cena de
   quiz/CTA/inscrição.
 - Thumbnail: variante A/B/C aprovada por Derik no pacote VCI é usada;

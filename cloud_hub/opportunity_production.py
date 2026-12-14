@@ -53,10 +53,10 @@ import os
 import re
 import shutil
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -345,6 +345,10 @@ def validate_script(script: Any, scenes: Sequence[Dict[str, Any]], *,
             reasons.append("cena do roteiro inválida")
             continue
         narration = str(item.get("narration") or "").strip()
+        if item.get("index") != expected.get("index"):
+            reasons.append(
+                f"cena {expected.get('index')}: índice divergente "
+                f"({item.get('index')!r}); narração não casa com a cena")
         if item.get("section") != expected.get("section"):
             reasons.append(
                 f"cena {expected.get('index')}: seção divergente")
@@ -352,7 +356,9 @@ def validate_script(script: Any, scenes: Sequence[Dict[str, Any]], *,
             reasons.append(
                 f"cena {expected.get('index')}: narração curta demais")
         if "http://" in narration or "https://" in narration \
-                or "<" in narration:
+                or "<" in narration or re.search(
+                    r"(?i)\b(www\.|[a-z0-9-]+\.(com|net|org|io|co|"
+                    r"shop|link|ly)/)", narration):
             reasons.append(
                 f"cena {expected.get('index')}: link/HTML na narração")
         total_words += _words(narration)
@@ -361,9 +367,15 @@ def validate_script(script: Any, scenes: Sequence[Dict[str, Any]], *,
     # Promessa garantida: reusa o detector dos títulos; negação
     # explícita ("no income promise") não é promessa.
     for sentence in re.split(r"(?<=[.!?])\s+", text):
-        if _guarantee_reason(sentence) and not re.search(
-                r"(?i)\b(no|not|never|nothing|without)\b[^.]{0,40}"
-                r"(guarantee|promise|income|rich)", sentence):
+        # Disclaimer só isenta sem valor/verbo de ganho na frase:
+        # "No, you are guaranteed $5000" e "not only guaranteed..."
+        # são promessa disfarçada, não negação.
+        disclaimer = re.search(
+            r"(?i)\b(no|not|never|nothing|without)\b[^.]{0,30}"
+            r"\b(guarantee[ds]?|promise[ds]?)\b", sentence) and not \
+            re.search(r"(?i)not only|\$|\b(earn|make|get)\b[^.]{0,30}"
+                      r"(money|income|rich|\d)", sentence)
+        if _guarantee_reason(sentence) and not disclaimer:
             reasons.append("promessa garantida de renda/resultado")
             break
     if not re.search(r"(?i)\bAI\b|artificial intelligence", text):
@@ -941,6 +953,49 @@ class OpportunityProduction:
             session.expunge(job)
             return job, True
 
+    def _claim_job(self, job_id, *, force_render: bool,
+                   now: datetime) -> str:
+        """Claim atômico anti-corrida: duas execuções do mesmo piloto
+        não renderizam/baixam em dobro nem sobrescrevem a saída uma
+        da outra. Retorna claimed|awaiting|busy. PROCESSING travado
+        (>4h sem update, ex.: crash) é retomável via CAS no
+        fencing_token."""
+        from sqlalchemy import update as sa_update
+        from cloud_hub.models import VideoJob
+        table = VideoJob.__table__
+        allowed = table.c.status.notin_(
+            ("PROCESSING", DB_STATUS_AWAITING))
+        if force_render:
+            allowed = table.c.status != "PROCESSING"
+        with self.store.engine.begin() as conn:
+            result = conn.execute(sa_update(table).where(
+                table.c.id == job_id, allowed).values(
+                status="PROCESSING", updated_at=now,
+                fencing_token=table.c.fencing_token + 1))
+            if result.rowcount == 1:
+                return "claimed"
+            row = conn.execute(select(table).where(
+                table.c.id == job_id)).mappings().first()
+            if row is None:
+                raise OpportunityBlocked(f"VideoJob sumiu: {job_id}")
+            if row.get("status") == DB_STATUS_AWAITING \
+                    and not force_render:
+                return "awaiting"
+            updated = _aware(row.get("updated_at"))
+            if row.get("status") == "PROCESSING" and updated \
+                    and now - updated > timedelta(hours=4):
+                # CAS no fencing_token lido: só um retomador vence.
+                result = conn.execute(sa_update(table).where(
+                    table.c.id == job_id,
+                    table.c.status == "PROCESSING",
+                    table.c.fencing_token == (
+                        row.get("fencing_token") or 0)
+                ).values(status="PROCESSING", updated_at=now,
+                         fencing_token=table.c.fencing_token + 1))
+                if result.rowcount == 1:
+                    return "claimed"
+            return "busy"
+
     def _update_job(self, job_id, **values) -> None:
         from cloud_hub.models import VideoJob
         from sqlmodel import Session
@@ -1045,29 +1100,72 @@ class OpportunityProduction:
                         "llm_errors": errors}
 
     # -- assets licenciados ----------------------------------------------
-    def _download_asset(self, url: str, asset_type: str) -> bytes:
-        parsed = urlparse(url)
+    @staticmethod
+    def _asset_url_allowed(url: str) -> bool:
+        parsed = urlparse(url or "")
         host = (parsed.hostname or "").lower()
-        if parsed.scheme != "https" or host not in PREVIEW_ALLOWED_HOSTS:
+        try:
+            port = parsed.port
+        except ValueError:
+            return False
+        return (parsed.scheme == "https"
+                and host in PREVIEW_ALLOWED_HOSTS
+                and not parsed.username and not parsed.password
+                and port in (None, 443))
+
+    def _download_asset(self, url: str, asset_type: str) -> bytes:
+        # Anti-SSRF igual ao preview da Sprint 4: allowlist + https +
+        # sem credencial/porta estranha, redirect validado salto a
+        # salto (requests seguiria p/ host arbitrário/interno), teto
+        # de bytes e content-type de mídia.
+        if not self._asset_url_allowed(url):
+            host = (urlparse(url or "").hostname or "").lower()
             raise OpportunityBlocked(
                 f"download de asset fora da allowlist de fontes "
                 f"licenciadas: {host or '(sem host)'}")
+        cap = MAX_ASSET_BYTES.get(asset_type, MAX_ASSET_BYTES["image"])
         if self._download is not None:
             data = self._download(url)
         else:
             import requests
-            resp = requests.get(url, timeout=120, stream=True)
-            resp.raise_for_status()
-            chunks, total = [], 0
-            cap = MAX_ASSET_BYTES.get(asset_type, MAX_ASSET_BYTES["image"])
-            for chunk in resp.iter_content(1024 * 256):
-                total += len(chunk)
-                if total > cap:
+            current = url
+            data = None
+            for _hop in range(4):
+                if not self._asset_url_allowed(current):
                     raise OpportunityBlocked(
-                        f"asset acima do teto de {cap} bytes")
-                chunks.append(chunk)
-            data = b"".join(chunks)
-        cap = MAX_ASSET_BYTES.get(asset_type, MAX_ASSET_BYTES["image"])
+                        "redirect de asset p/ host fora da allowlist "
+                        "de fontes licenciadas; recusado")
+                resp = requests.get(current, timeout=120, stream=True,
+                                    allow_redirects=False)
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("Location") or ""
+                    resp.close()
+                    if not location:
+                        raise OpportunityBlocked(
+                            "redirect de asset sem destino")
+                    current = urljoin(current, location)
+                    continue
+                resp.raise_for_status()
+                content_type = (resp.headers.get("Content-Type")
+                                or "").lower()
+                if not content_type.startswith(
+                        ("image/", "video/", "application/octet-stream")):
+                    resp.close()
+                    raise OpportunityBlocked(
+                        "asset sem content-type de mídia "
+                        f"({content_type[:40]})")
+                chunks, total = [], 0
+                for chunk in resp.iter_content(1024 * 256):
+                    total += len(chunk)
+                    if total > cap:
+                        resp.close()
+                        raise OpportunityBlocked(
+                            f"asset acima do teto de {cap} bytes")
+                    chunks.append(chunk)
+                data = b"".join(chunks)
+                break
+            if data is None:
+                raise OpportunityBlocked("asset com redirects demais")
         if not data or len(data) > cap:
             raise OpportunityBlocked(
                 "asset baixado vazio ou acima do teto de bytes")
@@ -1078,6 +1176,9 @@ class OpportunityProduction:
                             production_dir: Path
                             ) -> List[Dict[str, Any]]:
         assets_dir = production_dir / "assets"
+        if assets_dir.is_symlink() or production_dir.is_symlink():
+            raise OpportunityBlocked(
+                "diretório de assets/produção é symlink; recusado")
         assets_dir.mkdir(parents=True, exist_ok=True)
         package_dir = Path(opp.get("package_dir") or "")
         materialized = []
@@ -1092,8 +1193,19 @@ class OpportunityProduction:
             local_path = None
             origin = None
             if record.get("file"):
-                candidate = assets_dir / str(record["file"])
-                if candidate.is_file() and not candidate.is_symlink() \
+                # Cache só vale p/ O MESMO asset selecionado (revisão
+                # da oportunidade não reusa cena antiga com a licença
+                # nova no relatório) e só dentro de assets/ (sidecar
+                # adulterado não aponta p/ arquivo arbitrário).
+                name = str(record["file"])
+                candidate = assets_dir / name
+                if Path(name).name == name and \
+                        record.get("selected_sha256") == \
+                        asset.get("sha256") and \
+                        record.get("source_asset_id") == \
+                        asset.get("source_asset_id") and \
+                        candidate.is_file() \
+                        and not candidate.is_symlink() \
                         and record.get("downloaded_sha256") == \
                         _sha256_file(candidate):
                     local_path, origin = candidate, "cache"
@@ -1122,11 +1234,25 @@ class OpportunityProduction:
                     preview = package_dir / "assets" / \
                         f"scene_{index:02d}.jpg"
                     if preview.is_file() and not preview.is_symlink():
+                        # Preview só entra conferindo o SHA256 dos
+                        # bytes avaliados; hash_basis=source_id não
+                        # comprova o arquivo (poderia ser qualquer
+                        # imagem com a proveniência do selecionado).
+                        if asset.get("hash_basis") not in (
+                                "bytes", "preview_bytes"):
+                            raise OpportunityBlocked(
+                                f"cena {index}: preview sem SHA256 de "
+                                "bytes p/ conferir; produção recusada "
+                                "sem substituir a cena licenciada")
+                        if preview.stat().st_size > \
+                                MAX_ASSET_BYTES["image"]:
+                            raise OpportunityBlocked(
+                                f"cena {index}: preview acima do teto "
+                                "de bytes; produção recusada")
                         data = preview.read_bytes()
                         origin = "package_preview"
                         asset_type = "image"
-                        if asset.get("hash_basis") == "bytes" and \
-                                _sha256_bytes(data) != asset.get("sha256"):
+                        if _sha256_bytes(data) != asset.get("sha256"):
                             raise OpportunityBlocked(
                                 f"cena {index}: preview do pacote não "
                                 "confere com o SHA256 selecionado; "
@@ -1151,7 +1277,13 @@ class OpportunityProduction:
                 os.replace(tmp, local_path)
                 record = {"file": local_path.name,
                           "downloaded_sha256": _sha256_bytes(data),
+                          "selected_sha256": asset.get("sha256"),
+                          "source_asset_id":
+                              asset.get("source_asset_id"),
                           "origin": origin}
+                if sidecar.is_symlink():
+                    raise OpportunityBlocked(
+                        f"cena {index}: sidecar é symlink; recusado")
                 sidecar.write_text(json.dumps(
                     record, ensure_ascii=False, indent=2),
                     encoding="utf-8")
@@ -1183,10 +1315,16 @@ class OpportunityProduction:
                    production_dir: Path) -> Dict[str, Any]:
         plan = self._thumbnail_plan(opp)
         thumb_dir = production_dir / "thumbnail"
+        if thumb_dir.is_symlink() or production_dir.is_symlink():
+            raise OpportunityBlocked(
+                "diretório de thumbnail/produção é symlink; recusado")
         thumb_dir.mkdir(parents=True, exist_ok=True)
         if plan["status"] == "approved" and plan.get("variant_file"):
             selected = thumb_dir / \
                 f"variante_{plan['approved_variant']}_aprovada.jpg"
+            if selected.is_symlink():
+                raise OpportunityBlocked(
+                    "destino da thumbnail aprovada é symlink; recusado")
             shutil.copy2(plan["variant_file"], selected)
             return {"status": "approved",
                     "approved_variant": plan["approved_variant"],
@@ -1200,6 +1338,9 @@ class OpportunityProduction:
                      (".jpg", ".jpeg", ".png", ".webp"))]
         text = _clean(brief.get("thumbnail_text"), 40).upper() \
             or "REAL COST"
+        if _guarantee_reason(text) or "http" in text.lower() \
+                or "www." in text.lower():
+            text = "REAL COST"  # thumbnail não promete nem linka
         accents = [(255, 210, 0), (0, 229, 255), (255, 92, 92)]
         variants = []
         for i, letter in enumerate("ABC"):
@@ -1237,6 +1378,10 @@ class OpportunityProduction:
                           stroke_fill=(0, 0, 0))
                 y += 120
             path = thumb_dir / f"variante_{letter}.jpg"
+            if path.is_symlink():
+                raise OpportunityBlocked(
+                    "destino de variante de thumbnail é symlink; "
+                    "recusado")
             image.save(path, "JPEG", quality=92)
             variants.append({"variant": letter, "path": str(path),
                              "text": text,
@@ -1248,6 +1393,9 @@ class OpportunityProduction:
                             "nenhuma copia a thumbnail de referência; "
                             "escolha de Derik pendente, render não "
                             "bloqueado"}
+        if (thumb_dir / "manifest.json").is_symlink():
+            raise OpportunityBlocked(
+                "manifest de thumbnail é symlink; recusado")
         (thumb_dir / "manifest.json").write_text(json.dumps(
             manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         # Variante A provisória só p/ o ValidatorAgent existente
@@ -1263,6 +1411,9 @@ class OpportunityProduction:
         if not affiliate.get("url"):
             return {"status": "affiliate_pending", "path": None}
         path = production_dir / "affiliate_qr.png"
+        if path.is_symlink():
+            return {"status": "qr_pending", "path": None,
+                    "note": "destino do QR é symlink; QR recusado"}
         writer = self._qr_writer
         if writer is None:
             def writer(url: str, target: Path) -> bool:
@@ -1378,19 +1529,48 @@ class OpportunityProduction:
                 f"título do job existente ({job.topic!r}) difere do "
                 f"título final atual ({title!r}); job idempotente "
                 "preservado sem duplicar")
-        if job.status == DB_STATUS_AWAITING and not force_render:
-            result = self._result(
+        claim = self._claim_job(job_id, force_render=force_render,
+                                now=now)
+        if claim == "awaiting":
+            # No-op idempotente NÃO sobrescreve production-report/
+            # metadata da produção anterior com um resumo vazio.
+            return self._result(
                 opp, resolved_rank, job_id, DB_STATUS_AWAITING,
                 "awaiting_derik_review", affiliate,
                 plan["thumbnail"], {"source": "cached_job",
                                     "llm_calls_used": 0, "cached": True},
                 [], production_dir, warnings + [
                     "job já estava AWAITING_APPROVAL; no-op "
-                    "idempotente (use --force-render p/ renderizar "
-                    "de novo sem duplicar job)"],
-                created=False, idempotent=True)
-            self._write_report(production_dir, result)
-            return result
+                    "idempotente, relatório anterior preservado "
+                    "(use --force-render p/ renderizar de novo sem "
+                    "duplicar job)"],
+                created=False, idempotent=True,
+                partial_scenes=plan["partial"])
+        if claim == "busy":
+            raise OpportunityBlocked(
+                "piloto já está em produção (job PROCESSING) em "
+                "outra execução; nada duplicado — aguarde terminar "
+                "ou, se travou há mais de 4h, rode de novo p/ retomar")
+        try:
+            return self._produce_claimed(
+                opp, resolved_rank, job, job_id, created, warnings,
+                brief, scenes, title, affiliate, language_code,
+                profile, production_dir, job_only=job_only)
+        except Exception:
+            # Falha/budget não deixa o job preso em PROCESSING:
+            # volta p/ QUEUED retomável sem regastar cache.
+            try:
+                self._update_job(job_id, status="QUEUED")
+            except Exception:
+                pass
+            raise
+
+    def _produce_claimed(self, opp, resolved_rank, job, job_id,
+                         created, warnings, brief, scenes, title,
+                         affiliate, language_code, profile,
+                         production_dir, *, job_only):
+        # Job já claimado (PROCESSING) pelo chamador; os retornos
+        # job_only/budget devolvem p/ QUEUED explicitamente.
         cached_script = (job.script_data or {}).get("script")
         script, script_info = self._build_script(
             opp, brief, scenes, title, affiliate, language_code,
@@ -1443,12 +1623,13 @@ class OpportunityProduction:
             "affiliate_url_present": bool(affiliate.get("url")),
             "upload_enabled": False}
         self._update_job(
-            job_id, status="QUEUED", topic=job.topic or title,
+            job_id, status="PROCESSING", topic=job.topic or title,
             script_data=script_data,
             thumbnail_data={k: v for k, v in thumbnail.items()},
             injected_affiliate_url=affiliate.get("url"),
             error_message=None)
         if job_only:
+            self._update_job(job_id, status="QUEUED")
             result = self._result(
                 opp, resolved_rank, job_id, "QUEUED", "job_created",
                 affiliate, thumbnail, script_info, materialized,
@@ -1457,6 +1638,7 @@ class OpportunityProduction:
             self._write_report(production_dir, result)
             return result
         if self._budget_exceeded():
+            self._update_job(job_id, status="QUEUED")
             result = self._result(
                 opp, resolved_rank, job_id, "QUEUED",
                 "partial_time_budget", affiliate, thumbnail,
@@ -1534,7 +1716,8 @@ class OpportunityProduction:
     def _result(self, opp, rank, job_id, db_status, status, affiliate,
                 thumbnail, script_info, materialized, production_dir,
                 warnings, *, created, idempotent=False, qr=None,
-                description=None, tags=None, render_outcome=None
+                description=None, tags=None, render_outcome=None,
+                partial_scenes=None
                 ) -> Dict[str, Any]:
         render_outcome = render_outcome or {}
         return {
@@ -1547,9 +1730,11 @@ class OpportunityProduction:
             "idempotent": idempotent,
             "idempotency_key": f"opp-pilot:{opp['id']}",
             "db_status": db_status, "review_status": REVIEW_STATUS,
-            "partial_scenes": len(materialized) < len(
-                (opp.get("visual_plan") or {}).get("scenes") or [])
-            if materialized else False,
+            "partial_scenes": partial_scenes if partial_scenes
+            is not None else (
+                len(materialized) < len(
+                    (opp.get("visual_plan") or {}).get("scenes") or [])
+                if materialized else False),
             "scenes": materialized,
             "script": script_info,
             "thumbnail": thumbnail,
@@ -1592,7 +1777,14 @@ class OpportunityProduction:
     @staticmethod
     def _write_report(production_dir: Path,
                       result: Dict[str, Any]) -> None:
+        if production_dir.is_symlink():
+            raise OpportunityBlocked(
+                "diretório de produção é symlink; escrita recusada")
         production_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("production-report.json", "metadata.txt"):
+            if (production_dir / name).is_symlink():
+                raise OpportunityBlocked(
+                    f"{name} é symlink; escrita recusada")
         (production_dir / "production-report.json").write_text(
             json.dumps(result, ensure_ascii=False, indent=2,
                        default=str), encoding="utf-8")

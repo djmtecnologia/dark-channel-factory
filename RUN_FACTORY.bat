@@ -127,13 +127,13 @@ goto start
 
 :op13
 echo [PILOTO] Oportunidade aprovada rank 1 - primeiro o plano (dry-run, sem gasto)...
-python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt --overwrite-output
 echo.
 echo Plano gravado em resultado-piloto-plano.txt
 set /p confirma="Produzir o piloto agora? Render local 1080p, SEM publicar (S/N): "
 if /i not "%confirma%"=="S" goto start
 echo [PILOTO] Produzindo (estimativa no plano; termina em AWAITING_APPROVAL p/ sua revisao)...
-python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --output-file resultado-piloto.txt
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --output-file resultado-piloto.txt --overwrite-output
 echo Resultado gravado em resultado-piloto.txt
 pause
 goto start

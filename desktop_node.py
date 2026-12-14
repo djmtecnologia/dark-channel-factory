@@ -480,6 +480,12 @@ def generate_voice_master(text, output_path, voice=VOICE_DEFAULT, language="en-U
     text = re.sub(r'\s+', ' ', text).strip()
 
     engine = os.getenv("TTS_ENGINE", "edge").lower()
+    if isinstance(job_data, dict) and job_data.get("opportunity_pilot") \
+            and engine == "elevenlabs":
+        # Piloto aprovado é custo 0: TTS pago nunca entra sem teto/
+        # aprovação explícita, mesmo com TTS_ENGINE=elevenlabs no .env.
+        print("🎙️ [PILOTO] ElevenLabs (pago) desligado neste caminho; usando Edge-TTS.")
+        engine = "edge"
     print(f"🎙️ [TTS] Iniciando síntese de áudio. Motor configurado: '{engine}'")
 
     abort_ev = job_data.get("_abort_event") if isinstance(job_data, dict) else None
@@ -2010,8 +2016,11 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     # Piloto de oportunidade aprovada pede 1920x1080 (padrão
     # profissional da Sprint 4); default legado segue 1280x720.
     # Whitelist fechada: job_data não inventa resolução qualquer.
-    _req_w = int((job_data or {}).get("render_width") or 0)
-    _req_h = int((job_data or {}).get("render_height") or 0)
+    try:
+        _req_w = int((job_data or {}).get("render_width") or 0)
+        _req_h = int((job_data or {}).get("render_height") or 0)
+    except (TypeError, ValueError):
+        _req_w = _req_h = 0  # legado/malformado: default 720p
     if is_short:
         res = "720x1280"
         w, h = (720, 1280)
@@ -2539,9 +2548,13 @@ def render_video(job_data):
         is_pilot = bool(job_data.get("opportunity_pilot")
                         or script_obj.get("opportunity_pilot"))
         if is_pilot:
-            scenes_list = [dict(sc) for sc in script_obj.get("scenes", [])
+            _all_scenes = script_obj.get("scenes", [])
+            scenes_list = [dict(sc) for sc in _all_scenes
                            if isinstance(sc, dict)
                            and sc.get("local_asset_path")]
+            if len(scenes_list) != len(_all_scenes):
+                print("❌ [PILOTO] Cena sem asset licenciado local no job; render recusado sem descartar cena em silêncio.")
+                return False
             if not scenes_list:
                 print("❌ [PILOTO] Nenhuma cena licenciada local no job; render recusado sem buscar substituto.")
                 return False
@@ -2764,7 +2777,9 @@ def render_video(job_data):
         sfx_paths = [a[1] for a in downloaded_assets_list]
         
         # Injeção Inteligente de SFX de fallback para silêncios pós-transições
-        for idx in range(len(sfx_paths)):
+        # Piloto: sem SFX buscado fora (Freesound, licença/proveniência
+        # não registrada) — só narração + cenas licenciadas.
+        for idx in range(len(sfx_paths) if not is_pilot else 0):
             if sfx_paths[idx] is None:
                 # Se ainda for None por algum motivo ou se for uma transição importante
                 scene_text = str(scenes_list[idx].get("narration") or "").lower()
@@ -2827,6 +2842,11 @@ def render_video(job_data):
                 except Exception:
                     return None
 
+            if not p and is_pilot:
+                # Asset licenciado sumiu: aborta. Background animado
+                # seria cena substituta sem licença/proveniência.
+                print(f"❌ [PILOTO] Cena {i}: asset licenciado ausente; render abortado sem substituto.")
+                return False
             if not p:
                 print(f"🚨 [CENA {i}] B-roll não encontrado. Gerando background animado...")
                 p = _make_animated_fallback(scene_dur, i)
@@ -3097,6 +3117,8 @@ def render_video(job_data):
         if not validator.execute_quality_control():
             print("❌ [Worker] Vídeo REPROVADO no controle de qualidade. Abortando upload.")
             try:
+                if is_pilot:
+                    raise RuntimeError("piloto local: sem report-status externo")
                 worker_id_env = os.getenv("WORKER_ID") or os.getenv("COMPUTERNAME", "local-worker-01")
                 worker_tok_env = os.getenv("WORKER_AUTH_TOKEN", "")
                 headers = {"X-Worker-ID": worker_id_env}

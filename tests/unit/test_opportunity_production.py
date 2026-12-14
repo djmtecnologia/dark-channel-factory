@@ -491,3 +491,173 @@ def test_cli_dry_run_and_job_only_with_output_file(tmp_path, monkeypatch):
     assert opp_main(["--produce-approved-rank", "1", "--list"]) == 2
     assert opp_main(["--job-only"]) == 2
     assert opp_main(["--produce-approved-rank", "0"]) == 2
+
+
+# ------------------------------------------------- review adversarial
+def test_download_redirect_ssrf_and_bad_url_refused(tmp_path,
+                                                      monkeypatch):
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    for bad in ("https://images.pexels.com:8443/x.jpg",
+                "https://user:pass@images.pexels.com/x.jpg",
+                "https://169.254.169.254/latest/meta-data"):
+        with pytest.raises(OpportunityBlocked, match="allowlist"):
+            producer._download_asset(bad, "image")
+    assert calls["download"] == []  # recusado antes de qualquer rede
+    # Redirect de host permitido p/ host interno: recusado no salto,
+    # sem segunda requisição (requests seguiria sozinho).
+    real = OpportunityProduction(
+        store, config=cfg,
+        production_config=ProductionConfig(script_llm_max_calls=0))
+    requested = []
+
+    class Resp:
+        status_code = 302
+        headers = {"Location": "https://169.254.169.254/latest/"}
+
+        def close(self):
+            pass
+
+    def fake_get(url, **kwargs):
+        requested.append(url)
+        assert kwargs.get("allow_redirects") is False
+        return Resp()
+
+    monkeypatch.setattr("requests.get", fake_get)
+    with pytest.raises(OpportunityBlocked, match="redirect|allowlist"):
+        real._download_asset(
+            "https://images.pexels.com/photos/1/fixture.jpeg", "image")
+    assert len(requested) == 1
+
+
+def test_preview_without_byte_sha_refused(tmp_path):
+    store, cfg, _ = seed_opportunity(
+        tmp_path, download=False, package_assets=True)
+    with store.engine.begin() as conn:
+        row = conn.execute(select(opp_opportunities)).mappings().first()
+        plan = json.loads(row["visual_plan_json"])
+        for scene in plan["scenes"]:
+            scene["selected_asset"]["hash_basis"] = "source_id"
+        conn.execute(opp_opportunities.update().values(
+            visual_plan_json=json.dumps(plan)))
+    producer, calls = make_producer(store, cfg)
+    with pytest.raises(OpportunityBlocked, match="SHA256 de bytes"):
+        producer.produce(rank=1, now=NOW, job_only=True)
+    assert calls["render"] == []
+
+
+def test_asset_cache_bound_to_selected_asset_and_contained(tmp_path):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    producer.produce(rank=1, now=NOW, job_only=True)
+    assert len(calls["download"]) == 7
+    sidecar = package_dir / "production" / "assets" / "scene_01.json"
+    record = json.loads(sidecar.read_text(encoding="utf-8"))
+    # Revisão/tamper: cache de outro asset não é reusado.
+    record["selected_sha256"] = "0" * 64
+    sidecar.write_text(json.dumps(record), encoding="utf-8")
+    producer.produce(rank=1, now=NOW, job_only=True)
+    assert len(calls["download"]) == 8
+    # Traversal no sidecar não aponta p/ fora de assets/.
+    record = json.loads(sidecar.read_text(encoding="utf-8"))
+    record["file"] = "../metadata.txt"
+    sidecar.write_text(json.dumps(record), encoding="utf-8")
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    assert len(calls["download"]) == 9
+    assert Path(result["scenes"][0]["local_asset_path"]).parent.name \
+        == "assets"
+
+
+def test_idempotent_rerun_preserves_report_and_claim_busy(tmp_path):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    first = producer.produce(rank=1, now=NOW)
+    report = Path(first["qc_report_path"])
+    before = report.read_bytes()
+    second = producer.produce(rank=1, now=NOW)
+    assert second["idempotent"] is True
+    assert report.read_bytes() == before  # não sobrescreve com vazio
+    assert len(json.loads(before)["scenes"]) == 7
+    # Corrida: job PROCESSING recente recusa sem duplicar render.
+    [job] = jobs(store)
+    producer._update_job(job.id, status="PROCESSING")
+    with pytest.raises(OpportunityBlocked, match="já está em produção"):
+        producer.produce(rank=1, now=NOW, force_render=True)
+    assert len(calls["render"]) == 1
+    # PROCESSING travado (>4h) retoma.
+    from sqlalchemy import text
+    with store.engine.begin() as conn:
+        conn.execute(text(
+            "UPDATE video_jobs SET updated_at = :t"),
+            {"t": (NOW - timedelta(hours=5)).replace(tzinfo=None)})
+    resumed = producer.produce(rank=1, now=NOW)
+    assert resumed["status"] == "awaiting_derik_review"
+    assert len(jobs(store)) == 1
+
+
+def test_script_index_link_and_disguised_guarantee_rejected(tmp_path):
+    store, cfg, _ = seed_opportunity(tmp_path)
+    brief = build_brief(
+        line="AB_hybrid", theme="make_money", intent="complaint",
+        reference={"title": "Reference"}, cluster={
+            "suggested_angle": "honest costs"}, vci=None,
+        niche="AI business",
+        affiliate={"status": "category_pending_product"})
+    scenes = build_scene_plan(brief, cfg)["scenes"]
+    script = build_template_script(
+        title=TITLE, brief=brief, scenes=scenes,
+        affiliate_configured=False)
+    assert validate_script(script, scenes,
+                           affiliate_configured=False) == []
+    bad = json.loads(json.dumps(script))
+    bad["scenes"][0]["index"] = 99
+    assert any("índice divergente" in r for r in validate_script(
+        bad, scenes, affiliate_configured=False))
+    bad = json.loads(json.dumps(script))
+    bad["scenes"][0]["narration"] += " Visit www.example.com/offer now."
+    assert any("link/HTML" in r for r in validate_script(
+        bad, scenes, affiliate_configured=False))
+    bad = json.loads(json.dumps(script))
+    bad["scenes"][0]["narration"] += \
+        " No, you are guaranteed $5000 income every month."
+    assert any("promessa garantida" in r for r in validate_script(
+        bad, scenes, affiliate_configured=False))
+
+
+def test_affiliate_url_injection_and_thumbnail_promise_blocked(tmp_path):
+    store, cfg, _ = seed_opportunity(tmp_path)
+    with store.engine.begin() as conn:
+        row = conn.execute(select(opp_opportunities)).mappings().first()
+        brief = json.loads(row["brief_json"])
+        brief["thumbnail_text"] = "GUARANTEED $5K"
+        conn.execute(opp_opportunities.update().values(
+            brief_json=json.dumps(brief)))
+    producer, _ = make_producer(
+        store, cfg,
+        affiliate={"US": {"category": "AI software",
+                          "product_name": "Produto",
+                          "url": "https://example.invalid/x\n"
+                                 "Injected: linha"}})
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    assert result["affiliate_pending"] is True
+    assert "example.invalid" not in result["description"]
+    assert result["thumbnail"]["variants"][0]["text"] == "REAL COST"
+
+
+def test_cli_dry_run_creates_no_tables_and_desktop_pilot_guards(tmp_path):
+    db_path = tmp_path / "empty.db"
+    assert opp_main(["--db-url", f"sqlite:///{db_path}",
+                     "--profile", "us_aibusinessus",
+                     "--produce-approved-rank", "1", "--dry-run",
+                     "--quiet"]) == 2
+    import sqlite3
+    tables = []
+    if db_path.exists():
+        tables = [r[0] for r in sqlite3.connect(db_path).execute(
+            "SELECT name FROM sqlite_master WHERE type='table'")]
+    assert tables == []  # dry-run não faz DDL nem cria job/pacote
+    desktop = Path("desktop_node.py").read_text(encoding="utf-8")
+    assert "ElevenLabs (pago) desligado" in desktop
+    assert "sem report-status externo" in desktop
+    assert "render abortado sem substituto" in desktop
+    assert "len(sfx_paths) if not is_pilot" in desktop

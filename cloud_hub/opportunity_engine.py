@@ -1181,8 +1181,18 @@ def affiliate_fit_for(theme: str, target_countries: Sequence[str],
         product = _clean(entry.get("product_name"), 120)
         url = str(entry.get("url") or "").strip()
         parsed = urlparse(url)
+        try:
+            _port = parsed.port
+        except ValueError:
+            _port = -1
+        # URL de afiliado vai p/ descrição/comentário/QR: sem
+        # whitespace/controle (injeção de linhas), sem credencial,
+        # porta válida e tamanho saneado.
         if product and parsed.scheme == "https" and parsed.hostname \
-                and not parsed.username and not parsed.password:
+                and not parsed.username and not parsed.password \
+                and _port in (None, 443) and len(url) <= 500 \
+                and not any(ch.isspace() or ord(ch) < 32
+                            for ch in url):
             return {"status": "product_configured", "fit_score": 10.0,
                     "category": _clean(entry.get("category"), 120)
                     or category,
@@ -5793,10 +5803,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             # Produção piloto lê o banco real (oportunidade aprovada).
             # Com --dry-run é plano somente-leitura nesse banco: não
             # cria job, não baixa asset, não chama LLM/render.
-            store = ScoutStore(_engine_from_env(args.db_url))
-            # Garante tabelas opp_*/vci p/ leitura (aditivo, como o
-            # restante do CLI); o plano não cria job/asset/render.
-            OpportunityEngine(store, config=config)
+            if args.dry_run:
+                # Somente-leitura de verdade: ScoutStore()/engine
+                # fariam upgrade (DDL) no banco; o plano só lê, então
+                # monta o store sem upgrade. Tabela ausente vira
+                # db_unavailable honesto, sem criar nada.
+                store = ScoutStore.__new__(ScoutStore)
+                store.engine = _engine_from_env(args.db_url)
+            else:
+                store = ScoutStore(_engine_from_env(args.db_url))
+                # Garante tabelas opp_*/vci (aditivo, como o restante
+                # do CLI).
+                OpportunityEngine(store, config=config)
             from cloud_hub.opportunity_production import (
                 OpportunityProduction, ProductionConfig)
             producer = OpportunityProduction(
