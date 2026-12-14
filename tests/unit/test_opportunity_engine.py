@@ -1311,10 +1311,10 @@ def test_visual_budget_defaults_dimensioned_top3x7(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"))
     assert cfg.visual_search_max_calls == 42
-    assert cfg.vision_max_calls == 42
-    assert cfg.asset_download_max_calls == 42
+    assert cfg.vision_max_calls == 32
+    assert cfg.asset_download_max_calls == 32
     assert cfg.candidates_per_scene == 2
-    assert cfg.max_evaluations_per_scene == 6
+    assert cfg.max_evaluations_per_scene == 4
     assert cfg.vision_relevance_floor == 50
     assert cfg.vision_quality_floor == 40
     assert cfg.generation_max_calls == 0
@@ -1624,3 +1624,127 @@ def test_vision_garbage_does_not_reset_transient_counter(tmp_path):
         for sc in opp["visual_plan"]["scenes"]:
             if sc["resolution_status"] != "resolved":
                 assert sc.get("pending_reason"), sc
+
+
+# ------------------------------------------------- performance/saída arquivo
+
+def test_output_file_writes_full_json_and_short_summary(tmp_path, capsys):
+    from cloud_hub.cli_output import emit_result, validate_output_path
+    from cloud_hub.opportunity_engine import main as opp_main
+    out = tmp_path / "sub" / "resultado.json"
+    rc = opp_main(["--dry-run", "--no-packages", "--quiet",
+                   "--output-file", str(out)])
+    assert rc == 0
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["opportunities"] and data["quota_units"] == 0
+    printed = capsys.readouterr().out
+    assert "resultado completo gravado em" in printed
+    assert "cenas resolvidas 7/7" in printed
+    assert len(printed) < 2000  # resumo, não o JSON inteiro
+    # Existente sem --overwrite-output: recusa antes de executar.
+    assert validate_output_path(str(out), False)
+    assert opp_main(["--dry-run", "--no-packages", "--quiet",
+                     "--output-file", str(out)]) == 2
+    assert validate_output_path(str(tmp_path), True)  # diretório
+    emit_result({"status": "completed"}, str(out), overwrite=True)
+    assert json.loads(out.read_text(encoding="utf-8"))["status"] == \
+        "completed"
+
+
+def test_prefilter_orders_by_tags_before_vision(tmp_path):
+    from cloud_hub.opportunity_engine import prefilter_score
+    scene = {"search_query": "hands configuring software workflow",
+             "visual_description": "hands configuring automation workflow"}
+    good = {"tags_text": "hands software workflow automation",
+            "width": 1920, "height": 1080, "asset_type": "image"}
+    bad = {"tags_text": "beach sunset ocean", "width": 1080,
+           "height": 1920, "asset_type": "image"}
+    assert prefilter_score(scene, good) > prefilter_score(scene, bad)
+    hits = parse_pixabay({"hits": [
+        {"id": 1, "pageURL": "https://pixabay.com/a", "tags": "beach, ocean",
+         "largeImageURL": "https://cdn.pixabay.com/a.jpg",
+         "previewURL": "https://cdn.pixabay.com/a.jpg",
+         "imageWidth": 1920, "imageHeight": 1080, "user": "x"},
+        {"id": 2, "pageURL": "https://pixabay.com/b",
+         "tags": "hands, software, workflow",
+         "largeImageURL": "https://cdn.pixabay.com/b.jpg",
+         "previewURL": "https://cdn.pixabay.com/b.jpg",
+         "imageWidth": 1920, "imageHeight": 1080, "user": "y"},
+    ]}, "image")
+    assert hits[1]["tags_text"] == "hands, software, workflow"
+
+
+def test_time_budget_stops_gracefully_and_resume_continues(tmp_path):
+    clock = {"t": 0.0}
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        clock["t"] += 6.0  # cada avaliação "leva" 6s simulados
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    cfg = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                            visual_time_budget_seconds=10)
+    _, service = make_service(tmp_path, config=cfg, vision=vision)
+    service._monotonic = lambda: clock["t"]
+    lines = []
+    service._progress = lines.append
+    result = service.generate(now=NOW)
+    assert result["time_budget_exceeded"] is True
+    assert result["status"] == "partial"
+    assert "orçamento de tempo" in (result["partial_reason"] or "")
+    assert any("plano visual" in line for line in lines)
+    assert not any("test-key" in line for line in lines)
+    resolved = sum(
+        1 for o in result["opportunities"][:3]
+        for sc in o["visual_plan"]["scenes"]
+        if sc["resolution_status"] == "resolved")
+    assert 0 < resolved < 21
+    first_calls = calls["n"]
+    # Retomada com orçamento maior: continua sem regastar resolvido.
+    cfg.visual_time_budget_seconds = 10000
+    clock["t"] = 0.0
+    result2 = service.generate(now=NOW)
+    resolved2 = sum(
+        1 for o in result2["opportunities"][:3]
+        for sc in o["visual_plan"]["scenes"]
+        if sc["resolution_status"] == "resolved")
+    assert resolved2 == 21
+    assert calls["n"] - first_calls <= 21 - resolved + 2
+
+
+def test_evaluation_cache_same_asset_same_scene_only(tmp_path):
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, service = make_service(tmp_path, vision=vision)
+    budget = CallBudget(service.config)
+    state = {"eval_cache": {}}
+    scene = {"search_query": "ai workflow",
+             "visual_description": "hands on screen",
+             "preferred_asset_type": "image"}
+    cand = {"sha256": "abc123", "asset_type": "image",
+            "source": "pexels"}
+    img = fixture_preview_bytes("x")
+    first = service._evaluate(scene, cand, img, budget, state)
+    second = service._evaluate(scene, cand, img, budget, state)
+    assert first["status"] == "approved"
+    assert second.get("cached_evaluation") is True
+    assert calls["n"] == 1
+    other_scene = dict(scene, visual_description="completely different")
+    service._evaluate(other_scene, cand, img, budget, state)
+    assert calls["n"] == 2  # cena diferente não reusa nota
+
+
+def test_performance_defaults():
+    cfg = OpportunityConfig()
+    assert cfg.visual_time_budget_seconds == 900
+    assert cfg.vision_image_max_side == 640
+    assert cfg.max_evaluations_per_scene == 4
+    assert cfg.vision_max_calls == 32
+    assert cfg.asset_download_max_calls == 32
+    assert cfg.generation_max_calls == 0
+    assert cfg.openrouter_vision_max_calls == 0

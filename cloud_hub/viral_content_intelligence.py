@@ -2378,7 +2378,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--persist-package", default=None, metavar="DIR",
                         help="reidrata o registro a partir do pacote em "
                              "disco (prompt.json), sem provedor/quota")
+    from cloud_hub.cli_output import add_output_arguments
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
+    from cloud_hub.cli_output import emit_result, validate_output_path
+    output_error = validate_output_path(args.output_file,
+                                        args.overwrite_output)
+    if output_error:
+        print(json.dumps({"status": "blocked", "error": output_error,
+                          "shadow_mode": True}, ensure_ascii=False))
+        return 2
     try:
         store = ScoutStore(_engine_from_env(args.db_url))
         service = ViralContentIntelligence(store)
@@ -2422,7 +2431,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps({"status": "blocked", "error": str(exc),
                           "shadow_mode": True}, ensure_ascii=False))
         return 2
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    emit_result(result, args.output_file, args.overwrite_output)
     return 0
 
 

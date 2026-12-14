@@ -1573,7 +1573,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--rescore", action="store_true",
                         help="reavalia score/flag de engajamento dos vídeos "
                              "já coletados, sem API e sem gastar quota")
+    from cloud_hub.cli_output import add_output_arguments
+    add_output_arguments(parser)
     args = parser.parse_args(argv)
+    from cloud_hub.cli_output import emit_result, validate_output_path
+    output_error = validate_output_path(args.output_file,
+                                        args.overwrite_output)
+    if output_error:
+        print(json.dumps({"status": "blocked", "error": output_error},
+                         ensure_ascii=False))
+        return 2
     now = datetime.now(timezone.utc)
     try:
         store = ScoutStore(_engine_from_env(args.db_url))
@@ -1593,16 +1602,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return 2
         profile = MonitoringProfile()
     if args.purge_expired:
-        print(json.dumps(store.purge_expired(now, profile.retention_days),
-                         ensure_ascii=False)); return 0
+        emit_result(store.purge_expired(now, profile.retention_days),
+                    args.output_file, args.overwrite_output); return 0
     if args.rescore:
         # Antes do live de propósito: --seed-profiles --rescore atualiza
         # o default antigo e reavalia o ranking sem chamar a API.
-        print(json.dumps(store.rescore_profile(profile.profile_key),
-                         ensure_ascii=False)); return 0
+        emit_result(store.rescore_profile(profile.profile_key),
+                    args.output_file, args.overwrite_output); return 0
     if args.panel_json:
-        print(json.dumps(store.panel_data(profile.profile_key, now),
-                         ensure_ascii=False, default=str)); return 0
+        emit_result(store.panel_data(profile.profile_key, now),
+                    args.output_file, args.overwrite_output); return 0
     if args.dry_run:
         scout = GlobalViralScout(store, api_key=None, transport=fixture_transport(now))
         result = scout.run(profile, now=now, mode="dry_run", allow_inactive=True)
@@ -1621,7 +1630,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(json.dumps({"status": "blocked", "error": str(exc)},
                              ensure_ascii=False))
             return 2
-    print(json.dumps(result, ensure_ascii=False, default=str, indent=2))
+    emit_result(result, args.output_file, args.overwrite_output)
     return 0 if result["status"] in {"completed", "partial"} else 1
 
 
