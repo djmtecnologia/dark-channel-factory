@@ -297,19 +297,37 @@ completo quebrou ao copiar do PowerShell. Correções:
   (Pixabay `tags`, Pexels `alt`, Coverr/Openverse título/tags),
   orientação e resolução antes de baixar/avaliar; quem decide continua
   sendo a visão com pisos/vetos.
-- Imagem de avaliação 640px (era 896px), `num_predict` 160, timeout
-  Ollama default 240s, avaliações/cena 6→4, tetos visão/download
-  42→32. Cache de avaliação por hash do asset + cena (query+descrição+
+- Imagem de avaliação 512px (era 640px; a 640px o llava levou
+  ~220s/avaliação e devolveu 3 respostas sem JSON em 2026-12-14),
+  prompt curto com exemplo, `num_predict` 160, timeout Ollama default
+  240s, avaliações/cena 6→4, tetos visão/download 42→32.
+- Saída estruturada da visão (mesmo padrão do ACI/PR #17): schema
+  estrito dos critérios via `format` do Ollama
+  (`OPP_VISION_STRUCTURED_OUTPUT=schema`); schema recusado (HTTP 400)
+  rebaixa schema→json→text, cada tentativa contando no teto. Parse
+  tolerante a prosa/code fence, mas critério ausente, bool, NaN ou
+  fora de 0..100 é inválido com motivo nomeado — nunca clampado.
+  Erro de visão carrega causa específica (timeout, HTTP, modelo
+  ausente, conexão, JSON inválido com trecho sanitizado) no progresso
+  e no `partial_reason`; RuntimeError genérico é proibido nesse
+  caminho. Cache de avaliação por hash do asset + cena (query+descrição+
   narração) + oportunidade + provedor/modelo, dentro e entre
   execuções, com limiar/pisos atuais reaplicados ao hit; cena,
   oportunidade ou modelo diferente nunca reusa nota. Falha ao
   gravar `--output-file` imprime erro no stderr e o JSON completo
   no stdout (resultado nunca se perde) e o CLI sai com código 2.
-- Estimativa do novo default, com premissas: 21 cenas × ~1,5
-  avaliação × 30s/avaliação (640px em CPU) ≈ 16 min no pior caso de
-  teto, limitada a 15 min pelo orçamento de tempo — sem promessa de
-  tempo no hardware específico; o plano impresso usa
-  `OPP_VISION_SECONDS_PER_EVAL_ESTIMATE` (default 30).
+- Estimativa calibrada: o plano impresso usa a média móvel local
+  persistida em `opportunities/.vision-latency.json` (fora do git;
+  `OPP_VISION_LATENCY_FILE=off` desliga), alimentada por toda
+  avaliação real — inclusive resposta inválida, que também custou
+  minutos. Sem calibração, a premissa inicial é
+  `OPP_VISION_SECONDS_PER_EVAL_ESTIMATE` (default 220, latência real
+  medida em 2026-12-14; os antigos 30s eram otimistas). Guarda de
+  tempo: se o restante do orçamento é menor que a latência histórica
+  de uma avaliação, nenhuma avaliação nova inicia (cache hit custa
+  zero e continua); a cena retoma na próxima execução. Com ~220s/
+  avaliação e orçamento de 900s, cabem ~4 avaliações por execução —
+  a retomada cena a cena é o caminho normal, não exceção.
 
 Comando recomendado:
 
