@@ -1579,3 +1579,48 @@ def test_evaluation_history_does_not_block_scene(tmp_path):
     assert second["provider_calls"]["used"]["vision_ollama"] > 0
     assert any(sc["resolution_status"] == "resolved"
                for sc in top2["visual_plan"]["scenes"])
+
+
+def test_vision_invalid_json_once_does_not_kill_run(tmp_path):
+    """Review PR #21: resposta sem JSON uma vez é falha de formato
+    limitada, não provedor fora do ar — não mata a run como o
+    timeout fazia."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("ollama sem JSON de avaliação")
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(tmp_path, vision=vision)
+    assert result["provider_calls"]["used"]["vision_ollama"] > 1
+    resolved = [
+        sum(1 for sc in o["visual_plan"]["scenes"]
+            if sc["resolution_status"] == "resolved")
+        for o in result["opportunities"][:3]]
+    assert all(n >= 6 for n in resolved), resolved
+
+
+def test_vision_garbage_does_not_reset_transient_counter(tmp_path):
+    """Review PR #21: timeout e resposta sem critérios alternados não
+    zeram o contador — a visão é declarada indisponível no limite,
+    sem queimar o teto inteiro (42) sem resolver nada."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] % 2:
+            raise _ReadTimeout("frio")
+        return {"bogus": 1}
+
+    cfg = _pexels_only_config(tmp_path)
+    _, _, result = generate(tmp_path, config=cfg, vision=vision)
+    used = result["provider_calls"]["used"]["vision_ollama"]
+    assert used == cfg.vision_transient_max_failures
+    assert result["status"] == "partial"
+    assert result["vision_unavailable_reason"]
+    for opp in result["opportunities"][:3]:
+        for sc in opp["visual_plan"]["scenes"]:
+            if sc["resolution_status"] != "resolved":
+                assert sc.get("pending_reason"), sc

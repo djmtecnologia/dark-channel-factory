@@ -2194,6 +2194,10 @@ class OpportunityEngine:
                 continue
             selected = None
             evaluations = 0
+            # Motivo pendente é desta execução: o da run anterior
+            # (ex.: timeout já superado) não pode mascarar o motivo
+            # atual se a cena continuar sem asset por outra causa.
+            scene.pop("pending_reason", None)
             # Candidatos reais já persistidos são preservados (vetado/
             # duplicado/rejeitado ficam como histórico); registros só
             # de status (fonte indisponível/teto) são refeitos.
@@ -2668,22 +2672,47 @@ class OpportunityEngine:
                 # só declara indisponível ao esgotar o limite.
                 transient = isinstance(exc, TimeoutError) or \
                     "timeout" in type(exc).__name__.lower()
+                # Resposta sem JSON / JSON quebrado é falha de
+                # FORMATO, não provedor fora do ar: um único caso não
+                # pode matar a run como o timeout fazia (review
+                # PR #21). Conta como falha consecutiva limitada e o
+                # candidato segue o caminho partial_invalid_response
+                # (máx. 2 tentativas por candidato em _judge).
+                invalid_json = isinstance(exc, json.JSONDecodeError) \
+                    or "sem json" in str(exc).lower() \
+                    or "invalid json" in str(exc).lower()
                 fail_key = "ollama_failed" if kind == "vision_ollama" \
                     else "openrouter_failed"
                 reason_key = "ollama_unavailable_reason" \
                     if kind == "vision_ollama" \
                     else "openrouter_unavailable_reason"
+                label = "visão local" if kind == "vision_ollama" \
+                    else "visão OpenRouter"
                 logger.warning("[OPP] avaliação visual falhou (%s): %s",
                                kind, type(exc).__name__)
-                if transient:
+                if transient or invalid_json:
                     count_key = f"{kind}_transient_failures"
                     failures = int(vision_state.get(count_key) or 0) + 1
                     vision_state[count_key] = failures
                     limit = self.config.vision_transient_max_failures
-                    reason = (f"timeout de visão local "
+                    what = "timeout" if transient else \
+                        "resposta sem JSON válido"
+                    reason = (f"{what} de {label} "
                               f"({type(exc).__name__}) "
                               f"{failures}/{limit}")
                     vision_state[reason_key] = reason
+                    if failures >= limit:
+                        vision_state[fail_key] = True
+                        vision_state[reason_key] = (
+                            reason + "; visão declarada indisponível "
+                            "nesta execução")
+                    if invalid_json:
+                        return {"status": "partial_invalid_response",
+                                "overall": None, "criteria": {},
+                                "veto_reasons": [],
+                                "pending_kind": "invalid_response",
+                                "reason": reason + "; candidato "
+                                          "pendente, próximo tenta"}
                     if failures < limit:
                         return {"status": "pending_evaluation",
                                 "overall": None, "criteria": {},
@@ -2691,10 +2720,6 @@ class OpportunityEngine:
                                 "pending_kind": "vision_transient",
                                 "reason": reason + "; nova tentativa "
                                           "no próximo candidato/cena"}
-                    vision_state[fail_key] = True
-                    vision_state[reason_key] = (
-                        reason + "; visão declarada indisponível "
-                        "nesta execução")
                 else:
                     vision_state[fail_key] = True
                     vision_state[reason_key] = (
@@ -2702,11 +2727,43 @@ class OpportunityEngine:
                         f"({type(exc).__name__}); visão declarada "
                         "indisponível nesta execução")
                 continue
-            vision_state[f"{kind}_transient_failures"] = 0
             result = normalize_evaluation(
                 raw, self.config.vision_veto_threshold,
                 self.config.vision_relevance_floor,
                 self.config.vision_quality_floor)
+            if result["status"] == "partial_invalid_response":
+                # Lixo de formato NÃO é sucesso: não zera o contador
+                # de falhas consecutivas (timeout+lixo alternados
+                # queimavam o teto inteiro de visão sem resolver
+                # nada). Conta como falha limitada, igual ao JSON
+                # quebrado acima.
+                count_key = f"{kind}_transient_failures"
+                failures = int(vision_state.get(count_key) or 0) + 1
+                vision_state[count_key] = failures
+                limit = self.config.vision_transient_max_failures
+                label = "visão local" if kind == "vision_ollama" \
+                    else "visão OpenRouter"
+                reason = (f"resposta de {label} sem critérios "
+                          f"válidos {failures}/{limit}")
+                reason_key = "ollama_unavailable_reason" \
+                    if kind == "vision_ollama" \
+                    else "openrouter_unavailable_reason"
+                vision_state[reason_key] = reason
+                if failures >= limit:
+                    fail_key = "ollama_failed" \
+                        if kind == "vision_ollama" \
+                        else "openrouter_failed"
+                    vision_state[fail_key] = True
+                    vision_state[reason_key] = (
+                        reason + "; visão declarada indisponível "
+                        "nesta execução")
+                result["pending_kind"] = "invalid_response"
+                result["reason"] = reason + "; candidato pendente, " \
+                    "próximo tenta"
+            else:
+                # Só avaliação válida (aprovada ou vetada) zera o
+                # contador de falhas consecutivas.
+                vision_state[f"{kind}_transient_failures"] = 0
             result["provider"] = kind
             result["model"] = self.config.ollama_vision_model \
                 if kind == "vision_ollama" else \
@@ -2719,10 +2776,13 @@ class OpportunityEngine:
                 "criteria": {}, "veto_reasons": [],
                 "pending_kind": "vision_budget" if budget_blocked
                 else "vision_unavailable",
-                "reason": vision_state.get(
-                    "ollama_unavailable_reason",
-                    "avaliação visual indisponível ou teto atingido; "
-                    "nota não inventada")}
+                "reason": "; ".join(
+                    str(vision_state[k]) for k in (
+                        "ollama_unavailable_reason",
+                        "openrouter_unavailable_reason")
+                    if vision_state.get(k)) or
+                "avaliação visual indisponível ou teto atingido; "
+                "nota não inventada"}
 
     def _openrouter_vision(self, scene, cand, image_bytes):
         key = os.getenv("OPENROUTER_API_KEY", "")
@@ -3293,8 +3353,11 @@ class OpportunityEngine:
                     for kind in sorted(budget.exhausted)))
             if llm_status.startswith("partial"):
                 parts.append(f"llm_status={llm_status}")
-            vision_reason = vision_state.get(
-                "ollama_unavailable_reason")
+            vision_reason = "; ".join(
+                str(vision_state[k]) for k in (
+                    "ollama_unavailable_reason",
+                    "openrouter_unavailable_reason")
+                if vision_state.get(k))
             if vision_reason:
                 parts.append(f"visão: {vision_reason}")
             partial_reason = "; ".join(parts) or "execução parcial"
@@ -3326,8 +3389,11 @@ class OpportunityEngine:
                 "opportunities": saved, "inputs": inputs,
                 "provider_calls": budget.summary(),
                 "llm_status": llm_status,
-                "vision_unavailable_reason": vision_state.get(
-                    "ollama_unavailable_reason"),
+                "vision_unavailable_reason": "; ".join(
+                    str(vision_state[k]) for k in (
+                        "ollama_unavailable_reason",
+                        "openrouter_unavailable_reason")
+                    if vision_state.get(k)) or None,
                 "note": "aprovar não produz nem publica; oportunidade "
                         "aprovada só avança para sprint de produção"}
 
