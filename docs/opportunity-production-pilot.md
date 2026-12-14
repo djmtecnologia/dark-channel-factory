@@ -8,15 +8,26 @@ neste caminho e nenhuma chamada de publish/upload é feita.
 
 ## Comando (pós-merge, no notebook do Derik)
 
-Primeiro o plano (segundos, somente-leitura, sem job/render/gasto):
+Primeiro o plano (segundos, somente-leitura, sem job/render/gasto —
+o dry-run mostra a estimativa da thumbnail e gasta US$ 0):
 
 ```powershell
-python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt
+$env:OPP_AFFILIATE_JSON='{"US":{"category":"AI automation software","product_name":"Make","url":"https://www.make.com/en/register?pc=derikmoretti"}}'
+python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --dry-run --output-file resultado-piloto-plano.txt --overwrite-output
 ```
 
+O `OPP_AFFILIATE_JSON` acima é o afiliado Make cadastrado p/ o perfil
+`us_aibusinessus` (chave = país `US`); é exemplo de comando local,
+não hardcode — sem ele, o piloto fica `affiliate_pending` sem link.
+Com ele, descrição/comentário fixado ganham o link + disclosure de
+afiliado. Confira no plano: `affiliate.status=product_configured`,
+`thumbnail.openrouter.estimated_cost_usd=0.12` e `cap_usd=1.0`.
+
 Depois a produção piloto (estimativa do plano: ~15–27 min de render
-1080p30 local + roteiro LLM local opcional; orçamento de tempo
-default 90 min, retomável):
+1080p30 local + roteiro LLM local opcional + thumbnail OpenRouter
+~1–2 min p/ 3 variantes sequenciais; custo esperado da thumbnail
+US$ 0.12, pior caso reservado com retries US$ 0.24, teto duro
+US$ 1.00/vídeo; orçamento de tempo default 90 min, retomável):
 
 ```powershell
 python -m cloud_hub.opportunity_engine --profile us_aibusinessus --produce-approved-rank 1 --output-file resultado-piloto.txt
@@ -31,7 +42,11 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
 (job+roteiro/cenas/metadata sem render), `--force-render`
 (re-renderiza job já em `AWAITING_APPROVAL` sem duplicar),
 `--script-llm-max-calls N` (default 2; 0 = template honesto),
-`--production-time-budget-seconds N` (default 5400).
+`--production-time-budget-seconds N` (default 5400),
+`--thumbnail-max-cost-usd USD` (default 1.00; teto DURO — acima de
+1.00 é clampado, 0 desliga p/ variantes locais),
+`--thumbnail-model MODELO` (default `bytedance-seed/seedream-4.5`),
+`--thumbnail-max-attempts-per-variant N` (default 2, máx. 3).
 
 ## Guardas
 
@@ -66,11 +81,31 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
   aborta sem substituto; SFX/TTS pago (ElevenLabs) não entram. O render piloto usa o arquivo local: **não**
   busca b-roll novo, não gera hook externo, não injeta cena de
   quiz/CTA/inscrição.
-- Thumbnail: variante A/B/C aprovada por Derik no pacote VCI é usada;
-  pendente gera variantes locais originais (Pillow sobre cena
-  licenciada, sem copiar referência, sem OpenRouter/HF) marcadas
-  `pending_derik` sem bloquear o render (variante A provisória só
-  p/ o ValidatorAgent, que exige arquivo de thumbnail).
+- Thumbnail automática via OpenRouter (exigência de Derik; manual/
+  local só se falhar): variante A/B/C já aprovada por Derik no
+  pacote VCI é usada sem gasto. Pendente, gera A/B/C 1280x720 pela
+  Images API dedicada (`POST https://openrouter.ai/api/v1/images`,
+  doc oficial OpenRouter consultada 2026-12-14) a partir da
+  estratégia remodelada do pacote VCI — **sem anexar a imagem de
+  referência** (sem `input_references`), sem copiar rosto/logo/
+  texto original, texto exato curto único, gate de legibilidade
+  320x180 + 168x94 (contraste/bordas, não é OCR; aprovação visual
+  continua de Derik). Modelo default custo-benefício:
+  `bytedance-seed/seedream-4.5`, US$ 0.04/imagem flat na página
+  oficial do modelo (3 variantes = US$ 0.12 esperados). Teto DURO
+  aprovado por Derik: **US$ 1.00/vídeo** (ele corrigiu o clique em
+  US$ 5; config/env/CLI só reduzem ou desligam). Reserva do custo
+  estimado antes de cada tentativa; retries, falhas e reexecuções
+  contam (manifest guarda o comprometido e variantes em cache não
+  regastam); custo real de `usage.cost` é registrado quando a API
+  devolve. Sem `OPENROUTER_API_KEY`, teto 0, modelo sem custo
+  estimado conhecido ou falha/teto atingido: variantes locais
+  originais (Pillow) completam o pacote com parcial honesto
+  declarado (`partial`, motivo no manifest/relatório), marcadas
+  `pending_derik` sem bloquear o render (variante provisória
+  marcada, não é seleção). Modelo customizado sem preço conhecido
+  exige `OPP_THUMBNAIL_ESTIMATED_COST_USD_PER_CALL` — sem reserva
+  não há chamada paga.
 - Afiliado: sem produto em `OPP_AFFILIATE_JSON`, `affiliate_pending`
   e descrição sem link algum. Com produto configurado por país,
   injeta link na descrição/comentário fixado com disclosure e QR
@@ -98,9 +133,13 @@ fluxo trend/nicho antigo.
 
 ## Pendências explícitas (não inventadas)
 
-- Produto/link de afiliado por país: pendente (`affiliate_pending`).
-- Thumbnail final A/B/C: `pending_derik` até Derik escolher.
-- OpenRouter: teto 0 (nenhuma chamada neste caminho).
+- Afiliado Make (US) cadastrado por Derik; entra só via
+  `OPP_AFFILIATE_JSON` no comando local (exemplo acima), sem
+  hardcode por perfil. Outros países: `affiliate_pending`.
+- Thumbnail final A/B/C: `pending_derik` até Derik escolher —
+  geração automática não é aprovação.
+- OpenRouter thumbnail: teto duro US$ 1.00/vídeo; primeira chamada
+  live só na produção real no notebook (testes são mocks).
 - OAuth/publicação: fora de escopo; publicar exige aprovação
   separada de Derik depois da revisão do piloto.
 - Render real só no notebook do Derik; testes são fixtures/mocks
