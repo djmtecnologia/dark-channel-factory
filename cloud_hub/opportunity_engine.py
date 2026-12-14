@@ -444,11 +444,23 @@ class OpportunityConfig:
         s.strip().lower() for s in os.getenv(
             "OPP_VISUAL_SOURCE_ORDER", ",".join(DEFAULT_SOURCE_ORDER)
         ).split(",") if s.strip()])
+    # Candidatos por fonte/cena. Default 2 (era 4): com 3 fontes
+    # licenciadas são até 6 candidatos/cena, avaliados um a um e
+    # parando na primeira aprovação — baixar 12 previews/cena
+    # estourava download sem a visão julgar (evidência 2026-12-13).
     candidates_per_scene: int = field(default_factory=lambda: _env_int(
-        "OPP_CANDIDATES_PER_SCENE", 4))
+        "OPP_CANDIDATES_PER_SCENE", 2))
+    # Avaliações de visão por cena: teto de gasto por cena p/ uma cena
+    # difícil não consumir o orçamento das outras oportunidades.
+    max_evaluations_per_scene: int = field(default_factory=lambda: _env_int(
+        "OPP_MAX_EVALUATIONS_PER_SCENE", 6))
     # Tetos por execução. Geração/OpenRouter/LLM: 0 = desligado (default
     # seguro até Derik definir teto). Busca licenciada gratuita e visão
-    # local têm teto finito; health-check antes de consumir.
+    # local têm teto finito; health-check antes de consumir. Defaults
+    # dimensionados p/ top 3 × 7 cenas = 21 cenas, com round-robin
+    # entre oportunidades: busca 42 = 2 fontes/cena em média; visão
+    # 42 = 2 avaliações/cena em média; download 42 = só o preview que
+    # será avaliado (cache por URL e retomada de pendente não regastam).
     generation_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_GENERATION_MAX_CALLS_PER_RUN", 0))
     openrouter_vision_max_calls: int = field(default_factory=lambda: _env_int(
@@ -456,13 +468,20 @@ class OpportunityConfig:
     llm_max_calls: int = field(default_factory=lambda: _env_int(
         "OPP_LLM_MAX_CALLS_PER_RUN", 0))
     visual_search_max_calls: int = field(default_factory=lambda: _env_int(
-        "OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN", 28))
+        "OPP_VISUAL_SEARCH_MAX_CALLS_PER_RUN", 42))
     vision_max_calls: int = field(default_factory=lambda: _env_int(
-        "OPP_VISION_MAX_CALLS_PER_RUN", 21))
+        "OPP_VISION_MAX_CALLS_PER_RUN", 42))
     asset_download_max_calls: int = field(default_factory=lambda: _env_int(
-        "OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN", 64))
+        "OPP_ASSET_DOWNLOAD_MAX_CALLS_PER_RUN", 42))
     vision_veto_threshold: float = field(default_factory=lambda: float(
         _env_int("OPP_VISION_VETO_THRESHOLD", 60)))
+    # Pisos por critério: média alta não compensa cena fora do roteiro
+    # (relevance=10 aprovada com overall 67.5 na run real) nem asset
+    # tecnicamente fraco. Abaixo do piso = veto, mesmo com overall alto.
+    vision_relevance_floor: float = field(default_factory=lambda: float(
+        _env_int("OPP_VISION_RELEVANCE_FLOOR", 50)))
+    vision_quality_floor: float = field(default_factory=lambda: float(
+        _env_int("OPP_VISION_QUALITY_FLOOR", 40)))
     ollama_base_url: str = field(default_factory=lambda: os.getenv(
         "OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"))
     ollama_vision_model: str = field(default_factory=lambda: os.getenv(
@@ -495,21 +514,26 @@ class OpportunityConfig:
         order = [s for s in self.source_order if s in VISUAL_SOURCES]
         self.source_order = list(dict.fromkeys(order)) or list(
             DEFAULT_SOURCE_ORDER)
-        self.candidates_per_scene = _clamp(self.candidates_per_scene, 1, 10, 4)
+        self.candidates_per_scene = _clamp(self.candidates_per_scene, 1, 10, 2)
+        self.max_evaluations_per_scene = _clamp(
+            self.max_evaluations_per_scene, 1, 20, 6)
         self.generation_max_calls = _clamp(self.generation_max_calls, 0, 50, 0)
         self.openrouter_vision_max_calls = _clamp(
             self.openrouter_vision_max_calls, 0, 20, 0)
         self.llm_max_calls = _clamp(self.llm_max_calls, 0, 20, 0)
         self.visual_search_max_calls = _clamp(
-            self.visual_search_max_calls, 0, 200, 28)
-        self.vision_max_calls = _clamp(self.vision_max_calls, 0, 100, 21)
+            self.visual_search_max_calls, 0, 200, 42)
+        self.vision_max_calls = _clamp(self.vision_max_calls, 0, 100, 42)
         self.asset_download_max_calls = _clamp(
-            self.asset_download_max_calls, 0, 300, 64)
-        try:
-            self.vision_veto_threshold = max(
-                0.0, min(100.0, float(self.vision_veto_threshold)))
-        except (TypeError, ValueError):
-            self.vision_veto_threshold = 60.0
+            self.asset_download_max_calls, 0, 300, 42)
+        for attr, default in (("vision_veto_threshold", 60.0),
+                              ("vision_relevance_floor", 50.0),
+                              ("vision_quality_floor", 40.0)):
+            try:
+                setattr(self, attr, max(
+                    0.0, min(100.0, float(getattr(self, attr)))))
+            except (TypeError, ValueError):
+                setattr(self, attr, default)
         self.ollama_timeout = _clamp(self.ollama_timeout, 5, 900, 300)
         self.openrouter_timeout = _clamp(self.openrouter_timeout, 5, 600, 120)
         self.retention_days = _clamp(self.retention_days, 1, 30, 30)
@@ -681,6 +705,13 @@ class CallBudget:
                 return False
             self.used[kind] += 1
             return True
+
+    def note_exhausted(self, kind: str) -> None:
+        """Registra teto atingido sem gastar chamada (ex.: cena pulada
+        porque o teto de visão já acabou — motivo honesto no status)."""
+        with self._lock:
+            if self.remaining(kind) <= 0 and kind not in self.exhausted:
+                self.exhausted.append(kind)
 
     def summary(self) -> Dict[str, Any]:
         return {"caps": dict(self.caps), "used": dict(self.used),
@@ -1332,9 +1363,12 @@ EVAL_HARD_VETO_FLAGS = ("has_logo_or_brand",
                         "is_black_or_empty")
 
 
-def normalize_evaluation(raw: Any, threshold: float) -> Dict[str, Any]:
-    """Nota por critério + veto duro; JSON inválido = parcial, sem nota
-    inventada."""
+def normalize_evaluation(raw: Any, threshold: float,
+                         relevance_floor: float = 50.0,
+                         quality_floor: float = 40.0) -> Dict[str, Any]:
+    """Nota por critério + veto duro + pisos; JSON inválido = parcial,
+    sem nota inventada. Piso de relevância/qualidade veta mesmo com
+    overall alto: cena bonita fora do roteiro não é profissional."""
     if not isinstance(raw, dict):
         return {"status": "partial_invalid_response", "overall": None,
                 "criteria": {}, "veto_reasons": []}
@@ -1348,16 +1382,40 @@ def normalize_evaluation(raw: Any, threshold: float) -> Dict[str, Any]:
         criteria[key] = round(max(0.0, min(100.0, float(value))), 2)
     veto = [flag for flag in EVAL_HARD_VETO_FLAGS if raw.get(flag) is True]
     overall = round(sum(criteria.values()) / len(criteria), 2)
-    if veto:
-        status = "vetoed"
-    elif overall < threshold:
-        status = "vetoed"
-        veto = [f"overall {overall} abaixo do limiar {threshold}"]
-    else:
-        status = "approved"
+    if criteria["relevance"] < relevance_floor:
+        veto.append(f"relevance {criteria['relevance']} abaixo do piso "
+                    f"{relevance_floor}")
+    if criteria["quality"] < quality_floor:
+        veto.append(f"quality {criteria['quality']} abaixo do piso "
+                    f"{quality_floor}")
+    if overall < threshold:
+        veto.append(f"overall {overall} abaixo do limiar {threshold}")
+    status = "vetoed" if veto else "approved"
     return {"status": status, "overall": overall, "criteria": criteria,
             "veto_reasons": veto, "notes": _clean(raw.get("notes"), 200),
-            "threshold": threshold}
+            "threshold": threshold,
+            "relevance_floor": relevance_floor,
+            "quality_floor": quality_floor}
+
+
+def evaluation_below_floor(evaluation: Any, relevance_floor: float,
+                           quality_floor: float) -> Optional[str]:
+    """Motivo se uma avaliação já persistida está abaixo dos pisos
+    atuais (asset selecionado antes do piso existir). Sem critérios
+    registrados não há como condenar retroativamente."""
+    criteria = (evaluation or {}).get("criteria") or {}
+    relevance = criteria.get("relevance")
+    quality = criteria.get("quality")
+    if isinstance(relevance, (int, float)) \
+            and not isinstance(relevance, bool) \
+            and relevance < relevance_floor:
+        return (f"relevance {relevance} abaixo do piso "
+                f"{relevance_floor}")
+    if isinstance(quality, (int, float)) \
+            and not isinstance(quality, bool) \
+            and quality < quality_floor:
+        return f"quality {quality} abaixo do piso {quality_floor}"
+    return None
 
 
 # --------------------------------------------------------------------------
@@ -2014,21 +2072,104 @@ class OpportunityEngine:
         with self.store.engine.connect() as conn:
             return {r[0] for r in conn.execute(stmt).all()}
 
+    # -- orçamento visual: disponibilidade/caches compartilhados --------
+    def _search_per_page(self) -> int:
+        """Resultados pedidos por busca: candidatos/cena × top N,
+        porque o dedup entre oportunidades consome os primeiros da
+        mesma query. Só os avaliados são baixados (um a um, parando
+        na aprovação), então pedir mais não gasta download/visão."""
+        return max(1, min(12, self.config.candidates_per_scene
+                          * max(1, self.config.visual_resolve_top_n)))
+
+    def _vision_ready(self, budget: CallBudget,
+                      vision_state: Dict[str, Any]) -> Tuple[bool, str]:
+        """Visão utilizável nesta execução? Health-check do Ollama
+        default roda UMA vez e antes de qualquer busca/download —
+        sem visão, buscar/baixar candidato é gasto sem julgamento
+        (evidência real: 64 downloads, 13 avaliações)."""
+        if self.config.openrouter_vision_max_calls > 0 and \
+                not vision_state.get("openrouter_failed") and \
+                os.getenv("OPENROUTER_API_KEY"):
+            if budget.remaining("vision_openrouter") > 0:
+                return True, "openrouter"
+        if vision_state.get("ollama_failed"):
+            return False, vision_state.get(
+                "ollama_unavailable_reason", "visão local indisponível")
+        if budget.remaining("vision_ollama") <= 0:
+            budget.note_exhausted("vision_ollama")
+            return False, "teto de visão local atingido"
+        if self._vision is None and \
+                "ollama_health" not in vision_state:
+            evaluator = OllamaVisionEvaluator(self.config)
+            vision_state["ollama_evaluator"] = evaluator
+            ok, reason = evaluator.health()
+            vision_state["ollama_health"] = (ok, reason)
+            if not ok:
+                vision_state["ollama_failed"] = True
+                vision_state["ollama_unavailable_reason"] = reason
+        ok, reason = vision_state.get("ollama_health", (True, "injetado"))
+        return ok, reason
+
+    def _load_preview_bytes(self, candidate: Dict[str, Any],
+                            entry: Dict[str, Any]) -> Optional[bytes]:
+        """Preview persistido no pacote p/ retomar pendente sem nova
+        busca/download. Contenção/symlink/tamanho/hash conferidos;
+        qualquer dúvida devolve None (download honesto depois)."""
+        preview_file = entry.get("preview_file")
+        package_dir = candidate.get("package_dir")
+        if not preview_file or not package_dir:
+            return None
+        try:
+            base = Path(package_dir).resolve()
+            path = (base / str(preview_file)).resolve()
+            if base not in path.parents or path.is_symlink() \
+                    or not path.is_file() \
+                    or path.stat().st_size > MAX_PREVIEW_BYTES:
+                return None
+            data = path.read_bytes()
+        except OSError:
+            return None
+        sha = entry.get("sha256")
+        # hash_basis dos bytes baixados é "bytes" (candidate_hash);
+        # conferir contra ele é o que impede preview adulterado/
+        # corrompido no pacote de ser julgado e selecionado com a
+        # proveniência do candidato original.
+        if sha and entry.get("hash_basis") in ("bytes", "preview_bytes") \
+                and hashlib.sha256(data).hexdigest() != sha:
+            return None
+        return data
+
     def _resolve_visuals(self, candidate: Dict[str, Any],
                          budget: CallBudget, used_hashes: set,
                          vision_state: Dict[str, Any],
-                         only_unresolved: bool = False) -> None:
+                         only_unresolved: bool = False,
+                         scene_indexes: Optional[set] = None) -> None:
         """Resolve assets cena a cena na ordem de fontes configurada.
 
-        Para na primeira seleção aprovada; veto tenta o próximo
-        candidato/fonte dentro dos tetos. Sem avaliação visual possível,
-        o candidato fica pending_evaluation e a cena parcial — asset
-        não avaliado nunca é selecionado como profissional."""
+        Orçamento justo/eficiente (fix pós-run real 2026-12-13):
+        - chamado em round-robin entre oportunidades (scene_indexes),
+          p/ a top 1 não consumir busca/download/visão das outras;
+        - candidato pending_evaluation persistido é retomado primeiro,
+          sem nova busca e sem novo download quando o preview ficou no
+          pacote; vetado/duplicado nunca é reavaliado;
+        - avalia um candidato antes de baixar o próximo e para na
+          primeira aprovação; teto de avaliações por cena;
+        - sem visão utilizável (health/teto), não busca nem baixa;
+        - busca repetida (mesma fonte+query+tipo) e download repetido
+          (mesma URL) reusam cache da execução, sem consumir teto.
+        Sem avaliação visual possível, o candidato fica
+        pending_evaluation e a cena parcial — asset não avaliado nunca
+        é selecionado como profissional."""
         plan = candidate["visual_plan"]
         search = self._search or default_search_transport(self.config)
         download = self._download or default_download_transport
+        search_cache = vision_state.setdefault("search_cache", {})
+        download_cache = vision_state.setdefault("download_cache", {})
         any_partial = False
         for scene in plan["scenes"]:
+            if scene_indexes is not None and \
+                    scene["index"] not in scene_indexes:
+                continue
             if only_unresolved and \
                     scene.get("resolution_status") == "resolved" and \
                     scene.get("selected_asset"):
@@ -2036,168 +2177,330 @@ class OpportunityEngine:
                 # download nem visão numa reexecução.
                 continue
             selected = None
-            scene_candidates: List[Dict[str, Any]] = []
-            for source in self.config.source_order:
-                if selected:
-                    break
-                availability = self.config.source_available(source)
-                if not availability["available"]:
-                    scene_candidates.append({
-                        "source": source, "status": "source_unavailable",
-                        "reason": availability["reason"]})
-                    continue
-                raw_candidates: List[Dict[str, Any]] = []
-                if source == "openrouter_generation":
-                    if scene["preferred_asset_type"] == "video":
-                        scene_candidates.append({
-                            "source": source, "status": "source_unavailable",
-                            "reason": "geração de vídeo sem endpoint "
-                                      "suportado/documentado; só imagem"})
+            evaluations = 0
+            # Candidatos reais já persistidos são preservados (vetado/
+            # duplicado/rejeitado ficam como histórico); registros só
+            # de status (fonte indisponível/teto) são refeitos.
+            scene_candidates: List[Dict[str, Any]] = [
+                dict(c) for c in scene.get("candidates") or []
+                if c.get("source_asset_id")]
+            seen_keys = {(c.get("source"),
+                          str(c.get("source_asset_id") or ""))
+                         for c in scene_candidates}
+            vision_ok, vision_reason = self._vision_ready(
+                budget, vision_state)
+            stop_scene = False
+
+            def _accept(entry, image_bytes):
+                nonlocal selected
+                entry["status"] = "selected"
+                entry["_image_bytes"] = image_bytes
+                entry.pop("_preview_bytes", None)
+                entry.pop("preview_file", None)
+                selected = entry
+                if entry.get("sha256"):
+                    used_hashes.add(entry["sha256"])
+
+            def _judge(entry, image_bytes):
+                """Avalia 1 candidato; devolve True se a cena deve parar
+                (aprovado ou visão indisponível/teto — continuar só
+                gastaria busca/download sem julgamento)."""
+                nonlocal evaluations, stop_scene
+                evaluations += 1
+                evaluation = self._evaluate(
+                    scene, entry, image_bytes, budget, vision_state)
+                entry["evaluation"] = evaluation
+                if evaluation["status"] == "approved":
+                    _accept(entry, image_bytes)
+                    return True
+                if evaluation.get("pending_kind") == "invalid_preview":
+                    # Bytes que não são imagem nunca viram imagem numa
+                    # retomada: veto determinístico, sem loop de
+                    # reavaliação/re-busca a cada execução.
+                    entry["status"] = "vetoed"
+                    entry["rejection_reasons"] = [
+                        "preview não é imagem válida"]
+                    entry.pop("_preview_bytes", None)
+                    entry.pop("preview_file", None)
+                    return False
+                if evaluation["status"] == "partial_invalid_response":
+                    # JSON de visão inválido pode ser transitório, mas
+                    # retomar o mesmo candidato para sempre queimaria
+                    # teto de visão a cada run: no máximo 2 tentativas.
+                    attempts = int(entry.get("evaluation_attempts") or 0) + 1
+                    entry["evaluation_attempts"] = attempts
+                    if attempts >= 2:
+                        entry["status"] = "vetoed"
+                        entry["rejection_reasons"] = [
+                            "resposta de visão inválida em 2 tentativas"]
+                        entry.pop("_preview_bytes", None)
+                        entry.pop("preview_file", None)
+                        return False
+                entry["status"] = evaluation["status"] \
+                    if evaluation["status"] in (
+                        "vetoed", "pending_evaluation") \
+                    else "pending_evaluation"
+                if entry["status"] == "pending_evaluation":
+                    if image_bytes:
+                        # Preview fica no pacote p/ retomar sem regastar
+                        # busca/download na próxima execução.
+                        entry["_preview_bytes"] = image_bytes
+                        entry["preview_file"] = (
+                            f"candidates/scene_{scene['index']:02d}_"
+                            f"{str(entry.get('sha256') or '')[:8]}.jpg")
+                    if evaluation.get("pending_kind") in (
+                            "vision_unavailable", "vision_budget"):
+                        stop_scene = True
+                        return True
+                return False
+
+            # 1) Retomada: pendentes persistidos antes de buscar de novo.
+            if vision_ok:
+                for entry in scene_candidates:
+                    if selected or stop_scene or evaluations >= \
+                            self.config.max_evaluations_per_scene:
+                        break
+                    if entry.get("status") != "pending_evaluation":
                         continue
-                    if not budget.reserve("generation"):
-                        scene_candidates.append({
-                            "source": source, "status": "budget_exhausted",
-                            "reason": "teto de geração atingido"})
+                    if entry.get("sha256") in used_hashes:
+                        entry["status"] = "duplicate"
+                        entry["rejection_reasons"] = [
+                            "hash já selecionado em outro vídeo/canal "
+                            "(dedup)"]
                         continue
-                    provider = self._generation or \
-                        default_generation_provider(self.config)
-                    try:
-                        raw_candidates = [provider(scene)]
-                    except Exception as exc:
-                        scene_candidates.append({
-                            "source": source, "status": "provider_failed",
-                            "reason": type(exc).__name__})
-                        any_partial = True
-                        continue
-                elif source == "local":
-                    # Banco local não consome teto de busca externa.
-                    try:
-                        raw_candidates = search(
-                            source, scene["search_query"],
-                            "image" if scene["preferred_asset_type"] in
-                            ("screen_animation", "chart")
-                            else scene["preferred_asset_type"],
-                            self.config.candidates_per_scene)
-                    except Exception as exc:
-                        scene_candidates.append({
-                            "source": source, "status": "provider_failed",
-                            "reason": type(exc).__name__})
-                        any_partial = True
-                        continue
-                else:
-                    if not budget.reserve("visual_search"):
-                        scene_candidates.append({
-                            "source": source, "status": "budget_exhausted",
-                            "reason": "teto de busca visual atingido"})
-                        continue
-                    asset_type = "video" if \
-                        scene["preferred_asset_type"] == "video" else "image"
-                    if source == "openverse":
-                        asset_type = "image"
-                    try:
-                        raw_candidates = search(
-                            source, scene["search_query"], asset_type,
-                            self.config.candidates_per_scene)
-                    except Exception as exc:
-                        scene_candidates.append({
-                            "source": source, "status": "provider_failed",
-                            "reason": type(exc).__name__})
-                        any_partial = True
-                        continue
-                seen_keys = set()
-                for raw in raw_candidates[:self.config.candidates_per_scene]:
-                    cand = dict(raw)
-                    # Transporte não reescreve a fonte: candidato de outra
-                    # fonte/licença é rejeitado como proveniência inválida
-                    # (registrado sob a fonte consultada).
-                    if cand.get("source") not in (None, source):
+                    image_bytes = self._load_preview_bytes(
+                        candidate, entry)
+                    if image_bytes is None:
+                        preview_url = entry.get("preview_url") or (
+                            entry.get("download_url")
+                            if entry.get("asset_type") == "image"
+                            else None)
+                        if preview_url and \
+                                preview_url in download_cache:
+                            image_bytes = download_cache[preview_url]
+                        elif preview_url and \
+                                budget.reserve("asset_download"):
+                            try:
+                                image_bytes = download(preview_url)
+                            except Exception:
+                                image_bytes = None
+                            download_cache[preview_url] = image_bytes
+                        elif preview_url:
+                            budget.note_exhausted("asset_download")
+                    if not image_bytes:
+                        continue  # segue pendente, sem nota inventada
+                    _judge(entry, image_bytes)
+            # 2) Busca nova só se ainda precisa e há visão p/ julgar.
+            if not selected and not stop_scene and vision_ok and \
+                    evaluations < self.config.max_evaluations_per_scene:
+                for source in self.config.source_order:
+                    if selected or stop_scene or evaluations >= \
+                            self.config.max_evaluations_per_scene:
+                        break
+                    availability = self.config.source_available(source)
+                    if not availability["available"]:
+                        # Fonte indisponível não consome teto de busca.
                         scene_candidates.append({
                             "source": source,
-                            "source_asset_id": str(
-                                cand.get("source_asset_id") or "")[:128]
-                            or None,
-                            "status": "rejected_provenance",
-                            "rejection_reasons": [
-                                f"candidato rotulado como fonte "
-                                f"{cand.get('source')} em busca {source}"]})
+                            "status": "source_unavailable",
+                            "reason": availability["reason"]})
                         continue
-                    cand["source"] = source
-                    dedupe_key = (source,
-                                  str(cand.get("source_asset_id") or ""),
-                                  str(cand.get("download_url") or ""))
-                    if dedupe_key in seen_keys:
-                        continue  # duplicado não gasta download/visão
-                    seen_keys.add(dedupe_key)
-                    entry = {k: cand.get(k) for k in (
-                        "source", "source_asset_id", "asset_type",
-                        "page_url", "download_url", "preview_url",
-                        "license", "license_url", "author", "attribution",
-                        "attribution_required", "width", "height",
-                        "duration_seconds", "cost_estimated",
-                        "generation_model")}
-                    if cand.get("local_path"):
-                        entry["local_file"] = Path(
-                            str(cand["local_path"])).name
-                    reasons = validate_candidate(cand)
-                    if reasons:
-                        entry.update({"status": "rejected_provenance",
-                                      "rejection_reasons": reasons})
-                        scene_candidates.append(entry)
-                        continue
-                    image_bytes = cand.get("_image_bytes")
-                    if image_bytes is None and cand.get("local_path"):
+                    raw_candidates: List[Dict[str, Any]] = []
+                    if source == "openrouter_generation":
+                        if scene["preferred_asset_type"] == "video":
+                            scene_candidates.append({
+                                "source": source,
+                                "status": "source_unavailable",
+                                "reason": "geração de vídeo sem endpoint "
+                                          "suportado/documentado; só "
+                                          "imagem"})
+                            continue
+                        if not budget.reserve("generation"):
+                            budget.note_exhausted("generation")
+                            scene_candidates.append({
+                                "source": source,
+                                "status": "budget_exhausted",
+                                "reason": "teto de geração atingido"})
+                            continue
+                        provider = self._generation or \
+                            default_generation_provider(self.config)
                         try:
-                            path = Path(cand["local_path"])
-                            base = Path(self.config.local_asset_dir) \
-                                .resolve() if self.config.local_asset_dir \
-                                else None
-                            resolved = path.resolve()
-                            contained = base is not None and (
-                                base in resolved.parents
-                                or resolved == base)
-                            if contained and resolved.is_file() and \
-                                    not path.is_symlink() and \
-                                    resolved.stat().st_size <= \
-                                    MAX_PREVIEW_BYTES:
-                                image_bytes = resolved.read_bytes()
-                        except OSError:
-                            image_bytes = None
-                    preview_url = cand.get("preview_url") or \
-                        (cand.get("download_url")
-                         if cand.get("asset_type") == "image" else None)
-                    if image_bytes is None and preview_url and \
-                            budget.reserve("asset_download"):
-                        try:
-                            image_bytes = download(preview_url)
-                        except Exception:
-                            image_bytes = None
+                            raw_candidates = [provider(scene)]
+                        except Exception as exc:
+                            scene_candidates.append({
+                                "source": source,
+                                "status": "provider_failed",
+                                "reason": type(exc).__name__})
                             any_partial = True
-                    sha, basis = candidate_hash(cand, image_bytes)
-                    entry.update({"sha256": sha, "hash_basis": basis})
-                    if sha in used_hashes:
-                        entry.update({"status": "duplicate",
-                                      "rejection_reasons": [
-                                          "hash já selecionado em outro "
-                                          "vídeo/canal (dedup)"]})
+                            continue
+                    elif source == "local":
+                        # Banco local não consome teto de busca externa.
+                        try:
+                            raw_candidates = search(
+                                source, scene["search_query"],
+                                "image" if scene["preferred_asset_type"]
+                                in ("screen_animation", "chart")
+                                else scene["preferred_asset_type"],
+                                self._search_per_page())
+                        except Exception as exc:
+                            scene_candidates.append({
+                                "source": source,
+                                "status": "provider_failed",
+                                "reason": type(exc).__name__})
+                            any_partial = True
+                            continue
+                    else:
+                        asset_type = "video" if \
+                            scene["preferred_asset_type"] == "video" \
+                            else "image"
+                        if source == "openverse":
+                            asset_type = "image"
+                        cache_key = (source, scene["search_query"],
+                                     asset_type)
+                        if cache_key in search_cache:
+                            # Mesma query já buscada nesta execução
+                            # (outra cena/oportunidade): reusa sem
+                            # consumir teto de busca.
+                            raw_candidates = search_cache[cache_key]
+                        elif not budget.reserve("visual_search"):
+                            scene_candidates.append({
+                                "source": source,
+                                "status": "budget_exhausted",
+                                "reason": "teto de busca visual "
+                                          "atingido"})
+                            continue
+                        else:
+                            try:
+                                raw_candidates = search(
+                                    source, scene["search_query"],
+                                    asset_type,
+                                    self._search_per_page())
+                                search_cache[cache_key] = raw_candidates
+                            except Exception as exc:
+                                scene_candidates.append({
+                                    "source": source,
+                                    "status": "provider_failed",
+                                    "reason": type(exc).__name__})
+                                any_partial = True
+                                continue
+                    # per_page é maior que candidates_per_scene só p/
+                    # atravessar duplicados do dedup entre
+                    # oportunidades; candidatos NOVOS julgados por
+                    # fonte/cena continuam limitados a
+                    # candidates_per_scene, senão a 1ª fonte consome
+                    # as 6 avaliações da cena e as outras nem são
+                    # buscadas.
+                    source_considered = 0
+                    for raw in raw_candidates[:self._search_per_page()]:
+                        if selected or stop_scene or evaluations >= \
+                                self.config.max_evaluations_per_scene or \
+                                source_considered >= \
+                                self.config.candidates_per_scene:
+                            break
+                        cand = dict(raw)
+                        # Transporte não reescreve a fonte: candidato de
+                        # outra fonte/licença é rejeitado como
+                        # proveniência inválida (registrado sob a fonte
+                        # consultada).
+                        if cand.get("source") not in (None, source):
+                            scene_candidates.append({
+                                "source": source,
+                                "source_asset_id": str(
+                                    cand.get("source_asset_id") or ""
+                                )[:128] or None,
+                                "status": "rejected_provenance",
+                                "rejection_reasons": [
+                                    f"candidato rotulado como fonte "
+                                    f"{cand.get('source')} em busca "
+                                    f"{source}"]})
+                            continue
+                        cand["source"] = source
+                        dedupe_key = (source, str(
+                            cand.get("source_asset_id") or ""))
+                        if dedupe_key in seen_keys:
+                            continue  # já julgado/registrado nesta cena
+                        seen_keys.add(dedupe_key)
+                        entry = {k: cand.get(k) for k in (
+                            "source", "source_asset_id", "asset_type",
+                            "page_url", "download_url", "preview_url",
+                            "license", "license_url", "author",
+                            "attribution", "attribution_required",
+                            "width", "height", "duration_seconds",
+                            "cost_estimated", "generation_model")}
+                        if cand.get("local_path"):
+                            entry["local_file"] = Path(
+                                str(cand["local_path"])).name
+                        reasons = validate_candidate(cand)
+                        if reasons:
+                            entry.update({
+                                "status": "rejected_provenance",
+                                "rejection_reasons": reasons})
+                            scene_candidates.append(entry)
+                            continue
+                        image_bytes = cand.get("_image_bytes")
+                        if image_bytes is None and cand.get("local_path"):
+                            try:
+                                path = Path(cand["local_path"])
+                                base = Path(self.config.local_asset_dir) \
+                                    .resolve() \
+                                    if self.config.local_asset_dir \
+                                    else None
+                                resolved = path.resolve()
+                                contained = base is not None and (
+                                    base in resolved.parents
+                                    or resolved == base)
+                                if contained and resolved.is_file() and \
+                                        not path.is_symlink() and \
+                                        resolved.stat().st_size <= \
+                                        MAX_PREVIEW_BYTES:
+                                    image_bytes = resolved.read_bytes()
+                            except OSError:
+                                image_bytes = None
+                        preview_url = cand.get("preview_url") or \
+                            (cand.get("download_url")
+                             if cand.get("asset_type") == "image"
+                             else None)
+                        if image_bytes is None and preview_url:
+                            if preview_url in download_cache:
+                                image_bytes = \
+                                    download_cache[preview_url]
+                            elif budget.reserve("asset_download"):
+                                try:
+                                    image_bytes = download(preview_url)
+                                except Exception:
+                                    image_bytes = None
+                                    any_partial = True
+                                download_cache[preview_url] = image_bytes
+                            else:
+                                budget.note_exhausted("asset_download")
+                        sha, basis = candidate_hash(cand, image_bytes)
+                        entry.update({"sha256": sha, "hash_basis": basis})
                         scene_candidates.append(entry)
-                        continue
-                    evaluation = self._evaluate(
-                        scene, cand, image_bytes, budget, vision_state)
-                    entry["evaluation"] = evaluation
-                    if evaluation["status"] == "approved":
-                        entry["status"] = "selected"
-                        entry["_image_bytes"] = image_bytes
-                        selected = entry
-                        used_hashes.add(sha)
-                        scene_candidates.append(entry)
-                        break
-                    entry["status"] = evaluation["status"] \
-                        if evaluation["status"] in (
-                            "vetoed", "pending_evaluation") \
-                        else "pending_evaluation"
-                    if entry["status"] == "pending_evaluation":
-                        any_partial = True
-                    scene_candidates.append(entry)
+                        if sha in used_hashes:
+                            entry.update({
+                                "status": "duplicate",
+                                "rejection_reasons": [
+                                    "hash já selecionado em outro "
+                                    "vídeo/canal (dedup)"]})
+                            continue
+                        source_considered += 1
+                        if not image_bytes:
+                            # Sem preview não há julgamento: pendente
+                            # honesto, sem gastar visão.
+                            entry["status"] = "pending_evaluation"
+                            entry["evaluation"] = {
+                                "status": "pending_evaluation",
+                                "overall": None, "criteria": {},
+                                "veto_reasons": [],
+                                "pending_kind": "no_preview",
+                                "reason": "sem preview/bytes para "
+                                          "avaliar (download "
+                                          "indisponível ou teto)"}
+                            any_partial = True
+                            continue
+                        _judge(entry, image_bytes)
+            elif not selected and not vision_ok:
+                scene["pending_reason"] = vision_reason
             scene["candidates"] = scene_candidates
             if selected:
                 public = {k: v for k, v in selected.items()
@@ -2206,13 +2509,16 @@ class OpportunityEngine:
                 scene["resolution_status"] = "resolved"
                 scene["evaluation_status"] = "approved"
                 scene["_selected_bytes"] = selected.get("_image_bytes")
+                scene.pop("pending_reason", None)
+                scene.pop("replacement_reason", None)
             else:
                 scene["selected_asset"] = None
                 scene["resolution_status"] = "partial_unresolved"
                 scene["evaluation_status"] = \
                     "pending_evaluation" if any(
                         c.get("status") == "pending_evaluation"
-                        for c in scene_candidates) else "not_evaluated"
+                        for c in scene_candidates) or not vision_ok \
+                    else "not_evaluated"
                 any_partial = True
         candidate["partial"] = bool(candidate.get("partial") or any_partial)
 
@@ -2223,6 +2529,7 @@ class OpportunityEngine:
         if not image_bytes:
             return {"status": "pending_evaluation", "overall": None,
                     "criteria": {}, "veto_reasons": [],
+                    "pending_kind": "no_preview",
                     "reason": "sem preview/bytes para avaliar "
                               "(download indisponível ou teto)"}
         # Bytes que não são imagem válida nunca viram asset selecionado;
@@ -2235,6 +2542,7 @@ class OpportunityEngine:
         except Exception:
             return {"status": "pending_evaluation", "overall": None,
                     "criteria": {}, "veto_reasons": [],
+                    "pending_kind": "invalid_preview",
                     "reason": "preview não é imagem válida; asset não "
                               "selecionado sem avaliação"}
         providers = []
@@ -2243,6 +2551,7 @@ class OpportunityEngine:
         if self.config.openrouter_vision_max_calls > 0 and \
                 not vision_state.get("openrouter_failed"):
             providers.append(("vision_openrouter", self._or_vision))
+        budget_blocked = False
         for kind, injected in providers:
             if kind == "vision_ollama" and injected is None:
                 evaluator = vision_state.get("ollama_evaluator")
@@ -2263,6 +2572,7 @@ class OpportunityEngine:
             else:
                 provider = injected
             if not budget.reserve(kind):
+                budget_blocked = True
                 continue
             try:
                 raw = provider(scene, cand, vision_bytes)
@@ -2273,7 +2583,9 @@ class OpportunityEngine:
                                kind, type(exc).__name__)
                 continue
             result = normalize_evaluation(
-                raw, self.config.vision_veto_threshold)
+                raw, self.config.vision_veto_threshold,
+                self.config.vision_relevance_floor,
+                self.config.vision_quality_floor)
             result["provider"] = kind
             result["model"] = self.config.ollama_vision_model \
                 if kind == "vision_ollama" else \
@@ -2284,6 +2596,8 @@ class OpportunityEngine:
             return result
         return {"status": "pending_evaluation", "overall": None,
                 "criteria": {}, "veto_reasons": [],
+                "pending_kind": "vision_budget" if budget_blocked
+                else "vision_unavailable",
                 "reason": vision_state.get(
                     "ollama_unavailable_reason",
                     "avaliação visual indisponível ou teto atingido; "
@@ -2470,6 +2784,7 @@ class OpportunityEngine:
                 scene["selected_asset"].pop("local_path", None)
             for entry in scene.get("candidates") or []:
                 entry.pop("_image_bytes", None)
+                entry.pop("_preview_bytes", None)
                 entry.pop("local_path", None)
         return public
 
@@ -2516,7 +2831,8 @@ class OpportunityEngine:
         if base.is_symlink() or package_dir.is_symlink():
             raise OpportunityBlocked("pacote é symlink; escrita recusada")
         package_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("scene-plan.json", "prompt-pack.md", "assets"):
+        for name in ("scene-plan.json", "prompt-pack.md", "assets",
+                     "candidates"):
             if (package_dir / name).is_symlink():
                 raise OpportunityBlocked(
                     f"pacote contém symlink ({name}); escrita recusada")
@@ -2577,6 +2893,34 @@ class OpportunityEngine:
                 # como se ainda estivesse selecionado. Cena resolvida
                 # sem bytes novos preserva o arquivo existente.
                 asset_file.unlink()
+            # Preview de candidato pendente fica no pacote p/ a próxima
+            # execução retomar a avaliação sem nova busca/download.
+            for entry in scene.get("candidates") or []:
+                preview_bytes = entry.get("_preview_bytes")
+                preview_file = entry.get("preview_file")
+                if not preview_bytes or not preview_file:
+                    continue
+                target = package_dir / preview_file
+                if target.parent != package_dir / "candidates" or \
+                        target.is_symlink():
+                    raise OpportunityBlocked(
+                        "preview do pacote fora de candidates/ ou "
+                        "symlink; escrita recusada")
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(preview_bytes)
+        # Preview órfão (candidato julgado/removido) não fica no pacote
+        # fingindo pendência; só arquivos nossos scene_*.jpg são limpos.
+        candidates_dir = package_dir / "candidates"
+        if candidates_dir.is_dir():
+            referenced = {
+                Path(str(entry.get("preview_file"))).name
+                for scene in candidate["visual_plan"]["scenes"]
+                for entry in scene.get("candidates") or []
+                if entry.get("preview_file")}
+            for stale in candidates_dir.glob("scene_*.jpg"):
+                if stale.name not in referenced and \
+                        not stale.is_symlink():
+                    stale.unlink()
         (package_dir / "prompt-pack.md").write_text(
             "\n".join(lines), encoding="utf-8")
         return str(package_dir)
@@ -2628,13 +2972,20 @@ class OpportunityEngine:
         vision_state: Dict[str, Any] = {}
         used_hashes = self._selected_hashes_elsewhere(None, mode, now)
         visual_reresolved = 0
+        # Jobs visuais das top N, resolvidos em ROUND-ROBIN por cena
+        # (cena 1 de todas, depois cena 2...): orçamento justo entre
+        # oportunidades — a top 1 não consome busca/download/visão e
+        # deixa top 2/3 com zero (evidência real 2026-12-13).
+        visual_jobs: List[Dict[str, Any]] = []
         for position, cand in enumerate(candidates):
             existing = existing_by_fp.get(cand["input_fingerprint"])
             in_top = position < self.config.visual_resolve_top_n
             if existing is None:
                 if in_top:
-                    self._resolve_visuals(cand, budget, used_hashes,
-                                          vision_state)
+                    visual_jobs.append({
+                        "cand": cand, "only_unresolved": False,
+                        "indexes": [sc["index"] for sc in
+                                    cand["visual_plan"]["scenes"]]})
                 else:
                     for scene in cand["visual_plan"]["scenes"]:
                         scene["resolution_status"] = "pending_resolution"
@@ -2660,9 +3011,30 @@ class OpportunityEngine:
                 continue
             plan = _loads(existing.get("visual_plan_json"), {})
             scenes = plan.get("scenes") or []
-            unresolved = [sc for sc in scenes
-                          if sc.get("resolution_status") != "resolved"
-                          or not sc.get("selected_asset")]
+            unresolved = []
+            for sc in scenes:
+                if sc.get("resolution_status") != "resolved" or \
+                        not sc.get("selected_asset"):
+                    unresolved.append(sc)
+                    continue
+                # Asset selecionado antes do piso de relevância/
+                # qualidade existir não continua aprovado em silêncio:
+                # vira pendente de troca, com motivo, sem tocar a
+                # decisão de Derik.
+                below = evaluation_below_floor(
+                    (sc.get("selected_asset") or {}).get("evaluation"),
+                    self.config.vision_relevance_floor,
+                    self.config.vision_quality_floor)
+                if below:
+                    sc["resolution_status"] = "partial_unresolved"
+                    sc["evaluation_status"] = "below_floor"
+                    sc["replacement_reason"] = (
+                        f"asset selecionado abaixo do piso ({below}); "
+                        "pendente de troca")
+                    sha = (sc.get("selected_asset") or {}).get("sha256")
+                    if sha:
+                        used_hashes.discard(sha)
+                    unresolved.append(sc)
             if not force_visual and not unresolved:
                 continue  # resolvido não regasta sem a flag
             cand["visual_plan"] = plan
@@ -2674,6 +3046,7 @@ class OpportunityEngine:
             cand["score_components"] = _loads(
                 existing.get("score_components_json"),
                 cand["score_components"])
+            cand["package_dir"] = existing.get("package_dir")
             cand["partial"] = evidence_partial
             if force_visual:
                 # Asset próprio pode ser reselecionado; dedup continua
@@ -2685,11 +3058,22 @@ class OpportunityEngine:
                 indexes = [sc["index"] for sc in scenes]
             else:
                 indexes = [sc["index"] for sc in unresolved]
-            self._resolve_visuals(cand, budget, used_hashes, vision_state,
-                                  only_unresolved=not force_visual)
             cand["_visual_reresolved"] = True
             cand["_reresolved_scene_indexes"] = indexes
             visual_reresolved += 1
+            visual_jobs.append({
+                "cand": cand, "only_unresolved": not force_visual,
+                "indexes": indexes})
+        max_scene_index = max(
+            (max(job["indexes"]) for job in visual_jobs if job["indexes"]),
+            default=0)
+        for scene_index in range(1, max_scene_index + 1):
+            for job in visual_jobs:
+                if scene_index in job["indexes"]:
+                    self._resolve_visuals(
+                        job["cand"], budget, used_hashes, vision_state,
+                        only_unresolved=job["only_unresolved"],
+                        scene_indexes={scene_index})
         # Enriquecimento LLM opcional de títulos (teto 0 default), antes
         # do pacote manual p/ o pacote refletir o brief final.
         llm_status = "disabled"
@@ -2752,20 +3136,40 @@ class OpportunityEngine:
             llm_status.startswith("partial")
         partial_reason = None
         if partial:
-            unresolved_scenes = sum(
-                1 for o in saved if _relevant(o)
-                for sc in (o.get("visual_plan") or {}).get("scenes") or []
-                if sc.get("resolution_status") != "resolved")
+            # Motivo por oportunidade (rank por score) + teto que
+            # estourou, distinguindo busca/download/visão.
+            ranked = sorted(saved, key=lambda o: (
+                -(o.get("score") or 0), o.get("id") or ""))
+            per_opp = []
+            for rank, opp in enumerate(ranked, start=1):
+                if not _relevant(opp):
+                    continue
+                missing = sum(
+                    1 for sc in (opp.get("visual_plan") or {})
+                    .get("scenes") or []
+                    if sc.get("resolution_status") != "resolved")
+                if missing:
+                    per_opp.append(
+                        f"#{rank} {_clean(opp.get('title_suggested'), 48)}"
+                        f": {missing} cena(s) sem asset")
             parts = []
             if partial_saved:
                 parts.append(f"{len(partial_saved)} oportunidade(s) "
                              "parcial(is)")
-            if unresolved_scenes:
-                parts.append(f"{unresolved_scenes} cena(s) sem asset "
-                             "selecionado")
+            parts.extend(per_opp[:6])
+            if len(per_opp) > 6:
+                parts.append(f"+{len(per_opp) - 6} oportunidade(s) com "
+                             "cenas sem asset")
             if budget.exhausted:
-                parts.append("teto de chamadas atingido: " +
-                             ", ".join(sorted(budget.exhausted)))
+                labels = {"visual_search": "busca visual",
+                          "asset_download": "download de preview",
+                          "vision_ollama": "visão local",
+                          "vision_openrouter": "visão OpenRouter",
+                          "generation": "geração",
+                          "llm": "LLM"}
+                parts.append("teto atingido: " + ", ".join(
+                    labels.get(kind, kind)
+                    for kind in sorted(budget.exhausted)))
             if llm_status.startswith("partial"):
                 parts.append(f"llm_status={llm_status}")
             partial_reason = "; ".join(parts) or "execução parcial"
@@ -3161,9 +3565,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         config.package_base = args.package_dir
     if args.visual_search_max_calls is not None:
         config.visual_search_max_calls = _clamp(
-            args.visual_search_max_calls, 0, 200, 28)
+            args.visual_search_max_calls, 0, 200, 42)
     if args.vision_max_calls is not None:
-        config.vision_max_calls = _clamp(args.vision_max_calls, 0, 100, 21)
+        config.vision_max_calls = _clamp(args.vision_max_calls, 0, 100, 42)
     if args.generation_max_calls is not None:
         config.generation_max_calls = _clamp(
             args.generation_max_calls, 0, 50, 0)
