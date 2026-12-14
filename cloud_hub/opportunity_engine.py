@@ -482,6 +482,14 @@ class OpportunityConfig:
         _env_int("OPP_VISION_RELEVANCE_FLOOR", 50)))
     vision_quality_floor: float = field(default_factory=lambda: float(
         _env_int("OPP_VISION_QUALITY_FLOOR", 40)))
+    # Timeout de visão (modelo frio na 1ª chamada, evidência real
+    # 2026-12-14: ReadTimeout na 1ª avaliação matava a run inteira)
+    # é transitório: até N timeouts consecutivos antes de declarar a
+    # visão indisponível na execução. Sucesso zera o contador. Cada
+    # tentativa reserva teto de visão normalmente.
+    vision_transient_max_failures: int = field(
+        default_factory=lambda: _env_int(
+            "OPP_VISION_TRANSIENT_MAX_FAILURES", 3))
     ollama_base_url: str = field(default_factory=lambda: os.getenv(
         "OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/"))
     ollama_vision_model: str = field(default_factory=lambda: os.getenv(
@@ -517,6 +525,8 @@ class OpportunityConfig:
         self.candidates_per_scene = _clamp(self.candidates_per_scene, 1, 10, 2)
         self.max_evaluations_per_scene = _clamp(
             self.max_evaluations_per_scene, 1, 20, 6)
+        self.vision_transient_max_failures = _clamp(
+            self.vision_transient_max_failures, 1, 10, 3)
         self.generation_max_calls = _clamp(self.generation_max_calls, 0, 50, 0)
         self.openrouter_vision_max_calls = _clamp(
             self.openrouter_vision_max_calls, 0, 20, 0)
@@ -1545,7 +1555,9 @@ def default_download_transport(url: str) -> bytes:
 
 class OllamaVisionEvaluator:
     """Avaliação visual local (llava). Health-check antes de consumir
-    teto; timeout não é retentado (1 tentativa longa > 2 curtas)."""
+    teto; timeout é tratado como transitório pelo motor (modelo frio),
+    com limite de falhas consecutivas — nunca mata a run na 1ª falha
+    sem motivo registrado."""
 
     def __init__(self, config: OpportunityConfig, http_post=None,
                  http_get=None):
@@ -1593,6 +1605,10 @@ class OllamaVisionEvaluator:
                   f"{_clean(scene.get('narration_excerpt'), 200)}")
         payload = {"model": self.config.ollama_vision_model,
                    "prompt": prompt, "stream": False, "format": "json",
+                   # keep_alive evita recarregar o modelo entre cenas
+                   # (timeout de modelo frio); saída curta e estável.
+                   "keep_alive": "10m",
+                   "options": {"temperature": 0, "num_predict": 300},
                    "images": [base64.b64encode(image_bytes).decode()]}
         if self._http_post:
             status, data = self._http_post(
@@ -2178,6 +2194,10 @@ class OpportunityEngine:
                 continue
             selected = None
             evaluations = 0
+            # Motivo pendente é desta execução: o da run anterior
+            # (ex.: timeout já superado) não pode mascarar o motivo
+            # atual se a cena continuar sem asset por outra causa.
+            scene.pop("pending_reason", None)
             # Candidatos reais já persistidos são preservados (vetado/
             # duplicado/rejeitado ficam como histórico); registros só
             # de status (fonte indisponível/teto) são refeitos.
@@ -2250,7 +2270,15 @@ class OpportunityEngine:
                             f"{str(entry.get('sha256') or '')[:8]}.jpg")
                     if evaluation.get("pending_kind") in (
                             "vision_unavailable", "vision_budget"):
+                        # Parada só quando a visão foi declarada
+                        # indisponível (falhas esgotadas) ou teto
+                        # acabou. Timeout transitório
+                        # (vision_transient) NÃO para a cena nem a
+                        # rodada: o próximo candidato/cena tenta de
+                        # novo, dentro do teto.
                         stop_scene = True
+                        scene["pending_reason"] = evaluation.get(
+                            "reason") or "visão indisponível"
                         return True
                 return False
 
@@ -2288,7 +2316,19 @@ class OpportunityEngine:
                         elif preview_url:
                             budget.note_exhausted("asset_download")
                     if not image_bytes:
-                        continue  # segue pendente, sem nota inventada
+                        # Pendente sem preview utilizável não trava a
+                        # cena: a busca nova abaixo tenta candidatos
+                        # novos dentro do teto, e o motivo fica
+                        # registrado se nada resolver.
+                        entry["evaluation"] = {
+                            "status": "pending_evaluation",
+                            "overall": None, "criteria": {},
+                            "veto_reasons": [],
+                            "pending_kind": "no_preview",
+                            "reason": "pendente sem preview utilizável; "
+                                      "busca nova tentada na mesma "
+                                      "execução"}
+                        continue
                     _judge(entry, image_bytes)
             # 2) Busca nova só se ainda precisa e há visão p/ julgar.
             if not selected and not stop_scene and vision_ok and \
@@ -2306,6 +2346,15 @@ class OpportunityEngine:
                             "reason": availability["reason"]})
                         continue
                     raw_candidates: List[Dict[str, Any]] = []
+                    # Busca além dos já vistos nesta cena/fonte: sem
+                    # isso, rerun com candidatos antigos vetados/
+                    # pendentes recebe os mesmos primeiros resultados,
+                    # todos em seen_keys, e a cena nunca avança
+                    # (0 chamadas de visão, sem motivo).
+                    seen_from_source = sum(
+                        1 for (src, _aid) in seen_keys if src == source)
+                    search_per_page = min(
+                        30, self._search_per_page() + seen_from_source)
                     if source == "openrouter_generation":
                         if scene["preferred_asset_type"] == "video":
                             scene_candidates.append({
@@ -2341,7 +2390,7 @@ class OpportunityEngine:
                                 "image" if scene["preferred_asset_type"]
                                 in ("screen_animation", "chart")
                                 else scene["preferred_asset_type"],
-                                self._search_per_page())
+                                search_per_page)
                         except Exception as exc:
                             scene_candidates.append({
                                 "source": source,
@@ -2356,7 +2405,7 @@ class OpportunityEngine:
                         if source == "openverse":
                             asset_type = "image"
                         cache_key = (source, scene["search_query"],
-                                     asset_type)
+                                     asset_type, search_per_page)
                         if cache_key in search_cache:
                             # Mesma query já buscada nesta execução
                             # (outra cena/oportunidade): reusa sem
@@ -2374,7 +2423,7 @@ class OpportunityEngine:
                                 raw_candidates = search(
                                     source, scene["search_query"],
                                     asset_type,
-                                    self._search_per_page())
+                                    search_per_page)
                                 search_cache[cache_key] = raw_candidates
                             except Exception as exc:
                                 scene_candidates.append({
@@ -2391,7 +2440,7 @@ class OpportunityEngine:
                     # as 6 avaliações da cena e as outras nem são
                     # buscadas.
                     source_considered = 0
-                    for raw in raw_candidates[:self._search_per_page()]:
+                    for raw in raw_candidates[:search_per_page]:
                         if selected or stop_scene or evaluations >= \
                                 self.config.max_evaluations_per_scene or \
                                 source_considered >= \
@@ -2501,6 +2550,18 @@ class OpportunityEngine:
                         _judge(entry, image_bytes)
             elif not selected and not vision_ok:
                 scene["pending_reason"] = vision_reason
+            # Selecionado fantasma: candidato com status selected que
+            # não é o selecionado desta cena (ex.: abaixo do piso,
+            # removido na re-resolução) é rebaixado com motivo — nunca
+            # fica "selected" com selected_asset null.
+            for entry in scene_candidates:
+                if entry.get("status") == "selected" and \
+                        entry is not selected:
+                    entry["status"] = "vetoed"
+                    entry["rejection_reasons"] = [
+                        scene.get("replacement_reason")
+                        or "seleção anterior substituída/removida"]
+                    entry.pop("preview_file", None)
             scene["candidates"] = scene_candidates
             if selected:
                 public = {k: v for k, v in selected.items()
@@ -2519,6 +2580,31 @@ class OpportunityEngine:
                         c.get("status") == "pending_evaluation"
                         for c in scene_candidates) or not vision_ok \
                     else "not_evaluated"
+                if not scene.get("pending_reason"):
+                    kinds = {(c.get("evaluation") or {}).get(
+                        "pending_kind") for c in scene_candidates}
+                    statuses = {c.get("status")
+                                for c in scene_candidates}
+                    if "vision_transient" in kinds:
+                        scene["pending_reason"] = (
+                            "timeout transitório de visão; candidato "
+                            "pendente para nova tentativa")
+                    elif "no_preview" in kinds:
+                        scene["pending_reason"] = (
+                            "candidato(s) sem preview utilizável e "
+                            "nenhum candidato novo aprovado")
+                    elif "budget_exhausted" in statuses:
+                        scene["pending_reason"] = (
+                            "teto de busca/download/visão atingido "
+                            "antes de aprovar candidato")
+                    elif statuses and statuses <= {
+                            "source_unavailable", "provider_failed"}:
+                        scene["pending_reason"] = (
+                            "nenhuma fonte visual disponível")
+                    else:
+                        scene["pending_reason"] = (
+                            "nenhum candidato aprovado dentro do "
+                            "limite de avaliações da cena")
                 any_partial = True
         candidate["partial"] = bool(candidate.get("partial") or any_partial)
 
@@ -2577,15 +2663,107 @@ class OpportunityEngine:
             try:
                 raw = provider(scene, cand, vision_bytes)
             except Exception as exc:
-                vision_state["ollama_failed" if kind == "vision_ollama"
-                             else "openrouter_failed"] = True
+                # Causa raiz real 2026-12-14: ReadTimeout na 1ª
+                # avaliação (llava frio) marcava ollama_failed e a
+                # run inteira parava após 1 chamada, com orçamento
+                # sobrando e vision_unavailable_reason null. Timeout
+                # é transitório: conta falhas consecutivas, registra
+                # o motivo e deixa o próximo candidato/cena tentar;
+                # só declara indisponível ao esgotar o limite.
+                transient = isinstance(exc, TimeoutError) or \
+                    "timeout" in type(exc).__name__.lower()
+                # Resposta sem JSON / JSON quebrado é falha de
+                # FORMATO, não provedor fora do ar: um único caso não
+                # pode matar a run como o timeout fazia (review
+                # PR #21). Conta como falha consecutiva limitada e o
+                # candidato segue o caminho partial_invalid_response
+                # (máx. 2 tentativas por candidato em _judge).
+                invalid_json = isinstance(exc, json.JSONDecodeError) \
+                    or "sem json" in str(exc).lower() \
+                    or "invalid json" in str(exc).lower()
+                fail_key = "ollama_failed" if kind == "vision_ollama" \
+                    else "openrouter_failed"
+                reason_key = "ollama_unavailable_reason" \
+                    if kind == "vision_ollama" \
+                    else "openrouter_unavailable_reason"
+                label = "visão local" if kind == "vision_ollama" \
+                    else "visão OpenRouter"
                 logger.warning("[OPP] avaliação visual falhou (%s): %s",
                                kind, type(exc).__name__)
+                if transient or invalid_json:
+                    count_key = f"{kind}_transient_failures"
+                    failures = int(vision_state.get(count_key) or 0) + 1
+                    vision_state[count_key] = failures
+                    limit = self.config.vision_transient_max_failures
+                    what = "timeout" if transient else \
+                        "resposta sem JSON válido"
+                    reason = (f"{what} de {label} "
+                              f"({type(exc).__name__}) "
+                              f"{failures}/{limit}")
+                    vision_state[reason_key] = reason
+                    if failures >= limit:
+                        vision_state[fail_key] = True
+                        vision_state[reason_key] = (
+                            reason + "; visão declarada indisponível "
+                            "nesta execução")
+                    if invalid_json:
+                        return {"status": "partial_invalid_response",
+                                "overall": None, "criteria": {},
+                                "veto_reasons": [],
+                                "pending_kind": "invalid_response",
+                                "reason": reason + "; candidato "
+                                          "pendente, próximo tenta"}
+                    if failures < limit:
+                        return {"status": "pending_evaluation",
+                                "overall": None, "criteria": {},
+                                "veto_reasons": [],
+                                "pending_kind": "vision_transient",
+                                "reason": reason + "; nova tentativa "
+                                          "no próximo candidato/cena"}
+                else:
+                    vision_state[fail_key] = True
+                    vision_state[reason_key] = (
+                        f"avaliação visual falhou "
+                        f"({type(exc).__name__}); visão declarada "
+                        "indisponível nesta execução")
                 continue
             result = normalize_evaluation(
                 raw, self.config.vision_veto_threshold,
                 self.config.vision_relevance_floor,
                 self.config.vision_quality_floor)
+            if result["status"] == "partial_invalid_response":
+                # Lixo de formato NÃO é sucesso: não zera o contador
+                # de falhas consecutivas (timeout+lixo alternados
+                # queimavam o teto inteiro de visão sem resolver
+                # nada). Conta como falha limitada, igual ao JSON
+                # quebrado acima.
+                count_key = f"{kind}_transient_failures"
+                failures = int(vision_state.get(count_key) or 0) + 1
+                vision_state[count_key] = failures
+                limit = self.config.vision_transient_max_failures
+                label = "visão local" if kind == "vision_ollama" \
+                    else "visão OpenRouter"
+                reason = (f"resposta de {label} sem critérios "
+                          f"válidos {failures}/{limit}")
+                reason_key = "ollama_unavailable_reason" \
+                    if kind == "vision_ollama" \
+                    else "openrouter_unavailable_reason"
+                vision_state[reason_key] = reason
+                if failures >= limit:
+                    fail_key = "ollama_failed" \
+                        if kind == "vision_ollama" \
+                        else "openrouter_failed"
+                    vision_state[fail_key] = True
+                    vision_state[reason_key] = (
+                        reason + "; visão declarada indisponível "
+                        "nesta execução")
+                result["pending_kind"] = "invalid_response"
+                result["reason"] = reason + "; candidato pendente, " \
+                    "próximo tenta"
+            else:
+                # Só avaliação válida (aprovada ou vetada) zera o
+                # contador de falhas consecutivas.
+                vision_state[f"{kind}_transient_failures"] = 0
             result["provider"] = kind
             result["model"] = self.config.ollama_vision_model \
                 if kind == "vision_ollama" else \
@@ -2598,10 +2776,13 @@ class OpportunityEngine:
                 "criteria": {}, "veto_reasons": [],
                 "pending_kind": "vision_budget" if budget_blocked
                 else "vision_unavailable",
-                "reason": vision_state.get(
-                    "ollama_unavailable_reason",
-                    "avaliação visual indisponível ou teto atingido; "
-                    "nota não inventada")}
+                "reason": "; ".join(
+                    str(vision_state[k]) for k in (
+                        "ollama_unavailable_reason",
+                        "openrouter_unavailable_reason")
+                    if vision_state.get(k)) or
+                "avaliação visual indisponível ou teto atingido; "
+                "nota não inventada"}
 
     def _openrouter_vision(self, scene, cand, image_bytes):
         key = os.getenv("OPENROUTER_API_KEY", "")
@@ -3172,6 +3353,13 @@ class OpportunityEngine:
                     for kind in sorted(budget.exhausted)))
             if llm_status.startswith("partial"):
                 parts.append(f"llm_status={llm_status}")
+            vision_reason = "; ".join(
+                str(vision_state[k]) for k in (
+                    "ollama_unavailable_reason",
+                    "openrouter_unavailable_reason")
+                if vision_state.get(k))
+            if vision_reason:
+                parts.append(f"visão: {vision_reason}")
             partial_reason = "; ".join(parts) or "execução parcial"
         inputs = {"references": [r["video_id"] for r in references],
                   "vci_videos": sorted(vci_by_video.keys()),
@@ -3201,8 +3389,11 @@ class OpportunityEngine:
                 "opportunities": saved, "inputs": inputs,
                 "provider_calls": budget.summary(),
                 "llm_status": llm_status,
-                "vision_unavailable_reason": vision_state.get(
-                    "ollama_unavailable_reason"),
+                "vision_unavailable_reason": "; ".join(
+                    str(vision_state[k]) for k in (
+                        "ollama_unavailable_reason",
+                        "openrouter_unavailable_reason")
+                    if vision_state.get(k)) or None,
                 "note": "aprovar não produz nem publica; oportunidade "
                         "aprovada só avança para sprint de produção"}
 

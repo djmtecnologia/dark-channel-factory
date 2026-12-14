@@ -132,6 +132,7 @@ marcados `pending_resolution`.
 | `OPP_VISION_VETO_THRESHOLD` | 60 | overall mínimo p/ selecionar asset |
 | `OPP_VISION_RELEVANCE_FLOOR` | 50 | piso de relevância: abaixo veta mesmo com overall alto |
 | `OPP_VISION_QUALITY_FLOOR` | 40 | piso de qualidade: abaixo veta mesmo com overall alto |
+| `OPP_VISION_TRANSIENT_MAX_FAILURES` | 3 | timeouts consecutivos de visão antes de declarar indisponível na run |
 | `OPP_PACKAGE_DIR` | `opportunities` | pacotes manuais (fora do git) |
 
 Env inválida não fura teto (clamp). Falha de provedor não é retentada
@@ -255,3 +256,20 @@ demais painéis; sem sessão de tenant). Decisão via
   é expurgada também na leitura, antes do `--purge-expired`.
 - Título sugerido por LLM só entra se original (sem quase-cópia da
   referência) e sem promessa financeira garantida/link.
+
+
+## Parada precoce visual (fix 2026-12-14)
+
+Evidência real: `ReadTimeout` na 1ª avaliação (llava frio) marcava a
+visão como morta e a run parava após 1 chamada, com orçamento sobrando
+e sem motivo registrado. Correção: timeout é transitório — até
+`OPP_VISION_TRANSIENT_MAX_FAILURES` (default 3) timeouts consecutivos,
+cada tentativa reservando teto, sucesso zera o contador e o próximo
+candidato/cena tenta de novo; só ao esgotar a visão é declarada
+indisponível, com motivo em `vision_unavailable_reason`,
+`partial_reason` e `pending_reason` por cena. Payload do Ollama leva
+`keep_alive=10m` para não recarregar o modelo entre cenas. Candidato
+`selected` abaixo do piso é rebaixado com motivo (sem fantasma),
+pendente sem preview volta para busca nova, e a busca pede resultados
+além dos candidatos já vistos na cena para o rerun não travar nos
+mesmos primeiros resultados.

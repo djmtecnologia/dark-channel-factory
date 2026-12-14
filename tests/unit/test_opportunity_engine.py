@@ -1409,3 +1409,218 @@ def test_review_invalid_preview_vetoed_not_pending_forever(tmp_path):
     # Candidatos já vetados não são reavaliados; busca pode repetir
     # p/ tentar candidatos novos, mas visão não é gasta neles.
     assert second["provider_calls"]["used"]["vision_ollama"] == 0
+
+
+# ---------------- parada precoce visual (fix 2026-12-14)
+
+class _ReadTimeout(Exception):
+    pass
+
+
+def test_vision_timeout_transient_does_not_kill_run(tmp_path):
+    """Caso real 2026-12-14: ReadTimeout na 1ª avaliação (llava frio)
+    parava a run inteira após 1 chamada, orçamento sobrando e
+    vision_unavailable_reason null. Timeout é transitório: próximo
+    candidato/cena tenta, top 3 avançam."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise _ReadTimeout("modelo frio")
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(tmp_path, vision=vision)
+    used = result["provider_calls"]["used"]
+    assert used["vision_ollama"] > 1
+    assert used["visual_search"] > 0
+    resolved = [
+        sum(1 for sc in o["visual_plan"]["scenes"]
+            if sc["resolution_status"] == "resolved")
+        for o in result["opportunities"][:3]]
+    assert all(n >= 6 for n in resolved), resolved
+    # Motivo do timeout registrado, nunca parada silenciosa.
+    assert result["vision_unavailable_reason"]
+    assert "timeout" in result["vision_unavailable_reason"].lower()
+
+
+def test_vision_timeouts_exhausted_reason_explicit(tmp_path):
+    """Timeouts consecutivos esgotados: para, mas com motivo explícito
+    na run, no partial_reason e por cena; teto respeitado."""
+    def vision(scene, cand, image_bytes):
+        raise _ReadTimeout("sempre")
+
+    cfg = _pexels_only_config(tmp_path)
+    _, _, result = generate(tmp_path, config=cfg, vision=vision)
+    used = result["provider_calls"]["used"]
+    assert used["vision_ollama"] == cfg.vision_transient_max_failures
+    assert result["status"] == "partial"
+    assert "timeout" in result["vision_unavailable_reason"].lower()
+    assert "timeout" in result["partial_reason"].lower()
+    for opp in result["opportunities"][:3]:
+        for sc in opp["visual_plan"]["scenes"]:
+            if sc["resolution_status"] != "resolved":
+                assert sc.get("pending_reason"), sc
+
+
+def test_real_state_rerun_advances_top3_no_ghost_selected(tmp_path):
+    """Fixture do estado real: top com cenas resolvidas + selecionado
+    abaixo do piso + pendentes antigos; rerun avança as top 3, sem
+    selected fantasma e preservando decisão."""
+    def low_vision(scene, cand, image_bytes):
+        return {"relevance": 10, "quality": 80, "continuity": 85,
+                "aspect_fit": 95, "has_logo_or_brand": False,
+                "has_readable_third_party_text": False,
+                "has_known_person_face": False, "has_watermark": False,
+                "is_black_or_empty": False, "notes": "fora do roteiro"}
+
+    cfg_old = OpportunityConfig(
+        package_base=str(tmp_path / "pkgs"), source_order=["pexels"],
+        vision_relevance_floor=0, vision_quality_floor=0)
+    store, service = make_service(tmp_path, config=cfg_old,
+                                  vision=low_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    service.decide(top["id"], "approved", "vai", now=NOW)
+
+    cfg_new = OpportunityConfig(package_base=str(tmp_path / "pkgs"),
+                                source_order=["pexels"])
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise _ReadTimeout("frio")
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    service2 = OpportunityEngine(
+        store, config=cfg_new,
+        search_transport=fixture_search_transport,
+        download_transport=fixture_preview_bytes,
+        vision_provider=vision)
+    second = service2.generate(now=NOW)
+    assert second["opportunities_created"] == 0
+    assert second["visual_reresolved"] == 3
+    assert second["provider_calls"]["used"]["vision_ollama"] > 1
+    for opp in second["opportunities"][:3]:
+        resolved = sum(1 for sc in opp["visual_plan"]["scenes"]
+                       if sc["resolution_status"] == "resolved")
+        assert resolved >= 6, (opp["title_suggested"], resolved)
+        for sc in opp["visual_plan"]["scenes"]:
+            for cand in sc["candidates"]:
+                if cand.get("status") == "selected":
+                    assert sc["selected_asset"] is not None
+                    assert cand["source_asset_id"] == \
+                        sc["selected_asset"]["source_asset_id"]
+            if sc["resolution_status"] != "resolved":
+                assert sc.get("pending_reason")
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    assert top2["status"] == "approved"
+    assert top2["decision_note"] == "vai"
+
+
+def test_pending_without_preview_searches_new_candidates(tmp_path):
+    """Pendente antigo sem preview utilizável não trava a cena: busca
+    nova na mesma execução resolve."""
+    def broken_vision(scene, cand, image_bytes):
+        raise RuntimeError("ollama fora do ar")
+
+    cfg = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+    store, service = make_service(tmp_path, config=cfg,
+                                  vision=broken_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    # Apaga previews do pacote e os preview_url persistidos via rerun
+    # com download quebrado: pendente fica sem bytes utilizáveis.
+    for preview in Path(top["package_dir"]).rglob("scene_*.jpg"):
+        preview.unlink()
+
+    searched = {"n": 0}
+
+    def search(source, query, asset_type, per_page):
+        searched["n"] += 1
+        return fixture_search_transport(source, query, asset_type,
+                                        per_page)
+
+    service2 = OpportunityEngine(
+        store, config=cfg, search_transport=search,
+        download_transport=fixture_preview_bytes,
+        vision_provider=fixture_vision_provider)
+    second = service2.generate(now=NOW)
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    assert searched["n"] > 0
+    assert all(sc["resolution_status"] == "resolved"
+               for sc in top2["visual_plan"]["scenes"])
+
+
+def test_evaluation_history_does_not_block_scene(tmp_path):
+    """Histórico de avaliações antigas (vetados) não conta no limite
+    de 6/cena da execução: cena com muitos vetados antigos resolve."""
+    cfg = _pexels_only_config(tmp_path, visual_resolve_top_n=1)
+
+    def low_vision(scene, cand, image_bytes):
+        return {"relevance": 10, "quality": 90, "continuity": 90,
+                "aspect_fit": 90}
+
+    store, service = make_service(tmp_path, config=cfg,
+                                  vision=low_vision)
+    first = service.generate(now=NOW)
+    top = first["opportunities"][0]
+    vetoed = sum(1 for sc in top["visual_plan"]["scenes"]
+                 for c in sc["candidates"] if c.get("status") == "vetoed")
+    assert vetoed >= 6
+
+    service2 = OpportunityEngine(
+        store, config=cfg, search_transport=fixture_search_transport,
+        download_transport=fixture_preview_bytes,
+        vision_provider=fixture_vision_provider)
+    second = service2.generate(now=NOW)
+    top2 = [o for o in second["opportunities"] if o["id"] == top["id"]][0]
+    assert second["provider_calls"]["used"]["vision_ollama"] > 0
+    assert any(sc["resolution_status"] == "resolved"
+               for sc in top2["visual_plan"]["scenes"])
+
+
+def test_vision_invalid_json_once_does_not_kill_run(tmp_path):
+    """Review PR #21: resposta sem JSON uma vez é falha de formato
+    limitada, não provedor fora do ar — não mata a run como o
+    timeout fazia."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("ollama sem JSON de avaliação")
+        return fixture_vision_provider(scene, cand, image_bytes)
+
+    _, _, result = generate(tmp_path, vision=vision)
+    assert result["provider_calls"]["used"]["vision_ollama"] > 1
+    resolved = [
+        sum(1 for sc in o["visual_plan"]["scenes"]
+            if sc["resolution_status"] == "resolved")
+        for o in result["opportunities"][:3]]
+    assert all(n >= 6 for n in resolved), resolved
+
+
+def test_vision_garbage_does_not_reset_transient_counter(tmp_path):
+    """Review PR #21: timeout e resposta sem critérios alternados não
+    zeram o contador — a visão é declarada indisponível no limite,
+    sem queimar o teto inteiro (42) sem resolver nada."""
+    calls = {"n": 0}
+
+    def vision(scene, cand, image_bytes):
+        calls["n"] += 1
+        if calls["n"] % 2:
+            raise _ReadTimeout("frio")
+        return {"bogus": 1}
+
+    cfg = _pexels_only_config(tmp_path)
+    _, _, result = generate(tmp_path, config=cfg, vision=vision)
+    used = result["provider_calls"]["used"]["vision_ollama"]
+    assert used == cfg.vision_transient_max_failures
+    assert result["status"] == "partial"
+    assert result["vision_unavailable_reason"]
+    for opp in result["opportunities"][:3]:
+        for sc in opp["visual_plan"]["scenes"]:
+            if sc["resolution_status"] != "resolved":
+                assert sc.get("pending_reason"), sc
