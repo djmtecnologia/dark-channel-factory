@@ -84,6 +84,17 @@ REVIEW_STATUS = "pending_derik_review"
 DB_STATUS_AWAITING = "AWAITING_APPROVAL"
 DB_STATUS_FAILED_QC = "FAILED_QC"
 SECTIONS = ("hook", "development", "proof", "cta_affiliate")
+# Calibração real 2026-12-14: roteiro de ~1.207 palavras narrado por
+# Edge en-US-GuyNeural a +10% rendeu 384,34s (~3,14 palavras/s), não
+# os 525s planejados a 2,3 palavras/s; o Validator STANDARD_10MIN
+# reprovou abaixo de 480s. Miramos 570s com margem, sem baixar o QC.
+NARRATION_WORDS_PER_SECOND = 3.15
+QC_MIN_DURATION_SECONDS = 480.0
+SCRIPT_TARGET_DURATION_SECONDS = 570.0
+# Review PR #29: 5% de margem (504s) é fino p/ variação de
+# TTS/voz/idioma fora da calibração en-US; 540s = QC + 12,5%,
+# ainda abaixo do alvo de 570s e do template (~590s).
+SCRIPT_MIN_ESTIMATED_SECONDS = 540.0
 
 _LANGUAGE_CODES = {"en": "en-US", "de": "de-DE", "es": "es-ES",
                    "fr": "fr-FR", "pt": "pt-BR"}
@@ -291,6 +302,24 @@ def _words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
 
+def script_word_count(script: Any) -> int:
+    if not isinstance(script, dict):
+        return 0
+    return sum(_words(str(item.get("narration") or ""))
+               for item in script.get("scenes") or []
+               if isinstance(item, dict))
+
+
+def estimate_script_duration_seconds(script: Any) -> float:
+    """Duração estimada pela calibração real da narração do piloto."""
+    return script_word_count(script) / NARRATION_WORDS_PER_SECOND
+
+
+def script_target_words() -> int:
+    return int(round(SCRIPT_TARGET_DURATION_SECONDS
+                     * NARRATION_WORDS_PER_SECOND))
+
+
 def _section_sentences(section: str, label: str, angle: str,
                        affiliate_configured: bool) -> List[str]:
     """Frases originais do template. Sem resultado/número inventado:
@@ -306,6 +335,10 @@ def _section_sentences(section: str, label: str, angle: str,
         "If you are a beginner, this order matters more than any single tool choice.",
         "Spending in the wrong order is how small experiments turn into expensive subscriptions you forget to cancel.",
         "Keep a notebook open, because the useful part is the checklist, not a secret trick.",
+        "We will itemize the bill line by line, run one clearly hypothetical numeric example, and finish with a checklist you can reuse before any renewal.",
+        "That structure matters because a single monthly price hides at least four different costs that behave in completely different ways.",
+        "Some costs are predictable, some scale with every attempt, and some only show up as lost evenings fixing output that looked finished.",
+        "If you track only the subscription, you are budgeting for the smallest and friendliest part of the experiment.",
         "And a quick disclosure before we start: this video was produced with AI assistance, and every claim here should be checked against your own numbers before you spend anything.",
     ]
     development = [
@@ -348,6 +381,44 @@ def _section_sentences(section: str, label: str, angle: str,
         "Finally, keep the workflow documented as you go.",
         "A simple page with your steps, your costs, and your mistakes becomes the asset that survives any single tool.",
         "Tools change prices and features every few months; your documented process is what compounds.",
+        "Let us itemize a realistic starter bill without pretending these are universal prices, because plans and regions change.",
+        "Line one is the main AI assistant subscription, the tool you open every day to draft, summarize, code, or plan.",
+        "Line two is usage-based charges: credits, generations, minutes, or operations that grow every time the workflow runs.",
+        "Line three is production tooling, such as editing, voice, captions, storage, or a scheduler, and each one wants its own monthly fee.",
+        "Line four is the boring infrastructure people forget: a domain, hosting, backups, and the storage where finished work actually lives.",
+        "Line five is payment and platform friction, including transaction fees, taxes, and currency conversion if you pay in another currency.",
+        "Line six is your time, priced honestly, including learning, prompting, reviewing, fixing, publishing, and answering comments.",
+        "Line seven is the cost of mistakes: a wrong claim you must correct, a video you must re-render, or a month paid for a tool you never opened.",
+        "Write those seven lines down before you buy anything, even if some of them start at zero, because zero is a decision you should make on purpose.",
+        "Now a numeric example, and I will label it clearly: this is hypothetical arithmetic, not a result, not a testimonial, and not a promise.",
+        "Imagine your fixed subscriptions add up to forty units of currency per month and usage adds another fifteen in a normal month.",
+        "Imagine you publish four finished pieces that month and spend ten hours total producing and reviewing them.",
+        "Your cash cost per finished piece is fifty-five divided by four, which is thirteen seventy-five, before counting your time at all.",
+        "If you value your hour at even a modest rate, the time line can quietly become larger than every subscription combined.",
+        "That is why a tool that saves money but doubles review time can make the real cost per result worse, not better.",
+        "Run the same arithmetic with your own prices, your own hours, and your own output count; the method transfers even when the numbers do not.",
+        "Notice what this example deliberately leaves out: revenue, because revenue is the variable nobody can honestly promise you in a video like this.",
+        "Costs can be measured this week; income depends on audience, offer, timing, and work that has not happened yet.",
+        "Anyone who merges those two columns into certain profit is selling certainty they do not own.",
+        "Next, the common mistakes that inflate the bill fastest.",
+        "Mistake one is buying the annual plan before the workflow has survived a single month of real use.",
+        "The discount feels smart, but it converts a cheap experiment into a year-long commitment to an unproven process.",
+        "Mistake two is stacking tools that overlap: three assistants, two editors, and four schedulers cannot all be the bottleneck.",
+        "Mistake three is automating before the manual version works, which only produces the wrong output at higher speed.",
+        "Mistake four is ignoring usage ceilings until a deadline, then paying rush upgrades under pressure.",
+        "Mistake five is counting drafts as output, because unfinished work still consumed credits and hours while producing nothing anyone can use.",
+        "Mistake six is copying another creator's stack without copying their audience, budget, or years of practice, which are the parts that made it work.",
+        "Mistake seven is never cancelling, letting small renewals accumulate into a second rent payment for software you barely remember choosing.",
+        "Each mistake has the same cure: a written cap, a review date, and one finished output before the next purchase.",
+        "Here is the checklist in the order I would actually run it.",
+        "First, name the job and the finished output in one sentence each.",
+        "Second, list the seven cost lines and fill in real prices from the official pricing pages, not from a video description.",
+        "Third, check the usage ceiling and the renewal price, because the second month is the honest price.",
+        "Fourth, set a total experiment cap and a calendar date to judge it, and put both where you will see them.",
+        "Fifth, run the workflow manually once, end to end, timing yourself, before automating any step.",
+        "Sixth, count only finished outputs and divide the full cost, including hours, by that number.",
+        "Seventh, cancel or downgrade anything that did not earn its place, and write down what you learned while it is still fresh.",
+        "That checklist is deliberately unglamorous, and that is exactly why it protects beginners better than a new tool announcement.",
         "Let us talk about the free tiers for a moment, because free is a price too.",
         "A free plan usually trades money for limits, watermarks, slower processing, or your data being used to improve someone else's product.",
         "That trade can be perfectly fine for a first test, as long as you know you are making it.",
@@ -397,12 +468,29 @@ def _section_sentences(section: str, label: str, angle: str,
         "Share the method, not just the result, when you talk about it.",
         "People trust a process they can inspect far more than a claim they have to take on faith.",
         "That trust is slow to build and very hard to buy back once spent.",
+        "Let us make the verification concrete enough that you could audit your own month in fifteen minutes.",
+        "Open your bank or card statement and highlight every charge connected to the workflow, including the small ones you meant to cancel.",
+        "Open your calendar or time tracker and add the production hours, including the evening spent fixing captions or re-rendering.",
+        "Open the folder where finished work lives and count only pieces that were actually published, delivered, or used.",
+        "Those three sources, statement, calendar, and output folder, are harder to fool than memory, and memory is where budgets go to be flattered.",
+        "If a tool does not appear in any finished piece, it is not part of the workflow yet; it is a subscription looking for a justification.",
+        "Compare two months only when the output type is similar, because a month of experiments and a month of production are different activities.",
+        "And keep the raw notes, not just the conclusion, so future you can see which assumption changed when prices or tools change.",
+        "This is also where a part two becomes honest instead of decorative.",
+        "A useful follow-up is not a victory lap; it is the same measurement repeated after more time, including what got cancelled and what broke.",
+        "If the numbers improve, show the method that improved them; if they get worse, say so plainly and show what you cut.",
+        "Viewers can smell a follow-up that only reports the good month, and that smell costs more trust than a disappointing number ever will.",
+        "So the commitment here is simple: measure again, publish the comparison, and let the checklist, not the hype, decide the next purchase.",
+        "That is the difference between content about costs and content that merely uses costs as a hook.",
     ]
     if affiliate_configured:
         cta = [
             "If you want the exact tool mentioned in the description, the link is below, and here is the disclosure again: it is an affiliate link, which means the channel may earn a commission at no extra cost to you.",
             "Use it only if the tool fits the checklist from this video, not because a video told you to hurry.",
             "Compare the current price and limits yourself before deciding, because plans change.",
+            "Before you click anything, run the seven-line checklist with your own numbers and your own renewal dates.",
+            "If the tool still earns its place after that arithmetic, the link will still be there; urgency is a sales tactic, not a budgeting method.",
+            "And in the next video we repeat this measurement with real tracked numbers, including what gets cancelled, so bring your cost-per-result to the comments.",
             "And tell me in the comments which cost surprised you most: the subscription, the usage charges, or the hours.",
             "Your answer decides what the next cost breakdown covers.",
             "If this slower, honest format helps you, subscribe so the next breakdown finds you before your next renewal date does.",
@@ -411,6 +499,9 @@ def _section_sentences(section: str, label: str, angle: str,
         cta = [
             "There is no product link in this description, on purpose: the recommendation is the checklist, not a checkout page.",
             "Run the numbers for your own situation first, and only then decide whether any tool deserves your money.",
+            "Before buying anything, run the seven-line checklist with your own numbers and your own renewal dates.",
+            "If a tool still earns its place after that arithmetic, buy it then; urgency is a sales tactic, not a budgeting method.",
+            "And in the next video we repeat this measurement with real tracked numbers, including what gets cancelled, so bring your cost-per-result to the comments.",
             "Tell me in the comments which cost surprised you most: the subscription, the usage charges, or the hours.",
             "Your answer decides what the next cost breakdown covers, and the next video goes deeper on the step beginners usually skip.",
             "If this slower, honest format helps you, subscribe so the next breakdown finds you before your next renewal date does.",
@@ -436,13 +527,17 @@ def build_template_script(*, title: str, brief: Dict[str, Any],
     pools = {section: list(_section_sentences(
         section, label, angle, affiliate_configured))
         for section in SECTIONS}
+    planned_total = sum(float(scene.get("duration_seconds") or 60)
+                        for scene in scenes) or 1.0
+    scale = SCRIPT_TARGET_DURATION_SECONDS / planned_total
     scene_scripts = []
     for scene in scenes:
         section = scene.get("section") or "development"
         if section not in pools:
             section = "development"
-        target = max(35, int(float(scene.get("duration_seconds")
-                                   or 60) * 2.3))
+        target = max(35, int(round(
+            float(scene.get("duration_seconds") or 60) * scale
+            * NARRATION_WORDS_PER_SECOND)))
         picked: List[str] = []
         while pools[section] and _words(" ".join(picked)) < target:
             picked.append(pools[section].pop(0))
@@ -528,14 +623,21 @@ def validate_script(script: Any, scenes: Sequence[Dict[str, Any]], *,
     if not affiliate_configured and re.search(
             r"(?i)link (is )?below|link in the description", text):
         reasons.append("roteiro promete link sem produto configurado")
-    target = sum(float(s.get("duration_seconds") or 60)
-                 for s in scenes) * 2.3
-    if total_words < target * 0.45:
+    estimated = total_words / NARRATION_WORDS_PER_SECOND
+    if estimated < SCRIPT_MIN_ESTIMATED_SECONDS:
         reasons.append(
-            f"roteiro curto demais ({total_words} palavras p/ "
-            f"~{int(target)} esperadas)")
-    if total_words > target * 1.8:
-        reasons.append(f"roteiro longo demais ({total_words} palavras)")
+            f"roteiro curto demais: {total_words} palavras ≈ "
+            f"{estimated:.0f}s estimados a "
+            f"{NARRATION_WORDS_PER_SECOND} palavras/s, abaixo do "
+            f"mínimo de {SCRIPT_MIN_ESTIMATED_SECONDS:.0f}s "
+            f"(QC STANDARD_10MIN exige "
+            f"{QC_MIN_DURATION_SECONDS:.0f}s); alvo "
+            f"~{script_target_words()} palavras/"
+            f"{SCRIPT_TARGET_DURATION_SECONDS:.0f}s")
+    if estimated > SCRIPT_TARGET_DURATION_SECONDS * 1.5:
+        reasons.append(
+            f"roteiro longo demais ({total_words} palavras ≈ "
+            f"{estimated:.0f}s estimados)")
     return reasons
 
 
@@ -609,8 +711,14 @@ class OllamaScriptProvider:
             "JSON only: {\"scenes\":[{\"index\":1,\"section\":\"hook\","
             "\"narration\":\"...\"}]} with exactly "
             f"{len(scenes)} scenes in the given order/sections.\n"
-            f"Language: {context.get('language_code')}. About 2.3 "
-            "words per second of each scene duration.\n"
+            f"Language: {context.get('language_code')}. Narration "
+            f"runs at {NARRATION_WORDS_PER_SECOND} words per second; "
+            f"write about {script_target_words()} words total "
+            f"(~{SCRIPT_TARGET_DURATION_SECONDS:.0f} seconds), "
+            "scaling each scene proportionally to its seconds. "
+            "Include itemized costs, one clearly hypothetical "
+            "numeric example, common mistakes, a reusable "
+            "checklist, and a part-two follow-up commitment.\n"
             "Rules: honest cost transparency; declare AI assistance; "
             "never promise guaranteed income/results; never invent "
             "numbers, results, testimonials or before/after proof; "
@@ -623,7 +731,7 @@ class OllamaScriptProvider:
         payload: Dict[str, Any] = {
             "model": self.config.script_model, "prompt": prompt,
             "stream": False, "keep_alive": "10m",
-            "options": {"temperature": 0.6, "num_predict": 2600}}
+            "options": {"temperature": 0.6, "num_predict": 4200}}
         if self.output_mode == "schema":
             payload["format"] = script_schema()
         elif self.output_mode == "json":
@@ -1617,11 +1725,17 @@ class OpportunityProduction:
                     if (production_dir / "assets").is_dir() else []:
                 cached += 1
         existing = self._existing_job(f"opp-pilot:{opp['id']}")
+        cached_script = ((existing.script_data or {}).get("script")
+                         if existing else None)
+        cached_words = script_word_count(cached_script) \
+            if isinstance(cached_script, dict) else 0
+        cached_estimated = (cached_words / NARRATION_WORDS_PER_SECOND
+                            if cached_words else None)
         script_calls = self.pconfig.script_llm_max_calls
         # Estimativa declarada (não promessa): TTS+Whisper ~5min,
         # render 1080p30 ~1,2x a duração em CPU/QSV de notebook,
         # roteiro LLM local até teto x timeout no pior caso.
-        render_estimate = int(total_seconds * 1.2) + 300
+        render_estimate = int(max(total_seconds, SCRIPT_TARGET_DURATION_SECONDS) * 1.2) + 300
         thumbnail_plan = self._thumbnail_plan(
             opp, production_dir=production_dir,
             brief=opp.get("brief") or {})
@@ -1663,7 +1777,24 @@ class OpportunityProduction:
             "script": {"llm_local_max_calls": script_calls,
                        "model": self.pconfig.script_model,
                        "fallback": "template_honest",
-                       "openrouter_max_calls": 0},
+                       "openrouter_max_calls": 0,
+                       "target_words": script_target_words(),
+                       "target_duration_seconds":
+                           SCRIPT_TARGET_DURATION_SECONDS,
+                       "min_estimated_seconds":
+                           SCRIPT_MIN_ESTIMATED_SECONDS,
+                       "qc_min_duration_seconds":
+                           QC_MIN_DURATION_SECONDS,
+                       "narration_words_per_second":
+                           NARRATION_WORDS_PER_SECOND,
+                       "cached_script_words": cached_words or None,
+                       "cached_estimated_seconds": (
+                           round(cached_estimated, 1)
+                           if cached_estimated else None),
+                       "cached_will_regenerate": bool(
+                           cached_estimated is not None
+                           and cached_estimated
+                           < SCRIPT_MIN_ESTIMATED_SECONDS)},
             "render": {"resolution": "1920x1080", "fps": 30,
                        "subtitles": "amarelas burn-in (pipeline "
                                     "existente)",
@@ -2617,9 +2748,25 @@ class OpportunityProduction:
         script, script_info = self._build_script(
             opp, brief, scenes, title, affiliate, language_code,
             cached_script if isinstance(cached_script, dict) else None)
+        estimated_seconds = estimate_script_duration_seconds(script)
+        script_info = {**script_info,
+                       "words": script_word_count(script),
+                       "estimated_duration_seconds":
+                           round(estimated_seconds, 1),
+                       "qc_min_duration_seconds":
+                           QC_MIN_DURATION_SECONDS}
+        if estimated_seconds < SCRIPT_MIN_ESTIMATED_SECONDS:
+            raise OpportunityBlocked(
+                f"roteiro bloqueado antes do render: "
+                f"{script_info['words']} palavras ≈ "
+                f"{estimated_seconds:.0f}s estimados, abaixo do "
+                f"mínimo de {SCRIPT_MIN_ESTIMATED_SECONDS:.0f}s "
+                f"(QC STANDARD_10MIN exige "
+                f"{QC_MIN_DURATION_SECONDS:.0f}s); nada renderizado")
         self._emit(f"roteiro pronto ({script_info['source']}, "
                    f"{script_info['llm_calls_used']} chamada(s) LLM "
-                   "local, custo 0)")
+                   f"local, custo 0, {script_info['words']} palavras "
+                   f"≈ {estimated_seconds:.0f}s estimados)")
         materialized = self._materialize_assets(
             opp, scenes, production_dir)
         thumbnail = self._thumbnail(
@@ -2633,7 +2780,13 @@ class OpportunityProduction:
         narration_by_index = {item.get("index"): item.get("narration")
                               for item in script["scenes"]}
         for scene, mat in zip(scenes, materialized):
-            duration = float(scene.get("duration_seconds") or 60)
+            # Cenas redistribuídas pela narração real estimada, não
+            # pelo plano antigo de 525s que o QC reprovou.
+            narration_words = _words(str(narration_by_index.get(
+                scene.get("index")) or ""))
+            duration = narration_words / NARRATION_WORDS_PER_SECOND \
+                if narration_words else float(
+                    scene.get("duration_seconds") or 60)
             script_scenes.append({
                 "index": scene.get("index"),
                 "section": scene.get("section"),
