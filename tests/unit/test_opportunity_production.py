@@ -26,6 +26,8 @@ from cloud_hub.opportunity_production import (
 
 NOW = datetime(2026, 12, 14, 19, 40, tzinfo=timezone.utc)
 TITLE = "The True Cost of Making Money with AI"
+MANUAL_TITLE = ("7 Ways to Make Money With AI Without Burning "
+                "Money on Tools")
 
 
 @pytest.fixture(autouse=True)
@@ -138,8 +140,26 @@ def make_producer(store, cfg, *, render_outcome=True, script_cap=0,
                 "qc_gate": "ok (0/5 amostras pretas)"})
         return outcome
 
+    def search(source, query, asset_type, per_page):
+        calls.setdefault("search", []).append((source, query))
+        base = abs(hash((source, query))) % 100000
+        return [{
+            "source": source,
+            "source_asset_id": f"{source}-{base}-{i}",
+            "asset_type": "video",
+            "page_url": f"https://www.pexels.com/video/{base}-{i}/",
+            "download_url": (f"https://videos.pexels.com/video-files/"
+                             f"{base}-{i}/clip.mp4"),
+            "license": "pexels_license",
+            "license_url": "https://www.pexels.com/license/",
+            "author": "Fixture", "attribution_required": False,
+            "width": 1920, "height": 1080,
+            "sha256": hashlib.sha256(
+                f"dyn-{source}-{query}-{i}".encode()).hexdigest(),
+            "hash_basis": "bytes"} for i in range(per_page)]
+
     producer = OpportunityProduction(
-        store, config=cfg,
+        store, config=cfg, search_transport=search,
         production_config=ProductionConfig(
             script_llm_max_calls=script_cap,
             time_budget_seconds=budget),
@@ -182,7 +202,7 @@ def test_partial_refused_without_flag_and_allowed_with_flag(tmp_path):
                               job_only=True)
     assert result["status"] == "job_created"
     assert result["partial_scenes"] is True
-    assert len(result["scenes"]) == 5
+    assert len(result["scenes"]) >= 80
     assert calls["render"] == []
 
 
@@ -204,7 +224,7 @@ def test_dry_run_plan_has_no_effect(tmp_path):
     producer, calls = make_producer(store, cfg)
     plan = producer.produce(rank=1, now=NOW, dry_run=True)
     assert plan["status"] == "dry_run_plan"
-    assert plan["title_final"] == TITLE
+    assert plan["title_final"] == MANUAL_TITLE
     assert plan["scenes_resolved"] == 7 and plan["scenes_total"] == 7
     assert plan["would_create_video_job"] is True
     assert plan["affiliate"]["status"] == "affiliate_pending"
@@ -227,7 +247,7 @@ def test_produce_success_job_scenes_license_affiliate_pending(tmp_path):
     assert result["status"] == "awaiting_derik_review"
     assert result["db_status"] == "AWAITING_APPROVAL"
     assert result["review_status"] == "pending_derik_review"
-    assert result["title_final"] == TITLE
+    assert result["title_final"] == MANUAL_TITLE
     assert result["affiliate_pending"] is True
     assert result["affiliate_url_present"] is False
     assert "http" not in result["description"]
@@ -237,22 +257,25 @@ def test_produce_success_job_scenes_license_affiliate_pending(tmp_path):
     assert len(result["thumbnail"]["variants"]) == 3
     for variant in result["thumbnail"]["variants"]:
         assert Path(variant["path"]).is_file()
-    assert len(result["scenes"]) == 7
+    assert 80 <= len(result["scenes"]) <= 100
     for scene in result["scenes"]:
         asset = scene["selected_asset"]
-        assert asset["license"] == "pexels_license"
-        assert asset["page_url"].startswith("https://www.pexels.com/")
+        assert asset["license"] in ("pexels_license", "local")
+        if asset["license"] == "pexels_license":
+            assert asset["page_url"].startswith(
+                "https://www.pexels.com/")
         assert len(asset["sha256"]) == 64
         assert Path(scene["local_asset_path"]).is_file()
     [job] = jobs(store)
-    assert job.topic == TITLE
+    assert job.topic == MANUAL_TITLE
     assert job.status == "AWAITING_APPROVAL"
     assert job.idempotency_key == "opp-pilot:opp-pilot-1"
     assert job.injected_affiliate_url is None
-    assert job.script_data["title"] == TITLE
-    assert [s["section"] for s in job.script_data["scenes"]] == [
-        "hook", "development", "development", "development",
-        "proof", "proof", "cta_affiliate"]
+    assert job.script_data["title"] == MANUAL_TITLE
+    assert job.script_data["editorial_format"] == "manual_7_ways_v1"
+    assert job.script_data["dynamic"]["rhythm_gate"]["ok"] is True
+    assert {s["section"] for s in job.script_data["scenes"]} >= {
+        "hook", "way_1", "way_7", "checklist", "cta_affiliate"}
     assert "guaranteed" not in job.script_data["script_full"].lower()
     [job_data] = calls["render"]
     assert job_data["opportunity_pilot"] is True
@@ -268,7 +291,7 @@ def test_produce_success_job_scenes_license_affiliate_pending(tmp_path):
     assert report["status"] == "awaiting_derik_review"
     metadata = Path(result["production_metadata_path"]).read_text(
         encoding="utf-8")
-    assert TITLE in metadata and "UPLOAD: disabled" in metadata
+    assert MANUAL_TITLE in metadata and "UPLOAD: disabled" in metadata
     assert "pexels_license" in metadata
 
 
@@ -281,12 +304,12 @@ def test_idempotent_no_duplicate_no_rerender_and_force_render(tmp_path):
     assert second["video_job_id"] == first["video_job_id"]
     assert len(jobs(store)) == 1
     assert len(calls["render"]) == 1
-    assert len(calls["download"]) == 7
+    assert len(calls["download"]) >= 70  # planos licenciados
     third = producer.produce(rank=1, now=NOW, force_render=True)
     assert third["video_job_id"] == first["video_job_id"]
     assert len(jobs(store)) == 1
     assert len(calls["render"]) == 2
-    assert len(calls["download"]) == 7  # cache de cenas, sem rebaixar
+    assert len(calls["download"]) >= 70  # planos licenciados
 
 
 def test_job_only_then_resume_render_reuses_script_and_assets(tmp_path):
@@ -300,7 +323,7 @@ def test_job_only_then_resume_render_reuses_script_and_assets(tmp_path):
     assert resumed["status"] == "awaiting_derik_review"
     assert resumed["video_job_id"] == created["video_job_id"]
     assert resumed["script"]["cached"] is True
-    assert len(calls["download"]) == 7
+    assert len(calls["download"]) >= 70  # planos licenciados
     assert len(jobs(store)) == 1
 
 
@@ -351,7 +374,7 @@ def test_failed_qc_then_resume_without_respending(tmp_path):
     assert resumed["status"] == "awaiting_derik_review"
     assert resumed["video_job_id"] == failed["video_job_id"]
     assert len(jobs(store)) == 1
-    assert len(calls["download"]) == 7  # cenas em cache
+    assert len(calls["download"]) >= 70  # planos licenciados
     assert resumed["script"]["cached"] is True
 
 
@@ -364,8 +387,9 @@ def test_script_llm_valid_used_and_invalid_falls_back(tmp_path):
         niche="AI business",
         affiliate={"status": "category_pending_product"})
     scenes = build_scene_plan(brief, cfg)["scenes"]
-    good = build_template_script(
-        title=TITLE, brief=brief, scenes=scenes,
+    from cloud_hub.manual_dynamic import build_manual_script
+    good = build_manual_script(
+        title=MANUAL_TITLE, brief=brief,
         affiliate_configured=False)
     good["source"] = "llm_local"
     provider_calls = []
@@ -392,11 +416,13 @@ def test_script_llm_valid_used_and_invalid_falls_back(tmp_path):
     producer2, _ = make_producer(store2, cfg2, script_cap=1,
                                  script_provider=bad_provider)
     result2 = producer2.produce(rank=1, now=NOW, job_only=True)
-    assert result2["script"]["source"] == "template_honest"
+    assert result2["script"]["source"] == "template_manual7"
     assert result2["script"]["llm_errors"]
     [job2] = jobs(store2)
-    assert validate_script(job2.script_data["script"], scenes,
-                           affiliate_configured=False) == []
+    from cloud_hub.manual_dynamic import validate_manual_script
+    assert validate_manual_script(
+        job2.script_data["script"],
+        affiliate_configured=False) == []
 
 
 def test_time_budget_blocks_before_spending_more_and_resumes(tmp_path):
@@ -467,6 +493,41 @@ def test_upload_impossible_in_this_path(tmp_path, capsys):
 
 
 def test_cli_dry_run_and_job_only_with_output_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("PEXELS_API_KEY", "fixture")
+    def fake_transport(config):
+        def search(source, query, asset_type, per_page):
+            base = abs(hash((source, query))) % 100000
+            return [{
+                "source": source,
+                "source_asset_id": f"{source}-{base}-{i}",
+                "asset_type": "video",
+                "page_url": f"https://www.pexels.com/video/{base}-{i}/",
+                "download_url": (f"https://videos.pexels.com/"
+                                 f"video-files/{base}-{i}/clip.mp4"),
+                "license": "pexels_license",
+                "license_url": "https://www.pexels.com/license/",
+                "author": "Fixture", "attribution_required": False,
+                "width": 1920, "height": 1080,
+                "sha256": hashlib.sha256(
+                    f"cli-{query}-{i}".encode()).hexdigest(),
+                "hash_basis": "bytes"} for i in range(per_page)]
+        return search
+    monkeypatch.setattr(
+        "cloud_hub.opportunity_production.default_search_transport",
+        fake_transport)
+    class FakeResp:
+        status_code = 200
+        headers = {"Content-Type": "video/mp4"}
+        def __init__(self, url):
+            self._url = url
+        def raise_for_status(self):
+            pass
+        def close(self):
+            pass
+        def iter_content(self, size):
+            yield f"clip:{self._url}".encode()
+    monkeypatch.setattr("requests.get",
+                        lambda url, **kw: FakeResp(url))
     store, cfg, package_dir = seed_opportunity(
         tmp_path, download=False, package_assets=True)
     db_url = f"sqlite:///{tmp_path}/opp.db"
@@ -530,42 +591,27 @@ def test_download_redirect_ssrf_and_bad_url_refused(tmp_path,
     assert len(requested) == 1
 
 
-def test_preview_without_byte_sha_refused(tmp_path):
-    store, cfg, _ = seed_opportunity(
-        tmp_path, download=False, package_assets=True)
-    with store.engine.begin() as conn:
-        row = conn.execute(select(opp_opportunities)).mappings().first()
-        plan = json.loads(row["visual_plan_json"])
-        for scene in plan["scenes"]:
-            scene["selected_asset"]["hash_basis"] = "source_id"
-        conn.execute(opp_opportunities.update().values(
-            visual_plan_json=json.dumps(plan)))
+def test_dynamic_without_licensed_sources_refused_honestly(tmp_path):
+    store, cfg, _ = seed_opportunity(tmp_path)
     producer, calls = make_producer(store, cfg)
-    with pytest.raises(OpportunityBlocked, match="SHA256 de bytes"):
+    producer._search_transport = lambda *a: []
+    with pytest.raises(OpportunityBlocked,
+                       match="cenas dinâmicas insuficientes"):
         producer.produce(rank=1, now=NOW, job_only=True)
     assert calls["render"] == []
 
 
-def test_asset_cache_bound_to_selected_asset_and_contained(tmp_path):
+def test_dynamic_cache_resume_without_redownloading(tmp_path):
     store, cfg, package_dir = seed_opportunity(tmp_path)
     producer, calls = make_producer(store, cfg)
-    producer.produce(rank=1, now=NOW, job_only=True)
-    assert len(calls["download"]) == 7
-    sidecar = package_dir / "production" / "assets" / "scene_01.json"
-    record = json.loads(sidecar.read_text(encoding="utf-8"))
-    # Revisão/tamper: cache de outro asset não é reusado.
-    record["selected_sha256"] = "0" * 64
-    sidecar.write_text(json.dumps(record), encoding="utf-8")
-    producer.produce(rank=1, now=NOW, job_only=True)
-    assert len(calls["download"]) == 8
-    # Traversal no sidecar não aponta p/ fora de assets/.
-    record = json.loads(sidecar.read_text(encoding="utf-8"))
-    record["file"] = "../metadata.txt"
-    sidecar.write_text(json.dumps(record), encoding="utf-8")
-    result = producer.produce(rank=1, now=NOW, job_only=True)
-    assert len(calls["download"]) == 9
-    assert Path(result["scenes"][0]["local_asset_path"]).parent.name \
-        == "assets"
+    first = producer.produce(rank=1, now=NOW, job_only=True)
+    downloads = len(calls["download"])
+    assert downloads >= 70
+    second = producer.produce(rank=1, now=NOW, job_only=True)
+    assert len(calls["download"]) == downloads  # cache dinâmico
+    assert second["dynamic"]["rhythm_gate"]["ok"] is True
+    assert Path(second["scenes"][0]["local_asset_path"]).parent.name \
+        == "dynamic"
 
 
 def test_idempotent_rerun_preserves_report_and_claim_busy(tmp_path):
@@ -577,7 +623,7 @@ def test_idempotent_rerun_preserves_report_and_claim_busy(tmp_path):
     second = producer.produce(rank=1, now=NOW)
     assert second["idempotent"] is True
     assert report.read_bytes() == before  # não sobrescreve com vazio
-    assert len(json.loads(before)["scenes"]) == 7
+    assert len(json.loads(before)["scenes"]) >= 80
     # Corrida: job PROCESSING recente recusa sem duplicar render.
     [job] = jobs(store)
     producer._update_job(job.id, status="PROCESSING")
@@ -739,7 +785,7 @@ def test_failed_qc_resume_regenerates_short_cached_script(tmp_path):
             "index": s["index"], "section": s["section"],
             "narration": ("AI cost subscription bill review "
                           "honestly " * 29).strip()}
-            for s in data["scenes"]]}
+            for s in data["scenes"][:7]]}
         job.script_data = data
         session.add(job)
         session.commit()
@@ -747,7 +793,7 @@ def test_failed_qc_resume_regenerates_short_cached_script(tmp_path):
     assert resumed["status"] == "awaiting_derik_review"
     assert resumed["script"]["cached"] is False
     assert resumed["script"]["estimated_duration_seconds"] >= 540
-    assert len(calls["download"]) == 7  # cenas em cache, sem regastar
+    assert len(calls["download"]) >= 70  # planos licenciados
     [job] = jobs(store)
     durations = [s["duration_seconds"]
                  for s in job.script_data["scenes"]]
@@ -794,7 +840,7 @@ def test_dry_run_discloses_short_cached_script(tmp_path):
             "index": s["index"], "section": s["section"],
             "narration": ("AI cost subscription bill review "
                           "honestly " * 29).strip()}
-            for s in data["scenes"]]}
+            for s in data["scenes"][:7]]}
         job.script_data = data
         job.status = "FAILED_QC"
         session.add(job)

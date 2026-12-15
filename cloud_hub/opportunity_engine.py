@@ -5694,6 +5694,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         help="cria/reusa o VideoJob + roteiro/cenas/"
                              "thumbnail/metadata sem renderizar "
                              "(retomada renderiza depois)")
+    parser.add_argument("--proof-seconds", type=float, default=None,
+                        metavar="SEGUNDOS",
+                        help="prova de ritmo do manual 7 maneiras: "
+                             "renderiza só os primeiros N segundos "
+                             "(ex.: 60) com cenas dinâmicas p/ Derik "
+                             "aprovar antes do render cheio; NÃO "
+                             "publica e não é o vídeo final")
     parser.add_argument("--force-render", action="store_true",
                         help="renderiza de novo job piloto já em "
                              "AWAITING_APPROVAL (sem duplicar job; "
@@ -5776,11 +5783,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                             or args.thumbnail_max_cost_usd is not None
                             or args.thumbnail_model is not None
                             or args.thumbnail_max_attempts_per_variant
-                            is not None):
+                            is not None
+                            or args.proof_seconds is not None):
         combo_error = ("--allow-partial-production/--job-only/"
                        "--force-render/--script-llm-max-calls/"
                        "--production-time-budget-seconds/"
-                       "--thumbnail-* só com "
+                       "--thumbnail-*/--proof-seconds só com "
                        "--produce-approved-rank/--produce-approved")
     elif producing and args.dry_run and (args.job_only
                                          or args.force_render):
@@ -5859,7 +5867,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 dry_run=args.dry_run,
                 allow_partial=args.allow_partial_production,
                 job_only=args.job_only,
-                force_render=args.force_render, now=now)
+                force_render=args.force_render,
+                proof_seconds=args.proof_seconds, now=now)
         elif args.dry_run:
             # Dry-run de geração é SEMPRE memória+fixture:
             # --db-url/DATABASE_URL são

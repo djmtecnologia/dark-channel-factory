@@ -1,0 +1,584 @@
+"""Formato manual "7 maneiras" + cenas dinâmicas (sprint 2026-12-15).
+
+Derik rejeitou o piloto de 591s: 7 assets/~84s cada, repetindo e
+chato, e pediu conteúdo que agregue na vida da pessoa — transformar
+o viral num manual "7 maneiras de resolver seu problema".
+
+Este módulo é a camada editorial/visual nova, pura e testável:
+
+- título manual ``7 Ways to [problema] Without [dor]``;
+- roteiro template honesto: problema -> 7 maneiras numeradas (passo
+  a passo, exemplo, custo, erro a evitar) -> checklist aplicável
+  -> CTA com disclosure; sem promessa garantida, sem número
+  inventado como fato (exemplo rotulado hipotético);
+- shot list a partir da narração: corte a cada 5-8s, 80-100 planos
+  únicos num vídeo de ~570s, busca em lote por batida semântica,
+  vídeo primeiro, foto com teto, gráfico local a cada ~35s;
+- seleção com dedup duro (source_asset_id + SHA256) e vetagem por
+  visão em folha de contato por batida, dentro de teto;
+- gate de ritmo: reprova plano longo, asset repetido ou foto demais
+  ANTES de declarar sucesso;
+- prova de 60s: fatia inicial p/ Derik aprovar o ritmo antes do
+  render cheio.
+
+Nenhuma rede aqui: busca/download/visão são transportes injetados
+pelo chamador (fontes licenciadas do opportunity_engine). Upload
+não existe neste caminho.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+MANUAL_FORMAT = "manual_7_ways_v1"
+SHOT_MIN_SECONDS = 5.0
+SHOT_MAX_SECONDS = 8.0
+SHOT_TARGET_SECONDS = 6.5
+RHYTHM_MAX_SHOT_SECONDS = 10.0
+PHOTO_MAX_RATIO = 0.20
+GRAPHIC_EVERY_SECONDS = 35.0
+WORDS_PER_SECOND = 3.15
+
+# As 7 maneiras do manual de custo (tema make_money/cost). Cada uma:
+# título, passo a passo, exemplo, custo, erro a evitar, query visual.
+WAYS: List[Dict[str, Any]] = [
+    {"title": "Define the job before you buy any tool",
+     "query": "person writing plan notebook desk",
+     "steps": ["Write the exact task in one sentence",
+               "Describe what a finished result looks like",
+               "Count how often the task really happens"],
+     "example": "a weekly report you already produce by hand",
+     "cost": "zero; this step is paper and honesty",
+     "mistake": "buying a subscription to discover what you needed"},
+    {"title": "Start with the smallest stack that finishes work",
+     "query": "minimal workspace laptop coffee",
+     "steps": ["Pick one main AI assistant",
+               "Keep files and notes in one place you control",
+               "Add a second tool only after a full week of use"],
+     "example": "one assistant plus a folder beats five overlapping apps",
+     "cost": "one subscription instead of a stack of them",
+     "mistake": "stacking tools that all promise the same automation"},
+    {"title": "Price the real usage, not the entry plan",
+     "query": "calculator bills budgeting desk",
+     "steps": ["Check credits, generations and seat limits",
+               "Read the renewal price, not the intro discount",
+               "Ask what happens when you hit the ceiling mid-month"],
+     "example": "a cheap tier that blocks you at your busiest moment",
+     "cost": "the second month is the honest price",
+     "mistake": "budgeting only the advertised first-tier price"},
+    {"title": "Automate only what already works by hand",
+     "query": "workflow automation flowchart screen",
+     "steps": ["Run the process manually once, end to end",
+               "Time yourself and write down every step",
+               "Automate the boring middle, keep human review"],
+     "example": "a lead list cleaned by hand before any automation",
+     "cost": "automation operations grow with every run",
+     "mistake": "automating a broken process at higher speed"},
+    {"title": "Cap the experiment and set a judgment date",
+     "query": "calendar planning deadline desk",
+     "steps": ["Decide the maximum you will spend to learn",
+               "Put a review date on the calendar today",
+               "Change one variable at a time until that date"],
+     "example": "a thirty-day test with a written spending cap",
+     "cost": "a capped experiment cannot quietly become rent",
+     "mistake": "letting an experiment drift while it keeps billing"},
+    {"title": "Count cost per finished result, including your hours",
+     "query": "spreadsheet numbers analysis laptop",
+     "steps": ["Add subscriptions, usage charges and renewals",
+               "Add your hours for prompting, review and rework",
+               "Divide by finished outputs people actually used"],
+     "example": "fifty-five in cash costs over four finished pieces",
+     "cost": "your time is usually the largest line on the bill",
+     "mistake": "counting drafts and views as if they were results"},
+    {"title": "Cancel what did not earn its place",
+     "query": "person closing laptop tidy desk",
+     "steps": ["Review every subscription once a month",
+               "Cancel first and resubscribe only if you miss it",
+               "Keep your documented process, it outlives any tool"],
+     "example": "a tool absent from every finished piece gets cut",
+     "cost": "small renewals accumulate into a second rent",
+     "mistake": "never cancelling and forgetting what you pay for"},
+]
+
+CHECKLIST = [
+    "Name the job and the finished output in one sentence each",
+    "List every cost line with real prices from official pages",
+    "Check the usage ceiling and the renewal price",
+    "Set a spending cap and a judgment date",
+    "Run the workflow by hand once before automating",
+    "Divide full cost, including hours, by finished outputs",
+    "Cancel or downgrade anything that did not earn its place",
+]
+
+
+def manual_title(brief: Dict[str, Any]) -> str:
+    """Título manual a partir do tema/dor; nunca copia a referência."""
+    theme = str((brief or {}).get("theme") or "")
+    if theme in ("make_money", "cost_pricing", "transparency_ethics",
+                 "beginners", "general", ""):
+        return ("7 Ways to Make Money With AI Without Burning "
+                "Money on Tools")
+    label = re.sub(r"[^A-Za-z ]+", " ", theme.replace("_", " ")).strip()
+    label = " ".join(label.split()).title() or "AI Business"
+    return f"7 Ways to Fix {label} Without Wasting Money on Tools"
+
+
+def _words(text: str) -> int:
+    return len(re.findall(r"\S+", text or ""))
+
+
+def _way_narration(index: int, way: Dict[str, Any]) -> str:
+    steps = ". ".join(
+        f"Step {n}: {step}" for n, step in enumerate(way["steps"], 1))
+    return (
+        f"Way number {index}: {way['title']}. {steps}. "
+        f"Here is a concrete example: {way['example']}. "
+        f"Now the cost side, because every way in this manual has a "
+        f"price: {way['cost']}. "
+        f"And the mistake to avoid here is {way['mistake']}. "
+        f"Do this way in order, write down what you spent in money "
+        f"and hours, and only move to the next way when this one is "
+        f"finished work, not a draft. That discipline is what turns "
+        f"a viral idea into a manual you can actually use this week, "
+        f"with your own numbers, your own prices, and no promise "
+        f"from anyone about what you will earn. "
+        f"Say the result of this way out loud in one plain "
+        f"sentence. If it needs hype to sound impressive, it is not "
+        f"finished yet. Finished means someone else could repeat "
+        f"your steps and check your cost line.")
+
+
+def build_manual_script(*, title: str, brief: Dict[str, Any],
+                        affiliate_configured: bool,
+                        language_code: str = "en-US") -> Dict[str, Any]:
+    """Roteiro manual determinístico (~570s estimados a 3,15 p/s)."""
+    scenes: List[Dict[str, Any]] = []
+    hook = (
+        "A viral video can show you someone else's result, but it "
+        "cannot run your week for you. So this is the manual "
+        "version: seven ways to make money with AI without burning "
+        "money on tools, in the order you should actually do them. "
+        "Each way has steps you can follow today, a concrete "
+        "example, the real cost side, and the mistake that makes "
+        "beginners pay twice. No hype, no income promise, and no "
+        "hidden sponsor pitch disguised as advice. Quick disclosure: "
+        "this video was produced with AI assistance, and every cost "
+        "here should be checked against your own numbers before you "
+        "spend anything. Keep a notebook open, because by the end "
+        "you will have a checklist you can run before any renewal, "
+        "any upgrade, and any shiny new tool announcement.")
+    scenes.append({"index": 1, "section": "hook", "way_number": None,
+                   "narration": hook,
+                   "on_screen_text": "7 WAYS - THE MANUAL"})
+    for i, way in enumerate(WAYS, 1):
+        scenes.append({
+            "index": i + 1, "section": f"way_{i}", "way_number": i,
+            "narration": _way_narration(i, way),
+            "on_screen_text": f"WAY {i}/7"})
+    checklist_text = ". ".join(
+        f"Check {n}: {item}" for n, item in enumerate(CHECKLIST, 1))
+    scenes.append({
+        "index": 9, "section": "checklist", "way_number": None,
+        "narration": (
+            "Now the checklist you can apply today, in order. "
+            + checklist_text + ". "
+            "Run it before you buy, before you renew, and before you "
+            "copy anyone else's stack. The example numbers in this "
+            "manual are hypothetical arithmetic, not a result, not a "
+            "testimonial, and not a promise. Costs can be measured "
+            "this week; income depends on audience, offer, timing, "
+            "and work that has not happened yet. Measure again in a "
+            "normal week, publish the comparison to yourself, and "
+            "let the checklist, not the hype, decide the next "
+            "purchase. That is how a viral topic becomes something "
+            "that genuinely adds value to your life instead of "
+            "another subscription you forget to cancel."),
+        "on_screen_text": "CHECKLIST - APPLY TODAY"})
+    if affiliate_configured:
+        cta = (
+            "One of the ways mentioned automation, so here is the "
+            "disclosure again: the tool link in the description is "
+            "an affiliate link, which means the channel may earn a "
+            "commission at no extra cost to you. Use it only if it "
+            "passes the checklist from this manual, and compare the "
+            "current price and limits yourself first. Tell me in the "
+            "comments which of the seven ways you will run first, "
+            "and bring your cost per finished result. In the next "
+            "video we repeat this measurement with tracked numbers, "
+            "including what gets cancelled. Subscribe so the "
+            "follow-up finds you before your next renewal date does.")
+    else:
+        cta = (
+            "There is no product link in this description, on "
+            "purpose: the recommendation is the manual, not a "
+            "checkout page. Run the seven ways with your own numbers "
+            "first, and only then decide whether any tool deserves "
+            "your money. Tell me in the comments which way you will "
+            "run first, and bring your cost per finished result. In "
+            "the next video we repeat this measurement with tracked "
+            "numbers, including what gets cancelled. Subscribe so "
+            "the follow-up finds you before your next renewal date "
+            "does, and we will compare methods, not hype.")
+    scenes.append({"index": 10, "section": "cta_affiliate",
+                   "way_number": None, "narration": cta,
+                   "on_screen_text": "WHICH WAY FIRST?"})
+    return {"source": "template_manual7", "format": MANUAL_FORMAT,
+            "language": language_code, "title": title,
+            "scenes": scenes,
+            "disclosure": "AI-assisted production; no income promise; "
+                          "costs must be verified by the viewer."}
+
+
+def validate_manual_script(script: Any, *,
+                           affiliate_configured: bool,
+                           guarantee_reason: Optional[Callable] = None
+                           ) -> List[str]:
+    """Motivos de rejeição do roteiro manual (LLM ou template)."""
+    reasons: List[str] = []
+    if not isinstance(script, dict):
+        return ["roteiro manual não é objeto"]
+    scenes = script.get("scenes")
+    if not isinstance(scenes, list) or len(scenes) != 10:
+        return ["roteiro manual precisa de 10 seções "
+                "(hook + 7 maneiras + checklist + CTA)"]
+    sections = [str(s.get("section") or "") for s in scenes
+                if isinstance(s, dict)]
+    expected = (["hook"] + [f"way_{i}" for i in range(1, 8)]
+                + ["checklist", "cta_affiliate"])
+    if sections != expected:
+        reasons.append(f"seções manuais divergentes: {sections}")
+    total = 0
+    full = []
+    for scene in scenes:
+        if not isinstance(scene, dict):
+            reasons.append("seção manual inválida")
+            continue
+        narration = str(scene.get("narration") or "")
+        total += _words(narration)
+        full.append(narration)
+        if _words(narration) < 40:
+            reasons.append(f"{scene.get('section')}: narração curta")
+        if "http://" in narration or "https://" in narration \
+                or "<" in narration:
+            reasons.append(f"{scene.get('section')}: link/HTML")
+        if str(scene.get("section") or "").startswith("way_"):
+            low = narration.lower()
+            for marker in ("step", "example", "cost", "mistake"):
+                if marker not in low:
+                    reasons.append(
+                        f"{scene.get('section')}: sem {marker} "
+                        "(manual exige passo/exemplo/custo/erro)")
+    text = " ".join(full)
+    if "checklist" not in text.lower():
+        reasons.append("sem checklist final aplicável")
+    if not re.search(r"(?i)\bAI\b|artificial intelligence", text):
+        reasons.append("sem declaração de uso de IA")
+    if affiliate_configured and not re.search(
+            r"(?i)affiliate|commission", text):
+        reasons.append("afiliado sem disclosure no roteiro manual")
+    if not affiliate_configured and re.search(
+            r"(?i)link (is )?below|link in the description", text):
+        reasons.append("roteiro promete link sem produto configurado")
+    if guarantee_reason is not None:
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            disclaimer = re.search(
+                r"(?i)\b(no|not|never|nothing|without)\b[^.]{0,30}"
+                r"\b(guarantee[ds]?|promise[ds]?)\b", sentence) and not \
+                re.search(r"(?i)not only|\$|\b(earn|make|get)\b[^.]{0,30}"
+                          r"(money|income|rich|\d)", sentence)
+            if guarantee_reason(sentence) and not disclaimer:
+                reasons.append("promessa garantida de renda/resultado")
+                break
+    estimated = total / WORDS_PER_SECOND
+    if estimated < 540.0:
+        reasons.append(
+            f"roteiro manual curto: {total} palavras ≈ "
+            f"{estimated:.0f}s estimados, abaixo de 540s")
+    if estimated > 640.0:
+        reasons.append(
+            f"roteiro manual longo: {total} palavras ≈ "
+            f"{estimated:.0f}s estimados, acima de 640s")
+    return reasons
+
+
+# ----------------------------------------------------------------------
+# Shot list dinâmica
+# ----------------------------------------------------------------------
+
+_BEAT_QUERIES = {
+    "hook": "person watching phone surprised city",
+    "checklist": "checklist clipboard checking items",
+    "cta_affiliate": "person typing comment laptop home",
+}
+
+
+def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Planos de 5-8s a partir da narração, batida por seção.
+
+    Cada seção é uma batida semântica (busca em lote); dentro dela,
+    planos de ~6,5s com query variada e texto na tela da maneira.
+    A cada ~35s entra um gráfico local (número/checklist), custo
+    zero e natureza visual diferente do B-roll.
+    """
+    shots: List[Dict[str, Any]] = []
+    cursor = 0.0
+    since_graphic = 0.0
+    for scene in script.get("scenes") or []:
+        section = str(scene.get("section") or "development")
+        way_number = scene.get("way_number")
+        words = _words(str(scene.get("narration") or ""))
+        section_seconds = words / WORDS_PER_SECOND
+        count = max(1, int(round(section_seconds
+                                 / SHOT_TARGET_SECONDS)))
+        duration = section_seconds / count
+        if section.startswith("way_") and way_number:
+            base_query = WAYS[int(way_number) - 1]["query"]
+        else:
+            base_query = _BEAT_QUERIES.get(
+                section, "person working laptop modern office")
+        sentences = re.split(r"(?<=[.!?])\s+",
+                             str(scene.get("narration") or ""))
+        for n in range(count):
+            excerpt = sentences[min(n, len(sentences) - 1)] \
+                if sentences else ""
+            graphic = since_graphic >= GRAPHIC_EVERY_SECONDS
+            shot = {
+                "index": len(shots) + 1,
+                "beat": section,
+                "section": section,
+                "way_number": way_number,
+                "start_seconds": round(cursor, 2),
+                "duration_seconds": round(duration, 2),
+                "narration_excerpt": excerpt[:200],
+                "query": base_query if n == 0 else
+                f"{base_query} {'close up' if n % 2 else 'wide shot'}",
+                "on_screen_text": scene.get("on_screen_text"),
+                "kind": "graphic" if graphic else "licensed",
+                "preferred_type": "video",
+            }
+            shots.append(shot)
+            cursor += duration
+            since_graphic = 0.0 if graphic else since_graphic + duration
+    return shots
+
+
+def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
+                total_seconds: Optional[float] = None
+                ) -> Dict[str, Any]:
+    """Gate de ritmo: plano longo/repetido/foto demais reprova."""
+    reasons: List[str] = []
+    if not shots:
+        return {"ok": False, "reasons": ["sem planos"],
+                "shots": 0}
+    durations = [float(s.get("duration_seconds") or 0) for s in shots]
+    total = total_seconds or sum(durations)
+    longest = max(durations)
+    if longest > RHYTHM_MAX_SHOT_SECONDS:
+        reasons.append(
+            f"plano de {longest:.1f}s acima do teto de ritmo "
+            f"{RHYTHM_MAX_SHOT_SECONDS:.0f}s (corte a cada 5-8s)")
+    seen_sha: Dict[str, int] = {}
+    seen_id: Dict[str, int] = {}
+    photos = 0
+    licensed = 0
+    for shot in shots:
+        asset = shot.get("selected_asset") or {}
+        sha = shot.get("downloaded_sha256") or asset.get("sha256")
+        if sha:
+            if sha in seen_sha:
+                reasons.append(
+                    f"asset repetido (SHA256) nos planos "
+                    f"{seen_sha[sha]} e {shot.get('index')}")
+            seen_sha[str(sha)] = int(shot.get("index") or 0)
+        source_id = asset.get("source_asset_id")
+        if source_id:
+            key = f"{asset.get('source')}:{source_id}"
+            if key in seen_id:
+                reasons.append(
+                    f"asset repetido ({key}) nos planos "
+                    f"{seen_id[key]} e {shot.get('index')}")
+            seen_id[key] = int(shot.get("index") or 0)
+        if shot.get("kind") == "licensed":
+            licensed += 1
+            if asset.get("asset_type") == "image":
+                photos += 1
+    if licensed and photos / licensed > PHOTO_MAX_RATIO:
+        reasons.append(
+            f"fotos paradas {photos}/{licensed} acima do teto de "
+            f"{int(PHOTO_MAX_RATIO * 100)}% dos planos licenciados")
+    expected_min = int(total / (SHOT_MAX_SECONDS + 0.5))
+    if len(shots) < expected_min:
+        reasons.append(
+            f"só {len(shots)} planos p/ {total:.0f}s "
+            f"(mínimo {expected_min} p/ corte a cada 5-8s)")
+    return {"ok": not reasons, "reasons": reasons,
+            "shots": len(shots), "total_seconds": round(total, 1),
+            "longest_shot_seconds": round(longest, 2),
+            "photos": photos, "licensed": licensed,
+            "graphics": sum(1 for s in shots
+                            if s.get("kind") == "graphic")}
+
+
+def select_shot_candidates(
+        shots: Sequence[Dict[str, Any]],
+        candidates_by_beat: Dict[str, List[Dict[str, Any]]],
+        *, vetted_ids: Optional[set] = None
+        ) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Escolhe asset único por plano: vídeo primeiro, foto com teto.
+
+    ``vetted_ids`` (folha de contato) restringe aos aprovados quando
+    presente. Retorna (planos com selected_asset, motivos de falta).
+    """
+    used_ids: set = set()
+    used_sha: set = set()
+    licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
+    photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
+    photos = 0
+    missing: List[str] = []
+    selected: List[Dict[str, Any]] = []
+    for shot in shots:
+        shot = dict(shot)
+        if shot.get("kind") == "graphic":
+            selected.append(shot)
+            continue
+        pool = list(candidates_by_beat.get(str(shot.get("beat")))
+                    or [])
+        # Vídeo primeiro; dentro do tipo, maior resolução primeiro.
+        pool.sort(key=lambda c: (
+            0 if c.get("asset_type") == "video" else 1,
+            -int(c.get("width") or 0)))
+        chosen = None
+        for candidate in pool:
+            key = (f"{candidate.get('source')}:"
+                   f"{candidate.get('source_asset_id')}")
+            sha = candidate.get("sha256")
+            if key in used_ids or (sha and sha in used_sha):
+                continue
+            if vetted_ids is not None and key not in vetted_ids:
+                continue
+            if candidate.get("asset_type") == "image" \
+                    and photos >= photo_cap:
+                continue
+            chosen = candidate
+            break
+        if chosen is None:
+            missing.append(
+                f"plano {shot.get('index')} ({shot.get('beat')}): "
+                "sem candidato licenciado único aprovado")
+        else:
+            used_ids.add(f"{chosen.get('source')}:"
+                         f"{chosen.get('source_asset_id')}")
+            if chosen.get("sha256"):
+                used_sha.add(str(chosen["sha256"]))
+            if chosen.get("asset_type") == "image":
+                photos += 1
+            shot["selected_asset"] = chosen
+        selected.append(shot)
+    return selected, missing
+
+
+def contact_sheet_vetting(
+        candidates_by_beat: Dict[str, List[Dict[str, Any]]],
+        vision_provider: Optional[Callable],
+        *, max_calls: int) -> Dict[str, Any]:
+    """Vetagem Ollama em folha de contato: 1 chamada por batida.
+
+    O provider recebe (beat, candidatos) e devolve ids aprovados
+    (``source:source_asset_id``) ou dict com ``approved_ids``.
+    Teto duro de chamadas; falha marca parcial honesto e NÃO
+    aprova em silêncio (batida sem vetagem fica fora do conjunto
+    apenas se houve vetagem em alguma batida — chamador decide).
+    """
+    if vision_provider is None or max_calls <= 0:
+        return {"status": "skipped", "calls_used": 0,
+                "approved_ids": None,
+                "note": "vetagem visual desligada por teto 0; "
+                        "seleção por metadados/licença/dedup"}
+    approved: set = set()
+    calls = 0
+    errors: List[str] = []
+    vetted_beats = 0
+    for beat, candidates in candidates_by_beat.items():
+        if calls >= max_calls:
+            errors.append(f"teto de vetagem atingido antes de {beat}")
+            break
+        if not candidates:
+            continue
+        calls += 1
+        try:
+            result = vision_provider(beat, candidates)
+        except Exception as exc:
+            errors.append(f"{beat}: vetagem falhou "
+                          f"({type(exc).__name__})")
+            continue
+        ids = result.get("approved_ids") if isinstance(result, dict) \
+            else result
+        if not isinstance(ids, (list, tuple, set)):
+            errors.append(f"{beat}: vetagem sem approved_ids válido")
+            continue
+        vetted_beats += 1
+        approved.update(str(i) for i in ids)
+    return {"status": "ok" if not errors else "partial",
+            "calls_used": calls, "vetted_beats": vetted_beats,
+            "approved_ids": approved if vetted_beats else None,
+            "errors": errors}
+
+
+def render_graphic_card(text: str, subtitle: str = "") -> bytes:
+    """Gráfico local 1920x1080 (número/checklist) via Pillow."""
+    from PIL import Image, ImageDraw, ImageFont
+    image = Image.new("RGB", (1920, 1080), (16, 20, 32))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([0, 880, 1920, 1080], fill=(245, 197, 66))
+    def font(size: int):
+        for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
+                     "arialbd.ttf"):
+            try:
+                return ImageFont.truetype(name, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+    main = (text or "7 WAYS")[:40]
+    draw.text((960, 470), main, fill=(255, 255, 255),
+              font=font(120), anchor="mm")
+    if subtitle:
+        draw.text((960, 620), subtitle[:70], fill=(200, 210, 230),
+                  font=font(54), anchor="mm")
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue()
+
+
+def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
+                proof_seconds: float = 60.0
+                ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """Primeiros ~60s: narração cortada por palavras + planos."""
+    word_budget = int(proof_seconds * WORDS_PER_SECOND)
+    scenes = []
+    remaining = word_budget
+    for scene in script.get("scenes") or []:
+        if remaining <= 0:
+            break
+        words = str(scene.get("narration") or "").split()
+        take = words[:remaining]
+        remaining -= len(take)
+        scenes.append({**scene, "narration": " ".join(take)})
+    proof_script = {**script, "scenes": scenes,
+                    "proof_seconds": proof_seconds}
+    proof_shots = []
+    cursor = 0.0
+    for shot in shots:
+        if cursor >= proof_seconds:
+            break
+        duration = min(float(shot.get("duration_seconds") or 0),
+                       proof_seconds - cursor)
+        proof_shots.append({**shot, "duration_seconds":
+                            round(duration, 2)})
+        cursor += duration
+    return proof_script, proof_shots
+
+
+def shot_sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()

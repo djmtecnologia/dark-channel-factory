@@ -3155,11 +3155,14 @@ def render_video(job_data):
         ratio = total_audio_sec / sum(clip_durations)
         clip_durations = [d * ratio for d in clip_durations]
 
-        # Pacing Dinâmico: Corte estrito de 4.5s
+        # Pacing Dinâmico: Corte estrito de 4.5s.
+        # Planos dinâmicos do manual já vêm únicos de 5-8s: fatiar
+        # em 4.5s repetiria o MESMO asset (causa do piloto chato),
+        # então o teto aqui é 8s e nenhum plano é repetido.
         new_cenas = []
         new_durations = []
         new_sfx = []
-        MAX_DUR = 4.5
+        MAX_DUR = 8.0 if job_data.get("dynamic_shots") else 4.5
         for c, d, sfx in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths)))):
             while d > MAX_DUR:
                 new_cenas.append(c)
@@ -3330,6 +3333,25 @@ def render_video(job_data):
         print(f"✅ [QUALITY GATE] {gate_reason}")
 
         # 3.5 CONTROLE DE QUALIDADE (QC LOCAL)
+        # Prova de 60s do manual: só ritmo p/ Derik aprovar; QC de
+        # duração STANDARD_10MIN não se aplica e nada publica.
+        if job_data.get("proof_seconds"):
+            print("🎬 [PROVA 60s] Ritmo pronto p/ revisão de Derik; "
+                  "sem QC de duração, sem upload/publicação.")
+            meta_path = os.path.join(final_dest_dir,
+                                     f"metadata_{job_id}.txt")
+            if isinstance(job_data.get("_pilot_result"), dict):
+                job_data["_pilot_result"].update({
+                    "metadata_path": meta_path,
+                    "proof_seconds": job_data.get("proof_seconds")})
+            try:
+                with open(meta_path, "w", encoding="utf-8") as f:
+                    f.write(f"TITLE: {topic}\nPROOF_SECONDS: "
+                            f"{job_data.get('proof_seconds')}\n"
+                            "UPLOAD: disabled (proof only)\n")
+            except Exception:
+                pass
+            return True
         check_render_cancellation(job_data, stage="qc")
         from agents.validator.qc_agent import ValidatorAgent
         print("🔍 [Worker] Executando Agente Validador Local antes do Upload...")

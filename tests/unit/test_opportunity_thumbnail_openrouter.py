@@ -7,6 +7,7 @@ aprovado por Derik: US$ 1.00/vídeo (não US$ 5).
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
 from datetime import timedelta
@@ -62,8 +63,24 @@ def make_producer(store, cfg, *, thumbnail_provider=None,
     if affiliate is not None:
         cfg = OpportunityConfig(package_base=cfg.package_base,
                                 affiliate_by_country=affiliate)
+    def search(source, query, asset_type, per_page):
+        base = abs(hash((source, query))) % 100000
+        return [{
+            "source": source,
+            "source_asset_id": f"{source}-{base}-{i}",
+            "asset_type": "video",
+            "page_url": f"https://www.pexels.com/video/{base}-{i}/",
+            "download_url": (f"https://videos.pexels.com/video-files/"
+                             f"{base}-{i}/clip.mp4"),
+            "license": "pexels_license",
+            "license_url": "https://www.pexels.com/license/",
+            "author": "Fixture", "attribution_required": False,
+            "width": 1920, "height": 1080,
+            "sha256": hashlib.sha256(
+                f"thumb-dyn-{query}-{i}".encode()).hexdigest(),
+            "hash_basis": "bytes"} for i in range(per_page)]
     return OpportunityProduction(
-        store, config=cfg,
+        store, config=cfg, search_transport=search,
         production_config=production_config or ProductionConfig(
             script_llm_max_calls=0),
         download_transport=lambda url: f"asset:{url}".encode(),
