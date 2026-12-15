@@ -69,9 +69,19 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
   estruturado (Ollama `qwen2.5:3b`, teto do comando explícito,
   schema→json→text) validado (sem promessa garantida, sem link
   inventado, disclosure de IA/custo) ou template honesto
-  determinístico (~1.200 palavras p/ o plano de 525s) se o LLM
-  estiver indisponível/rejeitado. Nenhum número/resultado inventado;
-  a "prova" é método de verificação + conta de custos.
+  determinístico expandido se o LLM estiver indisponível/rejeitado.
+  Calibração real 2026-12-14: ~1.207 palavras narradas (Edge
+  en-US-GuyNeural +10%) renderam 384s (~3,14 palavras/s) e o QC
+  STANDARD_10MIN reprovou abaixo de 480s; o roteiro agora mira
+  ~570s estimados a 3,15 palavras/s (~1.800 palavras, template
+  ~1.860 ≈ 590s) com custos itemizados, exemplo numérico
+  hipotético rotulado, erros comuns, checklist e compromisso de
+  parte 2. Estimativa abaixo de 504s (mínimo do QC + 5%) é
+  bloqueada antes do render; o dry-run mostra alvo/mínimo e a
+  retomada de job FAILED_QC regenera roteiro curto em cache sem
+  regastar cenas/thumbnail, redistribuindo as cenas na nova
+  duração. Nenhum número/resultado inventado; a "prova" é método
+  de verificação + conta de custos.
 - Cenas: somente os assets licenciados selecionados (proveniência,
   licença e SHA256 no job e no relatório; dedup SHA256 entre cenas).
   Download só da `download_url` registrada em host de fonte
