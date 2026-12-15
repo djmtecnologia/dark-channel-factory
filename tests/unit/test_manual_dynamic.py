@@ -132,3 +132,42 @@ def test_proof_60_production_no_publish_no_final_status(tmp_path):
     assert len(jobs(store)) == 1
     assert jobs(store)[0].idempotency_key == \
         "opp-pilot-proof:opp-pilot-1"
+
+
+def test_review_proof_range_and_partial_vetting(tmp_path):
+    import pytest
+    from cloud_hub.opportunity_engine import OpportunityBlocked
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    for bad in (0, -5, 121, 600):
+        with pytest.raises(OpportunityBlocked, match="15s e 120s"):
+            producer.produce(rank=1, now=NOW, proof_seconds=bad)
+    assert jobs(store) == [] and calls["render"] == []
+    # Vetagem parcial: batida vetada restringe, não vetada não trava.
+    script = build_manual_script(
+        title="t", brief={}, affiliate_configured=False)
+    shots = build_shot_list(script)
+    beats = sorted({s["beat"] for s in shots
+                    if s["kind"] == "licensed"})
+    candidates = {beat: [_candidate(beat, i) for i in range(30)]
+                  for beat in beats}
+    def vision(beat, pool):
+        return {"approved_ids": [
+            f"pexels:{c['source_asset_id']}" for c in pool]}
+    vetting = contact_sheet_vetting(candidates, vision, max_calls=2)
+    selected, missing = select_shot_candidates(
+        shots, candidates, vetted_ids=vetting["approved_ids"])
+    assert missing == []
+
+
+def test_review_proof_report_separate_and_key(tmp_path):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    result = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert result["idempotency_key"] == "opp-pilot-proof:opp-pilot-1"
+    assert result["qc_report_path"].endswith(
+        "production-report-proof.json")
+    from pathlib import Path
+    assert Path(result["qc_report_path"]).is_file()
+    assert not (Path(result["qc_report_path"]).parent
+                / "production-report.json").exists()

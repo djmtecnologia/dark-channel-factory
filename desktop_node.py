@@ -3162,7 +3162,9 @@ def render_video(job_data):
         new_cenas = []
         new_durations = []
         new_sfx = []
-        MAX_DUR = 8.0 if job_data.get("dynamic_shots") else 4.5
+        # Dinâmico: NUNCA fatiar (repetiria o mesmo asset se o TTS
+        # alongar o áudio); plano único fica como está.
+        MAX_DUR = float("inf") if job_data.get("dynamic_shots") else 4.5
         for c, d, sfx in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths)))):
             while d > MAX_DUR:
                 new_cenas.append(c)

@@ -456,7 +456,12 @@ def select_shot_candidates(
             sha = candidate.get("sha256")
             if key in used_ids or (sha and sha in used_sha):
                 continue
-            if vetted_ids is not None and key not in vetted_ids:
+            if isinstance(vetted_ids, dict):
+                beat_approved = vetted_ids.get(str(shot.get("beat")))
+                if beat_approved is not None and \
+                        key not in beat_approved:
+                    continue
+            elif vetted_ids is not None and key not in vetted_ids:
                 continue
             if candidate.get("asset_type") == "image" \
                     and photos >= photo_cap:
@@ -497,6 +502,7 @@ def contact_sheet_vetting(
                 "note": "vetagem visual desligada por teto 0; "
                         "seleção por metadados/licença/dedup"}
     approved: set = set()
+    approved_by_beat: Dict[str, set] = {}
     calls = 0
     errors: List[str] = []
     vetted_beats = 0
@@ -519,10 +525,12 @@ def contact_sheet_vetting(
             errors.append(f"{beat}: vetagem sem approved_ids válido")
             continue
         vetted_beats += 1
-        approved.update(str(i) for i in ids)
+        beat_ids = {str(i) for i in ids}
+        approved_by_beat[str(beat)] = beat_ids
+        approved.update(beat_ids)
     return {"status": "ok" if not errors else "partial",
             "calls_used": calls, "vetted_beats": vetted_beats,
-            "approved_ids": approved if vetted_beats else None,
+            "approved_ids": approved_by_beat if vetted_beats else None,
             "errors": errors}
 
 
