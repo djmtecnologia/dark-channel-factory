@@ -216,6 +216,14 @@ class ProductionConfig:
         self.thumbnail_timeout_seconds = _clamp(
             _env_int("OPP_THUMBNAIL_OPENROUTER_TIMEOUT_SECONDS", 300),
             10, 900, 300)
+        # Retomada após erro HTTP anterior (ex.: 402 sem crédito na
+        # execução real): por padrão NÃO faz nova chamada paga — a
+        # reserva anterior já conta no teto e o fallback local é
+        # preservado. Só volta a chamar com opt-in explícito do
+        # operador (ex.: depois de adicionar crédito).
+        self.thumbnail_retry_after_http_error = os.getenv(
+            "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR", "").strip() \
+            .lower() in ("1", "true", "yes")
 
     def thumbnail_openrouter_blocker(self) -> Optional[str]:
         """Motivo p/ NÃO chamar OpenRouter, ou None se pode chamar.
@@ -1416,6 +1424,9 @@ class OpportunityProduction:
                                  "corrupt": False,
                                  "prior_spend_unknown": False,
                                  "prior_committed_usd": 0.0,
+                                 "prior_attempts": [],
+                                 "prior_errors": [],
+                                 "prior_http_error": False,
                                  "cached_variants": {}}
         if manifest_path.is_symlink():
             state.update(manifest_present=True, corrupt=True)
@@ -1459,12 +1470,36 @@ class OpportunityProduction:
             # bloqueando chamada paga até Derik revisar/apagar.
             state["prior_spend_unknown"] = bool(
                 openrouter.get("prior_spend_unknown"))
+            attempts = openrouter.get("attempts")
+            if isinstance(attempts, list):
+                state["prior_attempts"] = [
+                    a for a in attempts if isinstance(a, dict)]
+            errors = openrouter.get("errors")
+            if isinstance(errors, list):
+                state["prior_errors"] = [
+                    str(e)[:300] for e in errors]
+            state["prior_http_error"] = any(
+                str(a.get("outcome") or "").startswith("error:http")
+                for a in state["prior_attempts"]) or any(
+                "HTTP " in e for e in state["prior_errors"])
         for variant in manifest.get("variants") or []:
             if isinstance(variant, dict) and \
                     variant.get("variant") in ("A", "B", "C") and \
                     variant.get("source") == "openrouter":
                 state["cached_variants"][variant["variant"]] = variant
         return state
+
+    def _thumbnail_resume_blocker(
+            self, cache: Dict[str, Any]) -> Optional[str]:
+        if cache.get("prior_http_error") and not \
+                self.pconfig.thumbnail_retry_after_http_error:
+            return ("tentativa OpenRouter anterior falhou com erro "
+                    "HTTP (ex.: 402) e a reserva já conta no teto; "
+                    "retomada sem nova chamada paga, fallback local "
+                    "preservado (defina "
+                    "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR=1 p/ "
+                    "tentar de novo após corrigir a causa)")
+        return None
 
     def _thumbnail_openrouter_plan(
             self, *, approved: bool, production_dir: Path,
@@ -1482,6 +1517,8 @@ class OpportunityProduction:
             blocker = ("manifest de thumbnail anterior ilegível/"
                        "symlink ou gasto prévio desconhecido; "
                        "nenhuma chamada paga (fallback local)")
+        elif self._thumbnail_resume_blocker(cache):
+            blocker = self._thumbnail_resume_blocker(cache)
         elif missing <= 0:
             blocker = ("3 variantes OpenRouter já em cache; "
                        "nenhuma chamada paga")
@@ -2202,6 +2239,8 @@ class OpportunityProduction:
             blocker = ("manifest de thumbnail anterior ilegível/"
                        "symlink ou gasto prévio desconhecido; "
                        "nenhuma chamada paga (fallback local)")
+        if not blocker:
+            blocker = self._thumbnail_resume_blocker(cache)
         estimate = self.pconfig.thumbnail_estimated_cost_usd_per_call
         budget = ThumbnailBudget(
             self.pconfig.thumbnail_max_cost_usd,
@@ -2344,6 +2383,11 @@ class OpportunityProduction:
         else:
             source = "local_variants"
         summary = budget.summary()
+        if cache.get("prior_attempts"):
+            summary["attempts"] = list(
+                cache["prior_attempts"]) + list(summary["attempts"])
+            summary["prior_attempts_preserved"] = len(
+                cache["prior_attempts"])
         if estimate is None:
             summary["estimated_cost_usd_per_call"] = None
         summary["prior_spend_unknown"] = bool(
@@ -2361,7 +2405,7 @@ class OpportunityProduction:
             "partial": bool(fallback_letters) or bool(
                 summary.get("cap_exceeded_by_provider")),
             "blocker": blocker,
-            "errors": errors,
+            "errors": list(cache.get("prior_errors") or []) + errors,
             "strategy_source": strategy["source"],
         })
         manifest = {
@@ -2737,8 +2781,13 @@ class OpportunityProduction:
             "thumbnail_path": render_outcome.get("thumbnail_path")
             or thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
+            "failure_stage": render_outcome.get("failure_stage"),
+            "failure_detail": render_outcome.get("failure_detail"),
+            "render_error": render_outcome.get("error"),
             "qc": {"outcome": status,
                    "gate": render_outcome.get("qc_gate"),
+                   "failure_stage": render_outcome.get(
+                       "failure_stage"),
                    "note": "Quality Gate cena-preta/legenda + "
                            "ValidatorAgent do desktop_node; "
                            "FAILED_QC nunca é sucesso"},
