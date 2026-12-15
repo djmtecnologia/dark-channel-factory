@@ -172,3 +172,36 @@ local A/B/C). A retomada do job `FAILED` reusa roteiro em cache,
 cenas materializadas e **não faz nova chamada paga de thumbnail**
 por padrão; só tenta de novo com
 `OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR=1` após corrigir a causa.
+
+## Manual "7 maneiras" + cenas dinâmicas (2026-12-15)
+
+Derik assistiu ao piloto de 591s (QC técnico aprovado) e rejeitou:
+cenas repetindo, vídeo chato — 7 assets/~84s cada. Pedido dele:
+conteúdo que agregue na vida da pessoa, transformar o viral num
+manual "7 maneiras de resolver seu problema". Este corte NÃO publica.
+
+- Título manual `7 Ways to [problema] Without [dor]` (ex.: "7 Ways
+  to Make Money With AI Without Burning Money on Tools"), sem
+  copiar o viral.
+- Roteiro (LLM local ou template honesto): hook/problema → 7
+  maneiras numeradas (passo a passo, exemplo, custo, erro a
+  evitar) → checklist aplicável hoje → CTA com disclosure
+  IA/afiliado. Sem promessa garantida; exemplo numérico rotulado
+  hipotético. Duração calibrada 540-600s estimados.
+- Cenas dinâmicas: corte a cada 5-8s, 80-100 planos únicos
+  licenciados (Pexels/Pixabay/Coverr, vídeo primeiro, foto ≤20%),
+  busca em lote por batida semântica (teto
+  `OPP_DYNAMIC_SEARCH_MAX_CALLS`, default 40), dedup duro
+  source_asset_id+SHA256, vetagem Ollama em folha de contato por
+  batida (teto `OPP_DYNAMIC_VISION_MAX_CALLS`, default 6),
+  gráfico local de número/checklist a cada ~35s, texto na tela
+  por maneira. Cache em `production/dynamic/` p/ retomada sem
+  regastar busca/download/thumbnail/afiliado.
+- Gate de ritmo antes do render: plano >10s, asset repetido ou
+  foto >20% reprova com motivo; sem candidato único suficiente,
+  recusa honesta — nunca repete cena nem usa asset sem licença.
+- Prova de 60s (`--proof-seconds 60`): renderiza só o início com
+  cenas dinâmicas p/ Derik aprovar o ritmo antes do render cheio
+  (18-30 min). Job separado `opp-pilot-proof:<id>`, status
+  `proof_ready_for_derik`, sem QC de duração, upload desligado.
+  Só depois da aprovação dele roda a produção completa.

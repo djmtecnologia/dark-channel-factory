@@ -73,10 +73,16 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
+from cloud_hub.manual_dynamic import (
+    MANUAL_FORMAT, build_manual_script, build_shot_list,
+    contact_sheet_vetting, manual_title, proof_slice,
+    render_graphic_card, rhythm_gate, select_shot_candidates,
+    validate_manual_script,
+)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
-    opp_opportunities, validate_candidate,
+    default_search_transport, opp_opportunities, validate_candidate,
 )
 
 PILOT_VERSION = "opp-production-pilot-v1"
@@ -232,6 +238,12 @@ class ProductionConfig:
         # reserva anterior já conta no teto e o fallback local é
         # preservado. Só volta a chamar com opt-in explícito do
         # operador (ex.: depois de adicionar crédito).
+        # Cenas dinâmicas: busca licenciada em lote por batida e
+        # vetagem Ollama em folha de contato, tetos próprios.
+        self.dynamic_search_max_calls = _clamp(
+            _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
+        self.dynamic_vision_max_calls = _clamp(
+            _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6), 0, 30, 6)
         self.thumbnail_retry_after_http_error = os.getenv(
             "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR", "").strip() \
             .lower() in ("1", "true", "yes")
@@ -290,6 +302,11 @@ class ProductionConfig:
                     self.thumbnail_max_attempts_per_variant,
                 "openrouter_thumbnail_max_calls":
                     self.thumbnail_max_calls_planned(),
+                "dynamic_search_max_calls":
+                    self.dynamic_search_max_calls,
+                "dynamic_vision_max_calls":
+                    self.dynamic_vision_max_calls,
+                "editorial_format": MANUAL_FORMAT,
                 "youtube_quota_units": 0,
                 "upload_enabled": False}
 
@@ -716,9 +733,12 @@ class OllamaScriptProvider:
             f"write about {script_target_words()} words total "
             f"(~{SCRIPT_TARGET_DURATION_SECONDS:.0f} seconds), "
             "scaling each scene proportionally to its seconds. "
-            "Include itemized costs, one clearly hypothetical "
-            "numeric example, common mistakes, a reusable "
-            "checklist, and a part-two follow-up commitment.\n"
+            "MANUAL format: hook, then way_1..way_7 numbered ways "
+            "to solve the problem, each with steps, a concrete "
+            "example, the cost side and the mistake to avoid; then "
+            "an applicable checklist and the CTA. Content must add "
+            "practical value to the viewer's life, transforming the "
+            "viral topic into a manual, never copying it.\n"
             "Rules: honest cost transparency; declare AI assistance; "
             "never promise guaranteed income/results; never invent "
             "numbers, results, testimonials or before/after proof; "
@@ -1291,6 +1311,8 @@ class OpportunityProduction:
                  = None,
                  thumbnail_provider: Optional[Callable] = None,
                  qr_writer: Optional[Callable[[str, Path], bool]] = None,
+                 search_transport: Optional[Callable] = None,
+                 vision_provider: Optional[Callable] = None,
                  progress: Optional[Callable[[str], None]] = None,
                  monotonic: Callable[[], float] = time.monotonic):
         self.store = store
@@ -1301,6 +1323,9 @@ class OpportunityProduction:
         self._render_fn = render_fn
         self._thumbnail_provider = thumbnail_provider
         self._qr_writer = qr_writer
+        self._search_transport = search_transport
+        self._vision_provider = vision_provider
+        self._dynamic_info: Dict[str, Any] = {}
         self._progress = progress
         self._monotonic = monotonic
         self._started = monotonic()
@@ -1713,7 +1738,9 @@ class OpportunityProduction:
 
     def _plan(self, opp: Dict[str, Any], rank: int,
               scenes: List[Dict[str, Any]],
-              profile: MonitoringProfile) -> Dict[str, Any]:
+              profile: MonitoringProfile,
+              proof_seconds: Optional[float] = None
+              ) -> Dict[str, Any]:
         affiliate = self._affiliate(opp, profile)
         total_seconds = sum(float(s.get("duration_seconds") or 60)
                             for s in scenes)
@@ -1745,8 +1772,21 @@ class OpportunityProduction:
             "opportunity_id": opp["id"],
             "opportunity_status": opp["status"],
             "score": opp.get("score"),
-            "title_final": opp.get("title_final")
+            "title_final": manual_title(opp.get("brief") or {}),
+            "title_approved_original": opp.get("title_final")
             or opp.get("title_suggested"),
+            "editorial_format": MANUAL_FORMAT,
+            "dynamic_shots": {
+                "target_shot_seconds": [5, 8],
+                "expected_shots_full": [80, 100],
+                "search_max_calls":
+                    self.pconfig.dynamic_search_max_calls,
+                "vision_vetting_max_calls":
+                    self.pconfig.dynamic_vision_max_calls,
+                "photo_max_ratio": 0.20,
+                "rhythm_gate": "plano >10s, asset repetido ou "
+                               "foto >20% reprova antes do render"},
+            "proof_seconds": proof_seconds,
             "channel_handle": profile.channel_handle,
             "language_code": _LANGUAGE_CODES.get(
                 (profile.language or "en")[:2], "en-US"),
@@ -1792,9 +1832,12 @@ class OpportunityProduction:
                            round(cached_estimated, 1)
                            if cached_estimated else None),
                        "cached_will_regenerate": bool(
-                           cached_estimated is not None
-                           and cached_estimated
-                           < SCRIPT_MIN_ESTIMATED_SECONDS)},
+                           cached_script and (
+                               cached_script.get("format")
+                               != MANUAL_FORMAT
+                               or (cached_estimated is not None
+                                   and cached_estimated
+                                   < SCRIPT_MIN_ESTIMATED_SECONDS)))},
             "render": {"resolution": "1920x1080", "fps": 30,
                        "subtitles": "amarelas burn-in (pipeline "
                                     "existente)",
@@ -1828,7 +1871,8 @@ class OpportunityProduction:
     # -- job/canal --------------------------------------------------------
     def _ensure_job(self, opp: Dict[str, Any], profile: MonitoringProfile,
                     affiliate: Dict[str, Any], title: str,
-                    language_code: str, now: datetime):
+                    language_code: str, now: datetime,
+                    idempotency_key: Optional[str] = None):
         """Cria/reusa VideoJob idempotente (+ tenant/canal se ausentes).
 
         Tabelas tenants/channels/video_jobs são criadas aditivamente se
@@ -1839,7 +1883,7 @@ class OpportunityProduction:
             self.store.engine,
             tables=[Tenant.__table__, Channel.__table__,
                     VideoJob.__table__], checkfirst=True)
-        key = f"opp-pilot:{opp['id']}"
+        key = idempotency_key or f"opp-pilot:{opp['id']}"
         with Session(self.store.engine) as session:
             job = session.exec(sm_select(VideoJob).where(
                 VideoJob.idempotency_key == key)).first()
@@ -1965,9 +2009,15 @@ class OpportunityProduction:
                       affiliate: Dict[str, Any], language_code: str,
                       cached: Optional[Dict[str, Any]]
                       ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-        if cached and cached.get("scenes") and not validate_script(
-                cached, scenes,
-                affiliate_configured=bool(affiliate.get("url"))):
+        manual_scenes = build_manual_script(
+            title=title, brief=brief,
+            affiliate_configured=bool(affiliate.get("url")),
+            language_code=language_code)["scenes"]
+        if cached and cached.get("format") == MANUAL_FORMAT and \
+                not validate_manual_script(
+                    cached,
+                    affiliate_configured=bool(affiliate.get("url")),
+                    guarantee_reason=_guarantee_reason):
             return cached, {"source": cached.get("source"),
                             "llm_calls_used": 0, "cached": True}
         calls = 0
@@ -1988,7 +2038,7 @@ class OpportunityProduction:
                     "intent": opp.get("intent"),
                     "language_code": language_code,
                     "affiliate_configured": bool(affiliate.get("url")),
-                    "scenes": scenes}
+                    "scenes": manual_scenes}
                 while calls < self.pconfig.script_llm_max_calls:
                     if self._budget_exceeded():
                         errors.append("orçamento de tempo antes do "
@@ -2015,11 +2065,13 @@ class OpportunityProduction:
                         errors.append(
                             f"llm_local falhou ({type(exc).__name__})")
                         break
-                    reasons = validate_script(
-                        candidate, scenes,
-                        affiliate_configured=bool(affiliate.get("url")))
+                    candidate = dict(candidate)
+                    candidate["format"] = MANUAL_FORMAT
+                    reasons = validate_manual_script(
+                        candidate,
+                        affiliate_configured=bool(affiliate.get("url")),
+                        guarantee_reason=_guarantee_reason)
                     if not reasons:
-                        candidate = dict(candidate)
                         candidate.setdefault("source", "llm_local")
                         candidate["language"] = language_code
                         candidate["title"] = title
@@ -2035,17 +2087,19 @@ class OpportunityProduction:
                 f"não produziu roteiro válido p/ {language_code} "
                 f"({'; '.join(errors) or 'teto 0'}); produção recusada "
                 "em vez de narrar no idioma errado")
-        script = build_template_script(
-            title=title, brief=brief, scenes=scenes,
+        script = build_manual_script(
+            title=title, brief=brief,
             affiliate_configured=bool(affiliate.get("url")),
             language_code=language_code)
-        reasons = validate_script(
-            script, scenes,
-            affiliate_configured=bool(affiliate.get("url")))
+        reasons = validate_manual_script(
+            script,
+            affiliate_configured=bool(affiliate.get("url")),
+            guarantee_reason=_guarantee_reason)
         if reasons:  # template quebrado é bug, não parcial silencioso
             raise OpportunityBlocked(
                 "template de roteiro inválido: " + "; ".join(reasons))
-        return script, {"source": "template_honest",
+        return script, {"source": "template_manual7",
+                        "format": MANUAL_FORMAT,
                         "llm_calls_used": calls, "cached": False,
                         "llm_errors": errors}
 
@@ -2259,6 +2313,233 @@ class OpportunityProduction:
                         "sha256", "hash_basis")}})
         return materialized
 
+    # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
+    def _materialize_dynamic_shots(self, opp, shots, production_dir):
+        """80-100 planos únicos licenciados + gráficos locais.
+
+        Busca em lote por batida (1 busca/batida/fonte até encher),
+        vídeo primeiro, foto com teto, dedup duro, vetagem em folha
+        de contato dentro do teto. Cache de candidatos/downloads em
+        production/dynamic/ p/ retomada sem regastar busca/download.
+        Sem candidato único suficiente: recusa honesta, nunca repete
+        asset nem substitui por cena sem licença.
+        """
+        dyn_dir = production_dir / "dynamic"
+        if dyn_dir.is_symlink() or production_dir.is_symlink():
+            raise OpportunityBlocked(
+                "diretório dinâmico/produção é symlink; recusado")
+        dyn_dir.mkdir(parents=True, exist_ok=True)
+        beats = []
+        for shot in shots:
+            if shot.get("kind") == "licensed" and \
+                    shot.get("beat") not in beats:
+                beats.append(str(shot.get("beat")))
+        needed = {beat: sum(1 for s in shots
+                             if s.get("beat") == beat
+                             and s.get("kind") == "licensed")
+                  for beat in beats}
+        manifest_path = dyn_dir / "candidates.json"
+        candidates_by_beat: Dict[str, List[Dict[str, Any]]] = {}
+        if manifest_path.is_file() and not manifest_path.is_symlink():
+            cached = _loads(manifest_path.read_text(
+                encoding="utf-8"), {})
+            if isinstance(cached, dict):
+                # Cache não é confiável: revalida licença/URL como
+                # candidato novo (manifest editado não injeta asset).
+                candidates_by_beat = {
+                    str(k): [c for c in v if isinstance(c, dict)
+                             and not validate_candidate(c)
+                             and self._asset_url_allowed(
+                                 str(c.get("download_url") or ""))]
+                    for k, v in cached.items() if isinstance(v, list)}
+        search_calls = 0
+        transport = self._search_transport
+        sources = []
+        for source, key_env in (("pexels", "PEXELS_API_KEY"),
+                                ("pixabay", "PIXABAY_API_KEY"),
+                                ("coverr", "COVERR_API_KEY")):
+            if transport is not None or os.getenv(key_env):
+                sources.append(source)
+        queries = {}
+        for shot in shots:
+            queries.setdefault(str(shot.get("beat")),
+                               str(shot.get("query") or ""))
+        for beat in beats:
+            pool = candidates_by_beat.get(beat) or []
+            # Folga p/ dedup/vetagem/foto-teto sem nova busca.
+            want = needed[beat] + 6
+            for asset_type in ("video", "image"):
+                for source in sources:
+                  if len(pool) >= want:
+                      break
+                  if search_calls >= \
+                          self.pconfig.dynamic_search_max_calls:
+                      break
+                  if transport is None:
+                      transport = default_search_transport(self.config)
+                  search_calls += 1
+                  self._emit(
+                      f"busca licenciada {search_calls}/"
+                      f"{self.pconfig.dynamic_search_max_calls} "
+                      f"batida {beat} fonte {source} (vídeo primeiro)")
+                  try:
+                      found = transport(source, queries[beat],
+                                        asset_type, 30) or []
+                  except Exception as exc:
+                      self._emit(
+                          f"busca {source}/{beat} falhou "
+                          f"({type(exc).__name__}); próxima fonte")
+                      continue
+                  seen = {f"{c.get('source')}:"
+                          f"{c.get('source_asset_id')}" for c in pool}
+                  for candidate in found:
+                      if not isinstance(candidate, dict):
+                          continue
+                      key = (f"{candidate.get('source')}:"
+                             f"{candidate.get('source_asset_id')}")
+                      if key in seen or validate_candidate(candidate):
+                          continue
+                      if not self._asset_url_allowed(
+                              str(candidate.get("download_url")
+                                  or "")):
+                          continue
+                      seen.add(key)
+                      pool.append(candidate)
+            candidates_by_beat[beat] = pool
+        if not manifest_path.is_symlink():
+            manifest_path.write_text(json.dumps(
+                candidates_by_beat, ensure_ascii=False, indent=2,
+                default=str), encoding="utf-8")
+        vetting = contact_sheet_vetting(
+            candidates_by_beat, self._vision_provider,
+            max_calls=self.pconfig.dynamic_vision_max_calls)
+        selected, missing = select_shot_candidates(
+            shots, candidates_by_beat,
+            vetted_ids=vetting.get("approved_ids"))
+        if missing:
+            raise OpportunityBlocked(
+                "cenas dinâmicas insuficientes sem repetir asset: "
+                + "; ".join(missing[:5])
+                + f" (buscas usadas {search_calls}/"
+                f"{self.pconfig.dynamic_search_max_calls}; fontes "
+                "com chave: "
+                + (", ".join(sources) if sources else
+                   "nenhuma (carregue PEXELS_API_KEY/"
+                   "PIXABAY_API_KEY na sessão)")
+                + "; "
+                "nenhuma cena repetida/sem licença foi usada)")
+        materialized = []
+        downloaded_hashes: Dict[str, int] = {}
+        for shot in selected:
+            index = int(shot.get("index") or 0)
+            if shot.get("kind") == "graphic":
+                path = dyn_dir / f"shot_{index:03d}_graphic.jpg"
+                if path.is_symlink():
+                    raise OpportunityBlocked(
+                        f"plano {index}: gráfico é symlink; recusado")
+                if not path.is_file():
+                    subtitle = (
+                        f"plano {index} - checklist aplicável hoje"
+                        if shot.get("beat") == "checklist" else
+                        f"plano {index} - passo a passo - exemplo - "
+                        "custo - erro a evitar")
+                    path.write_bytes(render_graphic_card(
+                        str(shot.get("on_screen_text")
+                            or "7 WAYS"), subtitle))
+                sha = _sha256_file(path)
+                asset = {"source": "local_graphic",
+                         "source_asset_id": f"graphic-{index}",
+                         "asset_type": "image", "license": "local",
+                         "page_url": None, "download_url": None,
+                         "sha256": sha, "hash_basis": "bytes"}
+                origin = "local_graphic"
+            else:
+                asset = dict(shot.get("selected_asset") or {})
+                asset_type = str(asset.get("asset_type") or "video")
+                ext = ".mp4" if asset_type == "video" else ".jpg"
+                suffix = Path(urlparse(str(
+                    asset.get("download_url") or "")).path
+                    ).suffix.lower()
+                if suffix in (".mp4", ".mov", ".webm", ".jpg",
+                              ".jpeg", ".png", ".webp"):
+                    ext = suffix
+                path = dyn_dir / f"shot_{index:03d}{ext}"
+                sidecar = dyn_dir / f"shot_{index:03d}.json"
+                record = _loads(sidecar.read_text(encoding="utf-8")
+                                if sidecar.is_file() else None, {})
+                if path.is_file() and not path.is_symlink() and \
+                        record.get("source_asset_id") == \
+                        asset.get("source_asset_id") and \
+                        record.get("downloaded_sha256") == \
+                        _sha256_file(path):
+                    origin = "cache"
+                    sha = record["downloaded_sha256"]
+                else:
+                    if self._budget_exceeded():
+                        raise OpportunityBlocked(
+                            "orçamento de tempo antes de baixar o "
+                            f"plano {index}; rode de novo p/ retomar "
+                            "sem regastar busca/planos já baixados")
+                    data = self._download_asset(
+                        str(asset.get("download_url") or ""),
+                        asset_type)
+                    if path.is_symlink() or sidecar.is_symlink():
+                        raise OpportunityBlocked(
+                            f"plano {index}: destino/sidecar é "
+                            "symlink; recusado")
+                    tmp = dyn_dir / f".shot_{index:03d}.tmp-{uuid4().hex}"
+                    tmp.write_bytes(data)
+                    os.replace(tmp, path)
+                    sha = _sha256_bytes(data)
+                    sidecar.write_text(json.dumps({
+                        "file": path.name,
+                        "downloaded_sha256": sha,
+                        "source_asset_id":
+                            asset.get("source_asset_id"),
+                        "source": asset.get("source")},
+                        ensure_ascii=False, indent=2),
+                        encoding="utf-8")
+                    origin = "download_url"
+                asset = {**asset, "sha256": asset.get("sha256")
+                         or sha}
+            if sha in downloaded_hashes:
+                raise OpportunityBlocked(
+                    f"plano {index}: arquivo idêntico ao plano "
+                    f"{downloaded_hashes[sha]} (dedup SHA256); "
+                    "produção recusada sem repetir cena")
+            downloaded_hashes[sha] = index
+            materialized.append({
+                **shot, "local_asset_path": str(path),
+                "asset_origin": origin,
+                "downloaded_sha256": sha,
+                "selected_asset": {
+                    k: asset.get(k) for k in (
+                        "source", "source_asset_id", "asset_type",
+                        "page_url", "download_url", "license",
+                        "license_url", "author", "attribution",
+                        "attribution_required", "width", "height",
+                        "sha256", "hash_basis")}})
+        gate = rhythm_gate(materialized)
+        self._dynamic_info = {
+            "format": MANUAL_FORMAT, "shots": len(materialized),
+            "search_calls_used": search_calls,
+            "search_max_calls":
+                self.pconfig.dynamic_search_max_calls,
+            "vision_vetting": {
+                k: v for k, v in vetting.items()
+                if k != "approved_ids"},
+            "rhythm_gate": gate}
+        if not gate["ok"]:
+            raise OpportunityBlocked(
+                "gate de ritmo reprovou antes do render: "
+                + "; ".join(gate["reasons"]))
+        self._emit(
+            f"cenas dinâmicas prontas: {len(materialized)} planos "
+            f"únicos, corte 5-8s, gate de ritmo ok "
+            f"(fotos {gate['photos']}/{gate['licensed']}, "
+            f"gráficos {gate['graphics']})")
+        return materialized
+
     # -- thumbnail ---------------------------------------------------------
     def _local_thumbnail_variant(
             self, letter: str, text: str,
@@ -2320,7 +2601,8 @@ class OpportunityProduction:
 
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
-                   production_dir: Path) -> Dict[str, Any]:
+                   production_dir: Path,
+                   allow_paid: bool = True) -> Dict[str, Any]:
         plan = self._thumbnail_plan(
             opp, production_dir=production_dir, brief=brief)
         thumb_dir = production_dir / "thumbnail"
@@ -2377,6 +2659,9 @@ class OpportunityProduction:
                 "sha256": cached["sha256"],
                 "legibility": legibility}
         blocker = self.pconfig.thumbnail_openrouter_blocker()
+        if not allow_paid and not blocker:
+            blocker = ("prova de ritmo não gasta thumbnail paga; "
+                       "variante local provisória até o render cheio")
         if (cache["corrupt"] or cache["prior_spend_unknown"]) \
                 and not blocker:
             blocker = ("manifest de thumbnail anterior ilegível/"
@@ -2660,9 +2945,16 @@ class OpportunityProduction:
                 opportunity_id: Optional[str] = None,
                 dry_run: bool = False, allow_partial: bool = False,
                 job_only: bool = False, force_render: bool = False,
+                proof_seconds: Optional[float] = None,
                 now: Optional[datetime] = None) -> Dict[str, Any]:
         self._started = self._monotonic()
         now = _aware(now) or datetime.now(timezone.utc)
+        if proof_seconds is not None and not (
+                15.0 <= float(proof_seconds) <= 120.0):
+            raise OpportunityBlocked(
+                "prova de ritmo só entre 15s e 120s (ex.: 60); "
+                "prova maior renderizaria o vídeo cheio pulando o "
+                "QC de duração")
         if rank is None and not opportunity_id:
             raise OpportunityBlocked(
                 "informe --produce-approved-rank N ou "
@@ -2675,10 +2967,12 @@ class OpportunityProduction:
         language_code = _LANGUAGE_CODES.get(
             (profile.language or "en")[:2], "en-US")
         brief = opp.get("brief") or {}
-        title = opp.get("title_final") or opp.get("title_suggested") \
-            or "AI Business"
+        # Formato manual aprovado por Derik (2026-12-15): título
+        # "7 Ways..." derivado do problema/dor, sem copiar viral.
+        title = manual_title(brief)
         affiliate = self._affiliate(opp, profile)
-        plan = self._plan(opp, resolved_rank, scenes, profile)
+        plan = self._plan(opp, resolved_rank, scenes, profile,
+                          proof_seconds=proof_seconds)
         if dry_run:
             return plan
         production_dir = self._production_dir(opp)
@@ -2694,7 +2988,9 @@ class OpportunityProduction:
             f"render estimado ~{plan['render']['estimated_range_minutes'][0]}"
             f"-{plan['render']['estimated_range_minutes'][1]} min")
         job, created = self._ensure_job(
-            opp, profile, affiliate, title, language_code, now)
+            opp, profile, affiliate, title, language_code, now,
+            idempotency_key=(f"opp-pilot-proof:{opp['id']}"
+                             if proof_seconds else None))
         job_id = job.id
         warnings: List[str] = []
         if job.topic and job.topic != title:
@@ -2702,8 +2998,9 @@ class OpportunityProduction:
                 f"título do job existente ({job.topic!r}) difere do "
                 f"título final atual ({title!r}); job idempotente "
                 "preservado sem duplicar")
-        claim = self._claim_job(job_id, force_render=force_render,
-                                now=now)
+        claim = self._claim_job(
+            job_id, force_render=force_render or bool(proof_seconds),
+            now=now)
         if claim == "awaiting":
             # No-op idempotente NÃO sobrescreve production-report/
             # metadata da produção anterior com um resumo vazio.
@@ -2728,7 +3025,8 @@ class OpportunityProduction:
             return self._produce_claimed(
                 opp, resolved_rank, job, job_id, created, warnings,
                 brief, scenes, title, affiliate, language_code,
-                profile, production_dir, job_only=job_only)
+                profile, production_dir, job_only=job_only,
+                proof_seconds=proof_seconds)
         except Exception:
             # Falha/budget não deixa o job preso em PROCESSING:
             # volta p/ QUEUED retomável sem regastar cache.
@@ -2741,7 +3039,8 @@ class OpportunityProduction:
     def _produce_claimed(self, opp, resolved_rank, job, job_id,
                          created, warnings, brief, scenes, title,
                          affiliate, language_code, profile,
-                         production_dir, *, job_only):
+                         production_dir, *, job_only,
+                         proof_seconds=None):
         # Job já claimado (PROCESSING) pelo chamador; os retornos
         # job_only/budget devolvem p/ QUEUED explicitamente.
         cached_script = (job.script_data or {}).get("script")
@@ -2767,40 +3066,44 @@ class OpportunityProduction:
                    f"{script_info['llm_calls_used']} chamada(s) LLM "
                    f"local, custo 0, {script_info['words']} palavras "
                    f"≈ {estimated_seconds:.0f}s estimados)")
-        materialized = self._materialize_assets(
-            opp, scenes, production_dir)
+        shots = build_shot_list(script)
+        render_script = script
+        if proof_seconds:
+            render_script, shots = proof_slice(
+                script, shots, float(proof_seconds))
+            self._emit(
+                f"prova de {float(proof_seconds):.0f}s: "
+                f"{len(shots)} planos dinâmicos p/ Derik aprovar "
+                "o ritmo antes do render cheio; upload DESLIGADO")
+        materialized = self._materialize_dynamic_shots(
+            opp, shots, production_dir)
         thumbnail = self._thumbnail(
-            opp, brief, title, materialized, production_dir)
+            opp, brief, title, materialized, production_dir,
+            allow_paid=not proof_seconds)
         qr = self._qr(affiliate, production_dir)
         description = self._description(title, brief, scenes, affiliate)
         tags = ["AI business", "AI tools", "make money with AI",
                 "AI costs", "beginner AI", "AI automation"]
         script_scenes = []
         cursor = 0.0
-        narration_by_index = {item.get("index"): item.get("narration")
-                              for item in script["scenes"]}
-        for scene, mat in zip(scenes, materialized):
-            # Cenas redistribuídas pela narração real estimada, não
-            # pelo plano antigo de 525s que o QC reprovou.
-            narration_words = _words(str(narration_by_index.get(
-                scene.get("index")) or ""))
-            duration = narration_words / NARRATION_WORDS_PER_SECOND \
-                if narration_words else float(
-                    scene.get("duration_seconds") or 60)
+        for shot in materialized:
+            duration = float(shot.get("duration_seconds") or 6.5)
             script_scenes.append({
-                "index": scene.get("index"),
-                "section": scene.get("section"),
+                "index": shot.get("index"),
+                "section": shot.get("section"),
+                "way_number": shot.get("way_number"),
                 "timestamp": f"{_timestamp(cursor)}-"
                              f"{_timestamp(cursor + duration)}",
                 "duration_seconds": duration,
-                "narration": narration_by_index.get(scene.get("index")),
-                "b_roll_visual": scene.get("visual_description"),
-                "b_roll_query": scene.get("search_query"),
-                "on_screen_text": scene.get("on_screen_text"),
-                "local_asset_path": mat["local_asset_path"],
-                "asset_origin": mat["asset_origin"],
-                "downloaded_sha256": mat["downloaded_sha256"],
-                "selected_asset": mat["selected_asset"]})
+                "narration": shot.get("narration_excerpt"),
+                "b_roll_visual": shot.get("query"),
+                "b_roll_query": shot.get("query"),
+                "on_screen_text": shot.get("on_screen_text"),
+                "kind": shot.get("kind"),
+                "local_asset_path": shot["local_asset_path"],
+                "asset_origin": shot["asset_origin"],
+                "downloaded_sha256": shot["downloaded_sha256"],
+                "selected_asset": shot["selected_asset"]})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],
@@ -2809,8 +3112,12 @@ class OpportunityProduction:
                 "angle", "promise", "audience", "structure", "format",
                 "thumbnail_text", "risks", "theme", "intent", "line")},
             "script": script, "script_info": script_info,
+            "editorial_format": MANUAL_FORMAT,
+            "dynamic": self._dynamic_info,
+            "proof_seconds": proof_seconds,
             "script_full": "\n\n".join(
-                str(s["narration"]) for s in script_scenes),
+                str(s.get("narration") or "")
+                for s in render_script["scenes"]),
             "scenes": script_scenes, "description": description,
             "tags": tags,
             "affiliate": {k: v for k, v in affiliate.items()
@@ -2829,8 +3136,11 @@ class OpportunityProduction:
                 opp, resolved_rank, job_id, "QUEUED", "job_created",
                 affiliate, thumbnail, script_info, materialized,
                 production_dir, warnings, created=created,
-                qr=qr, description=description, tags=tags)
-            self._write_report(production_dir, result)
+                qr=qr, description=description, tags=tags,
+                partial_scenes=len(scenes) < 7,
+                proof_seconds=proof_seconds)
+            self._write_report(production_dir, result,
+                               proof=bool(proof_seconds))
             return result
         if self._budget_exceeded():
             self._update_job(job_id, status="QUEUED")
@@ -2843,7 +3153,8 @@ class OpportunityProduction:
                             "(roteiro/cenas em cache, sem regastar)"],
                 created=created, qr=qr, description=description,
                 tags=tags)
-            self._write_report(production_dir, result)
+            self._write_report(production_dir, result,
+                               proof=bool(proof_seconds))
             return result
         # Render existente (desktop_node.render_video): narração,
         # legendas amarelas, montagem 1080p30, loudnorm true-peak,
@@ -2860,7 +3171,10 @@ class OpportunityProduction:
             "injected_affiliate_url": affiliate.get("url"),
             "niche": profile.niche, "type": "LONG",
             "channel_identifier": language_code,
-            "production_profile": "STANDARD_10MIN",
+            "production_profile": ("PROOF_60S" if proof_seconds
+                                   else "STANDARD_10MIN"),
+            "proof_seconds": proof_seconds,
+            "dynamic_shots": True,
             "opportunity_pilot": True, "upload_enabled": False,
             "render_width": 1920, "render_height": 1080,
             "skip_shorts": True,
@@ -2878,7 +3192,13 @@ class OpportunityProduction:
             outcome = False
             pilot_result.setdefault(
                 "error", f"render exceção ({type(exc).__name__})")
-        if outcome is True:
+        if outcome is True and proof_seconds:
+            # Prova de ritmo: não é o vídeo final, não entra em
+            # AWAITING_APPROVAL nem publica; job volta retomável.
+            self._update_job(job_id, status="QUEUED",
+                             error_message=None)
+            status, db_status = "proof_ready_for_derik", "QUEUED"
+        elif outcome is True:
             # Mesmo encadeamento do execute_claimed_job existente.
             for next_status in ("RENDERED", "QC_PENDING",
                                 "QC_APPROVED", DB_STATUS_AWAITING):
@@ -2902,8 +3222,11 @@ class OpportunityProduction:
             thumbnail, script_info, materialized, production_dir,
             warnings, created=created, qr=qr,
             description=description, tags=tags,
-            render_outcome=pilot_result)
-        self._write_report(production_dir, result)
+            render_outcome=pilot_result,
+            proof_seconds=proof_seconds,
+            partial_scenes=len(scenes) < 7)
+        self._write_report(production_dir, result,
+                               proof=bool(proof_seconds))
         self._emit(f"piloto concluído: {status} · job {job_id} · "
                    f"relatório {result['qc_report_path']}")
         return result
@@ -2912,18 +3235,34 @@ class OpportunityProduction:
                 thumbnail, script_info, materialized, production_dir,
                 warnings, *, created, idempotent=False, qr=None,
                 description=None, tags=None, render_outcome=None,
-                partial_scenes=None
+                partial_scenes=None, proof_seconds=None
                 ) -> Dict[str, Any]:
         render_outcome = render_outcome or {}
         return {
             "status": status, "pilot_version": PILOT_VERSION,
             "profile_key": opp["profile_key"], "rank": rank or None,
             "opportunity_id": opp["id"], "score": opp.get("score"),
-            "title_final": opp.get("title_final")
+            "title_final": manual_title(opp.get("brief") or {}),
+            "title_approved_original": opp.get("title_final")
             or opp.get("title_suggested"),
+            "editorial_format": MANUAL_FORMAT,
+            "dynamic_shots": {
+                "target_shot_seconds": [5, 8],
+                "expected_shots_full": [80, 100],
+                "search_max_calls":
+                    self.pconfig.dynamic_search_max_calls,
+                "vision_vetting_max_calls":
+                    self.pconfig.dynamic_vision_max_calls,
+                "photo_max_ratio": 0.20,
+                "rhythm_gate": "plano >10s, asset repetido ou "
+                               "foto >20% reprova antes do render"},
+            "proof_seconds": proof_seconds,
+            "dynamic": self._dynamic_info,
             "video_job_id": str(job_id), "job_created": created,
             "idempotent": idempotent,
-            "idempotency_key": f"opp-pilot:{opp['id']}",
+            "idempotency_key": (
+                f"opp-pilot-proof:{opp['id']}" if proof_seconds
+                else f"opp-pilot:{opp['id']}"),
             "db_status": db_status, "review_status": REVIEW_STATUS,
             "partial_scenes": partial_scenes if partial_scenes
             is not None else (
@@ -2960,8 +3299,9 @@ class OpportunityProduction:
                            "ValidatorAgent do desktop_node; "
                            "FAILED_QC nunca é sucesso"},
             "production_dir": str(production_dir),
-            "qc_report_path": str(production_dir /
-                                  "production-report.json"),
+            "qc_report_path": str(production_dir / (
+                "production-report-proof.json" if proof_seconds
+                else "production-report.json")),
             "production_metadata_path": str(
                 production_dir / "metadata.txt"),
             "elapsed_seconds": round(
@@ -2984,16 +3324,23 @@ class OpportunityProduction:
 
     @staticmethod
     def _write_report(production_dir: Path,
-                      result: Dict[str, Any]) -> None:
+                      result: Dict[str, Any],
+                      proof: bool = False) -> None:
+        # Prova escreve arquivos próprios: nunca sobrescreve o
+        # relatório/metadata do vídeo cheio aguardando revisão.
+        report_name = ("production-report-proof.json" if proof
+                       else "production-report.json")
+        metadata_name = ("metadata-proof.txt" if proof
+                         else "metadata.txt")
         if production_dir.is_symlink():
             raise OpportunityBlocked(
                 "diretório de produção é symlink; escrita recusada")
         production_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("production-report.json", "metadata.txt"):
+        for name in (report_name, metadata_name):
             if (production_dir / name).is_symlink():
                 raise OpportunityBlocked(
                     f"{name} é symlink; escrita recusada")
-        (production_dir / "production-report.json").write_text(
+        (production_dir / report_name).write_text(
             json.dumps(result, ensure_ascii=False, indent=2,
                        default=str), encoding="utf-8")
         lines = [f"TITLE: {result.get('title_final')}", "=" * 40,
@@ -3020,5 +3367,5 @@ class OpportunityProduction:
                 f"{asset.get('source')} {asset.get('license')} "
                 f"{asset.get('page_url')} sha256={asset.get('sha256')} "
                 f"file={scene.get('local_asset_path')}")
-        (production_dir / "metadata.txt").write_text(
+        (production_dir / metadata_name).write_text(
             "\n".join(lines) + "\n", encoding="utf-8")
