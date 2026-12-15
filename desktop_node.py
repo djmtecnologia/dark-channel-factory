@@ -1917,6 +1917,205 @@ def quality_gate_black_and_subtitle(video_path, duration_sec=None):
     return True, f"ok ({black}/{len(lumas)} amostras pretas)"
 
 
+
+# ---------------------------------------------------------------------------
+# Validação de tipos do filter_complex (falha real 2026-12-14)
+# ---------------------------------------------------------------------------
+# O piloto sem música gerava "[voice]copy[a_final]": ``copy`` é filtro
+# de VÍDEO, então o FFmpeg recusava ligar a saída de áudio do loudnorm
+# ("Media type mismatch ... Parsed_loudnorm ... Parsed_copy") tanto no
+# QSV quanto no fallback CPU — o mesmo grafo inválido era repetido.
+# Áudio usa ``acopy``. A validação abaixo roda ANTES do render longo e
+# o fallback de encoder não repete erro de grafo.
+
+_AUDIO_ONLY_FILTERS = {
+    "acopy", "loudnorm", "amix", "volume", "aloop", "adelay",
+    "aresample", "aformat", "atrim", "asetpts", "afade", "anull",
+    "asplit",
+}
+_VIDEO_ONLY_FILTERS = {
+    "copy", "scale", "crop", "fps", "trim", "setpts", "fade",
+    "setsar", "setdar", "zoompan", "eq", "unsharp", "vignette",
+    "noise", "format", "subtitles", "overlay", "null",
+    "drawtext", "pad", "hstack", "vstack", "xfade", "split",
+}
+
+
+def _split_filter_graph(text, separator):
+    """Divide respeitando aspas simples e escapes do FFmpeg.
+
+    Sem isso, ``drawtext=text='a;b'`` ou ``force_style='A=2,B=12'``
+    quebram a cadeia em pedaços e o validador rejeita grafo válido
+    (ou lê palavra do texto como nome de filtro).
+    """
+    parts, current, quoted, escaped = [], [], False, False
+    for char in str(text or ""):
+        if escaped:
+            current.append(char)
+            escaped = False
+        elif char == "\\":
+            current.append(char)
+            escaped = True
+        elif char == "'":
+            quoted = not quoted
+            current.append(char)
+        elif char == separator and not quoted:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+    parts.append("".join(current))
+    return parts
+
+
+def _filter_piece_type(piece):
+    """(nome, tipo) de um filtro; concat depende de v=/a=."""
+    name = piece.strip().split("=")[0].strip().split(":")[0].strip()
+    if not name:
+        return None, None
+    if name == "concat":
+        args = piece.strip()[len(name):]
+        has_video = re.search(r"(?:^|:)v=1(?:$|:)", args)
+        has_audio = re.search(r"(?:^|:)a=1(?:$|:)", args)
+        if has_video and not has_audio:
+            return name, "video"
+        if has_audio and not has_video:
+            return name, "audio"
+        return name, None
+    if name in _AUDIO_ONLY_FILTERS:
+        return name, "audio"
+    if name in _VIDEO_ONLY_FILTERS:
+        return name, "video"
+    return name, None
+
+
+def validate_filter_complex_media_types(filter_complex):
+    """Valida tipos (vídeo/áudio) das cadeias do filter_complex.
+
+    Retorna lista de erros (vazia = ok). Não substitui o parse do
+    FFmpeg; pega a classe de erro que matou o piloto (filtro de vídeo
+    em cadeia de áudio e vice-versa) antes de gastar minutos de
+    render, e garante [v_final]/[a_final] produzidos uma única vez,
+    sem entrada rotulada indefinida.
+    """
+    errors = []
+    chains = []
+    produced = {}
+    for raw_chain in _split_filter_graph(filter_complex, ";"):
+        chain = raw_chain.strip()
+        if not chain:
+            continue
+        inputs = re.findall(r"^((?:\[[^\]]+\])+)\s*(.*)$", chain,
+                            flags=re.DOTALL)
+        if not inputs:
+            errors.append(f"cadeia sem entrada rotulada: {chain[:60]}")
+            continue
+        in_labels = re.findall(r"\[([^\]]+)\]", inputs[0][0])
+        rest = inputs[0][1]
+        out_match = re.search(r"((?:\[[^\]]+\])+)\s*$", rest)
+        out_labels = []
+        filters_part = rest
+        if out_match:
+            out_labels = re.findall(r"\[([^\]]+)\]",
+                                    out_match.group(1))
+            filters_part = rest[:out_match.start()]
+        for label in out_labels:
+            if label in produced:
+                errors.append(
+                    f"label [{label}] produzido mais de uma vez")
+            produced[label] = produced.get(label, 0) + 1
+        chains.append((chain, in_labels, filters_part, out_labels))
+    for chain, in_labels, _filters, _outs in chains:
+        for label in in_labels:
+            if re.fullmatch(r"\d+(?::[vas])?", label):
+                continue  # stream de entrada: [0:a], [1:v]...
+            if label not in produced:
+                errors.append(
+                    f"entrada [{label}] não é produzida pelo grafo: "
+                    f"{chain[:80]}")
+    label_types = {}
+    # Propaga tipos até estabilizar (label pode ser definido depois
+    # do uso); erros coletados uma única vez.
+    seen_errors = set(errors)
+    for _round in range(len(chains) + 1):
+        changed = False
+        for chain, in_labels, filters_part, out_labels in chains:
+            in_types = set()
+            for label in in_labels:
+                if label.endswith(":v"):
+                    in_types.add("video")
+                elif label.endswith(":a"):
+                    in_types.add("audio")
+                elif label in label_types:
+                    in_types.add(label_types[label])
+            chain_type = None
+            for piece in _split_filter_graph(filters_part, ","):
+                name, ftype = _filter_piece_type(piece)
+                if not name or ftype is None:
+                    continue
+                if chain_type is None:
+                    chain_type = ftype
+                    # Todas as entradas conhecidas precisam ser do
+                    # tipo do filtro: amix com uma entrada de vídeo
+                    # e outra de áudio também é mismatch.
+                    if in_types and in_types != {ftype}:
+                        msg = (f"filtro {name} ({ftype}) ligado a "
+                               f"entrada {sorted(in_types)}: "
+                               f"{chain[:80]}")
+                        if msg not in seen_errors:
+                            seen_errors.add(msg)
+                            errors.append(msg)
+                elif ftype != chain_type:
+                    msg = (f"filtro {name} ({ftype}) em cadeia "
+                           f"{chain_type}: {chain[:80]}")
+                    if msg not in seen_errors:
+                        seen_errors.add(msg)
+                        errors.append(msg)
+            if chain_type is None and len(in_types) == 1:
+                chain_type = next(iter(in_types))
+            for label in out_labels:
+                if chain_type and label_types.get(label) != chain_type:
+                    # Label duplicado com tipos diferentes já é erro
+                    # acima; não sobrescrever silenciosamente.
+                    if label not in label_types:
+                        label_types[label] = chain_type
+                        changed = True
+        if not changed:
+            break
+    for required, rtype in (("v_final", "video"), ("a_final", "audio")):
+        if required not in produced:
+            errors.append(f"[{required}] não é produzido pelo grafo")
+        elif label_types.get(required) not in (None, rtype):
+            errors.append(
+                f"[{required}] produzido como "
+                f"{label_types.get(required)}, esperado {rtype}")
+    return errors
+
+
+def _is_filter_graph_error(stderr):
+    # Só marcadores específicos de grafo. "Invalid argument" +
+    # "filter" genérico classificava falha comum de encoder QSV
+    # como erro de grafo (o stderr do FFmpeg 8 sempre traz a linha
+    # "-filter_complex_script is deprecated...") e matava o
+    # fallback CPU que salvaria o render.
+    text = str(stderr or "")
+    return any(marker in text for marker in (
+        "Error linking filters", "Media type mismatch",
+        "Error initializing complex filters",
+        "Error parsing filtergraph", "No such filter",
+        "matches no streams", "Error opening filters"))
+
+
+def _record_render_failure(job_data, stage, detail):
+    """Estágio honesto da falha p/ relatório do piloto (sem segredo)."""
+    print(f"❌ [RENDER FAIL] estágio={stage}: {detail}")
+    if isinstance((job_data or {}).get("_pilot_result"), dict):
+        job_data["_pilot_result"].update({
+            "error": f"{stage}: {detail}",
+            "failure_stage": stage,
+            "failure_detail": str(detail)[:500]})
+
+
 def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_durations, total_audio_sec, job_data, is_short=False, music_mood="suspense", sfx_paths=[], thumb_path=None):
     def to_relative_args(args_list):
         base_dir = os.path.abspath(".")
@@ -2159,7 +2358,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     filter_complex += f"[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];"
     
     if _skip_music:
-        filter_complex += "[voice]copy[a_final]"
+        filter_complex += "[voice]aresample=48000,acopy[a_final]"
     elif has_music:
         music_idx = num_uniq_videos + 1
         filter_complex += f"[{music_idx}:a]volume=0.04,aloop=loop=-1:size=2e+09[bgm];"
@@ -2180,18 +2379,25 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 
         if sfx_nodes:
             sfx_concat = "".join(sfx_nodes)
-            filter_complex += f"[voice][bgm]{sfx_concat}amix=inputs={2+len(sfx_nodes)}:duration=first:normalize=0[a_final]"
+            filter_complex += f"[voice][bgm]{sfx_concat}amix=inputs={2+len(sfx_nodes)}:duration=first:normalize=0,aresample=48000[a_final]"
         else:
-            filter_complex += "[voice][bgm]amix=inputs=2:duration=first:normalize=0[a_final]"
+            filter_complex += "[voice][bgm]amix=inputs=2:duration=first:normalize=0,aresample=48000[a_final]"
     else:
         # Fallback para o arquivo local se a busca falhar
         bg_music_fallback = get_resource_path("channel_setup/assets/audio/background_suspense.mp3")
         if os.path.exists(bg_music_fallback):
             music_idx = num_uniq_videos + 1
             filter_complex += f"[{music_idx}:a]volume=0.04,aloop=loop=-1:size=2e+09[bgm];"
-            filter_complex += "[voice][bgm]amix=inputs=2:duration=first:normalize=0[a_final]"
+            filter_complex += "[voice][bgm]amix=inputs=2:duration=first:normalize=0,aresample=48000[a_final]"
         else:
-            filter_complex += "[voice]copy[a_final]"
+            filter_complex += "[voice]aresample=48000,acopy[a_final]"
+
+    graph_errors = validate_filter_complex_media_types(filter_complex)
+    if graph_errors:
+        _record_render_failure(
+            job_data, "ffmpeg_filter_graph",
+            "; ".join(graph_errors))
+        cleanup(); return False
 
     with open(filter_script_path, "w", encoding="utf-8") as f:
         f.write(filter_complex)
@@ -2233,6 +2439,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     args_long.extend([
         "-filter_complex_script", filter_script_path,
         "-map", "[v_final]", "-map", "[a_final]",
+        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
         "-c:v", best_enc["encoder"],
         "-preset", best_enc["preset"],
         "-pix_fmt", best_enc["pix_fmt"]
@@ -2250,6 +2457,17 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     check_render_cancellation(job_data, stage="ffmpeg_execution")
     res_long = run_monitored_subprocess(to_relative_args(args_long), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
     
+    if res_long.returncode != 0 and _is_filter_graph_error(
+            getattr(res_long, "stderr", "")):
+        # Erro de grafo não é erro de encoder: repetir o mesmo
+        # filter_complex no CPU só queima tempo (piloto: QSV e CPU
+        # falharam no mesmo loudnorm->copy).
+        _record_render_failure(
+            job_data, "ffmpeg_filter_graph",
+            "FFmpeg recusou o filter_complex "
+            f"({best_enc['encoder']}): "
+            + str(getattr(res_long, "stderr", ""))[-400:])
+        cleanup(); return False
     if res_long.returncode != 0:
         print(f"⚠️ [RENDER FAIL] Falha na aceleração {best_enc['encoder']}. Tentando fallback universal de CPU (libx264 ultrafast)...")
         args_long_cpu = args_long.copy()
@@ -2287,7 +2505,13 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             
         res_long = run_monitored_subprocess(to_relative_args(args_long_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
         if res_long.returncode != 0:
-            print(f"❌ [FFMPEG CRITICAL ERROR]\n{res_long.stderr}")
+            _record_render_failure(
+                job_data,
+                "ffmpeg_filter_graph" if _is_filter_graph_error(
+                    getattr(res_long, "stderr", ""))
+                else "ffmpeg_render_cpu",
+                "FFmpeg CPU falhou: "
+                + str(getattr(res_long, "stderr", ""))[-400:])
             cleanup(); return False
 
     if not is_short and (job_data or {}).get("skip_shorts"):
@@ -2314,6 +2538,10 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             ]
             res_burn = run_monitored_subprocess(to_relative_args(args_burn_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
             if res_burn.returncode != 0:
+                _record_render_failure(
+                    job_data, "ffmpeg_subtitle_burn",
+                    "queima de legendas falhou: "
+                    + str(getattr(res_burn, "stderr", ""))[-400:])
                 cleanup(); return False
         try:
             if os.path.exists(output_long_clean):
@@ -2985,7 +3213,13 @@ def render_video(job_data):
             job_data=job_data,
             is_short=is_short_job, music_mood=mood, sfx_paths=sfx_paths,
             thumb_path=short_thumb_path
-        ): return False
+        ):
+            if isinstance(job_data.get("_pilot_result"), dict) and \
+                    not job_data["_pilot_result"].get("failure_stage"):
+                _record_render_failure(
+                    job_data, "assemble_production",
+                    "montagem FFmpeg retornou falha")
+            return False
 
 
 

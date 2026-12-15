@@ -144,3 +144,21 @@ fluxo trend/nicho antigo.
   separada de Derik depois da revisão do piloto.
 - Render real só no notebook do Derik; testes são fixtures/mocks
   sem rede/quota/custo.
+
+## Falha real de render 2026-12-14 e retomada
+
+O primeiro render real falhou no FFmpeg: sem música de fundo, a
+cadeia de áudio era `[voice]copy[a_final]` — `copy` é filtro de
+vídeo ligado à saída de áudio do loudnorm ("Media type mismatch
+Parsed_loudnorm/Parsed_copy"), no QSV e de novo no fallback CPU.
+Correção: `[voice]aresample=48000,acopy[a_final]` (loudnorm sai a
+192kHz; AAC final a 48kHz), validação de tipos do
+`filter_complex` antes do render, fallback de encoder sem repetir
+erro de grafo e `failure_stage`/`failure_detail` no relatório.
+
+Na mesma execução a thumbnail OpenRouter falhou com HTTP 402
+(reserva US$ 0.04 comprometida, custo real desconhecido, fallback
+local A/B/C). A retomada do job `FAILED` reusa roteiro em cache,
+cenas materializadas e **não faz nova chamada paga de thumbnail**
+por padrão; só tenta de novo com
+`OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR=1` após corrigir a causa.

@@ -600,3 +600,104 @@ def test_actual_cost_above_cap_declared_partial(tmp_path, monkeypatch):
     assert len(calls) == 1  # nenhuma chamada adicional após estourar
     assert summary["cap_exceeded_by_provider"] is True
     assert summary["partial"] is True
+
+
+def test_resume_after_http_402_no_new_paid_call(tmp_path, monkeypatch):
+    """Falha real 2026-12-14: HTTP 402, reserva US$0.04 comprometida,
+    fallback local. Retomada não regasta; custo/tentativa preservados."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    monkeypatch.delenv("OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR",
+                       raising=False)
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    thumb_dir = package_dir / "production" / "thumbnail"
+    thumb_dir.mkdir(parents=True)
+    (thumb_dir / "manifest.json").write_text(json.dumps({
+        "status": "pending_derik", "variants": [],
+        "openrouter": {
+            "cost_committed_usd": 0.04,
+            "attempts": [{"variant": "A", "attempt": 1,
+                          "reserved_usd": 0.04,
+                          "actual_cost_usd": None,
+                          "outcome": "error:http"}],
+            "errors": ["variante A tentativa 1: "
+                       "OpenRouter Images HTTP 402"]}}))
+    calls = []
+    producer = make_producer(store, cfg,
+                             thumbnail_provider=ok_provider(calls))
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    assert calls == []
+    summary = result["thumbnail"]["openrouter"]
+    assert summary["calls_made"] == 0
+    assert summary["prior_committed_usd"] == 0.04
+    assert summary["cost_committed_usd"] == 0.04
+    assert "402" in summary["blocker"] or \
+        "HTTP" in summary["blocker"]
+    assert result["thumbnail"]["source"] == "local_variants"
+    # Tentativa/erro anteriores não somem do manifest novo.
+    manifest = json.loads(
+        (thumb_dir / "manifest.json").read_text())
+    assert manifest["openrouter"]["attempts"][0]["outcome"] == \
+        "error:http"
+    assert any("402" in e
+               for e in manifest["openrouter"]["errors"])
+    # Segunda retomada continua sem gastar.
+    calls2 = []
+    producer2 = make_producer(store, cfg,
+                              thumbnail_provider=ok_provider(calls2))
+    producer2.produce(rank=1, now=NOW, job_only=True)
+    assert calls2 == []
+
+
+def test_resume_errors_do_not_accumulate(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    monkeypatch.delenv("OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR",
+                       raising=False)
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    thumb_dir = package_dir / "production" / "thumbnail"
+    thumb_dir.mkdir(parents=True)
+    (thumb_dir / "manifest.json").write_text(json.dumps({
+        "status": "pending_derik", "variants": [],
+        "openrouter": {
+            "cost_committed_usd": 0.04,
+            "attempts": [{"variant": "A", "attempt": 1,
+                          "reserved_usd": 0.04,
+                          "actual_cost_usd": None,
+                          "outcome": "error:http"}],
+            "errors": ["variante A tentativa 1: "
+                       "OpenRouter Images HTTP 402"]}}))
+    for _ in range(3):
+        producer = make_producer(
+            store, cfg, thumbnail_provider=ok_provider([]))
+        result = producer.produce(rank=1, now=NOW, job_only=True)
+    errors = result["thumbnail"]["openrouter"]["errors"]
+    assert len(errors) == len(set(errors))
+
+
+def test_http_error_followed_by_success_unblocks_resume(
+        tmp_path, monkeypatch):
+    # Retry com crédito já provou que o provider voltou: a
+    # retomada seguinte não exige o opt-in ligado para sempre.
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    monkeypatch.delenv("OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR",
+                       raising=False)
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    thumb_dir = package_dir / "production" / "thumbnail"
+    thumb_dir.mkdir(parents=True)
+    (thumb_dir / "manifest.json").write_text(json.dumps({
+        "status": "pending_derik", "variants": [],
+        "openrouter": {
+            "cost_committed_usd": 0.08,
+            "attempts": [
+                {"variant": "A", "attempt": 1,
+                 "reserved_usd": 0.04, "actual_cost_usd": None,
+                 "outcome": "error:http"},
+                {"variant": "A", "attempt": 1,
+                 "reserved_usd": 0.04, "actual_cost_usd": 0.04,
+                 "outcome": "generated"}],
+            "errors": ["variante A tentativa 1: "
+                       "OpenRouter Images HTTP 402"]}}))
+    calls = []
+    producer = make_producer(store, cfg,
+                             thumbnail_provider=ok_provider(calls))
+    producer.produce(rank=1, now=NOW, job_only=True)
+    assert calls  # gerou as variantes restantes sem opt-in
