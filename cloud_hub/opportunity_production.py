@@ -91,7 +91,10 @@ SECTIONS = ("hook", "development", "proof", "cta_affiliate")
 NARRATION_WORDS_PER_SECOND = 3.15
 QC_MIN_DURATION_SECONDS = 480.0
 SCRIPT_TARGET_DURATION_SECONDS = 570.0
-SCRIPT_MIN_ESTIMATED_SECONDS = 504.0  # mínimo do QC + 5% de margem
+# Review PR #29: 5% de margem (504s) é fino p/ variação de
+# TTS/voz/idioma fora da calibração en-US; 540s = QC + 12,5%,
+# ainda abaixo do alvo de 570s e do template (~590s).
+SCRIPT_MIN_ESTIMATED_SECONDS = 540.0
 
 _LANGUAGE_CODES = {"en": "en-US", "de": "de-DE", "es": "es-ES",
                    "fr": "fr-FR", "pt": "pt-BR"}
@@ -1722,6 +1725,12 @@ class OpportunityProduction:
                     if (production_dir / "assets").is_dir() else []:
                 cached += 1
         existing = self._existing_job(f"opp-pilot:{opp['id']}")
+        cached_script = ((existing.script_data or {}).get("script")
+                         if existing else None)
+        cached_words = script_word_count(cached_script) \
+            if isinstance(cached_script, dict) else 0
+        cached_estimated = (cached_words / NARRATION_WORDS_PER_SECOND
+                            if cached_words else None)
         script_calls = self.pconfig.script_llm_max_calls
         # Estimativa declarada (não promessa): TTS+Whisper ~5min,
         # render 1080p30 ~1,2x a duração em CPU/QSV de notebook,
@@ -1777,7 +1786,15 @@ class OpportunityProduction:
                        "qc_min_duration_seconds":
                            QC_MIN_DURATION_SECONDS,
                        "narration_words_per_second":
-                           NARRATION_WORDS_PER_SECOND},
+                           NARRATION_WORDS_PER_SECOND,
+                       "cached_script_words": cached_words or None,
+                       "cached_estimated_seconds": (
+                           round(cached_estimated, 1)
+                           if cached_estimated else None),
+                       "cached_will_regenerate": bool(
+                           cached_estimated is not None
+                           and cached_estimated
+                           < SCRIPT_MIN_ESTIMATED_SECONDS)},
             "render": {"resolution": "1920x1080", "fps": 30,
                        "subtitles": "amarelas burn-in (pipeline "
                                     "existente)",

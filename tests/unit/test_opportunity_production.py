@@ -746,9 +746,60 @@ def test_failed_qc_resume_regenerates_short_cached_script(tmp_path):
     resumed = producer.produce(rank=1, now=NOW)
     assert resumed["status"] == "awaiting_derik_review"
     assert resumed["script"]["cached"] is False
-    assert resumed["script"]["estimated_duration_seconds"] >= 504
+    assert resumed["script"]["estimated_duration_seconds"] >= 540
     assert len(calls["download"]) == 7  # cenas em cache, sem regastar
     [job] = jobs(store)
     durations = [s["duration_seconds"]
                  for s in job.script_data["scenes"]]
-    assert sum(durations) >= 504  # cenas redistribuídas na nova duração
+    assert sum(durations) >= 540  # cenas redistribuídas na nova duração
+
+
+def test_borderline_script_below_safety_margin_rejected(tmp_path):
+    """Review PR #29: roteiro de ~520s estimados passaria no QC
+    nominal de 480s, mas com margem fina demais p/ variação de
+    TTS/voz/idioma; o mínimo estimado é 540s (QC + 12,5%)."""
+    from cloud_hub.opportunity_production import (
+        SCRIPT_MIN_ESTIMATED_SECONDS)
+    assert SCRIPT_MIN_ESTIMATED_SECONDS == 540.0
+    store, cfg, _ = seed_opportunity(tmp_path)
+    brief = build_brief(
+        line="AB_hybrid", theme="make_money", intent="complaint",
+        reference={"title": "Reference"}, cluster={
+            "suggested_angle": "honest costs"}, vci=None,
+        niche="AI business",
+        affiliate={"status": "category_pending_product"})
+    scenes = build_scene_plan(brief, cfg)["scenes"]
+    # ~234 palavras/cena x 7 = ~1.638 palavras ≈ 520s estimados.
+    borderline = {"scenes": [{
+        "index": s["index"], "section": s["section"],
+        "narration": ("AI cost subscription bill review honestly "
+                      * 39).strip()} for s in scenes]}
+    reasons = validate_script(
+        borderline, scenes, affiliate_configured=False)
+    assert any("curto demais" in r and "540s" in r for r in reasons)
+
+
+def test_dry_run_discloses_short_cached_script(tmp_path):
+    """Dry-run honesto: cache curto do FAILED_QC aparece no plano
+    como regeneração, sem criar/gastar nada."""
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer.produce(rank=1, now=NOW)
+    from cloud_hub.models import VideoJob
+    from sqlmodel import Session, select as sm_select
+    with Session(store.engine) as session:
+        job = session.exec(sm_select(VideoJob)).one()
+        data = dict(job.script_data)
+        data["script"] = {"source": "template_honest", "scenes": [{
+            "index": s["index"], "section": s["section"],
+            "narration": ("AI cost subscription bill review "
+                          "honestly " * 29).strip()}
+            for s in data["scenes"]]}
+        job.script_data = data
+        job.status = "FAILED_QC"
+        session.add(job)
+        session.commit()
+    plan = producer.produce(rank=1, now=NOW, dry_run=True)
+    assert plan["script"]["cached_will_regenerate"] is True
+    assert plan["script"]["cached_estimated_seconds"] < 540
+    assert plan["script"]["min_estimated_seconds"] == 540.0

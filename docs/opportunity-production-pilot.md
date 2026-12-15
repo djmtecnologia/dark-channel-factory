@@ -76,7 +76,7 @@ Flags: `--produce-approved <id>`, `--allow-partial-production`
   ~570s estimados a 3,15 palavras/s (~1.800 palavras, template
   ~1.860 ≈ 590s) com custos itemizados, exemplo numérico
   hipotético rotulado, erros comuns, checklist e compromisso de
-  parte 2. Estimativa abaixo de 504s (mínimo do QC + 5%) é
+  parte 2. Estimativa abaixo de 540s (mínimo do QC + 12,5% de margem p/ variação de TTS/voz/idioma) é
   bloqueada antes do render; o dry-run mostra alvo/mínimo e a
   retomada de job FAILED_QC regenera roteiro curto em cache sem
   regastar cenas/thumbnail, redistribuindo as cenas na nova
