@@ -1478,10 +1478,22 @@ class OpportunityProduction:
             if isinstance(errors, list):
                 state["prior_errors"] = [
                     str(e)[:300] for e in errors]
-            state["prior_http_error"] = any(
-                str(a.get("outcome") or "").startswith("error:http")
-                for a in state["prior_attempts"]) or any(
-                "HTTP " in e for e in state["prior_errors"])
+            # Erro HTTP só bloqueia se nenhuma tentativa posterior
+            # provou que o provider voltou a funcionar (retry com
+            # crédito gerou/rejeitou por legibilidade): senão o
+            # opt-in teria de ficar ligado para sempre.
+            outcomes = [str(a.get("outcome") or "")
+                        for a in state["prior_attempts"]]
+            last_http = max(
+                (i for i, o in enumerate(outcomes)
+                 if o.startswith("error:http")), default=-1)
+            last_success = max(
+                (i for i, o in enumerate(outcomes)
+                 if o in ("generated", "rejected_legibility")),
+                default=-1)
+            state["prior_http_error"] = (
+                last_http > last_success if outcomes else any(
+                    "HTTP " in e for e in state["prior_errors"]))
         for variant in manifest.get("variants") or []:
             if isinstance(variant, dict) and \
                     variant.get("variant") in ("A", "B", "C") and \
@@ -2405,7 +2417,10 @@ class OpportunityProduction:
             "partial": bool(fallback_letters) or bool(
                 summary.get("cap_exceeded_by_provider")),
             "blocker": blocker,
-            "errors": list(cache.get("prior_errors") or []) + errors,
+            # Dedupe preservando ordem: retomadas repetidas não
+            # acumulam o mesmo blocker/erro a cada execução.
+            "errors": list(dict.fromkeys(
+                list(cache.get("prior_errors") or []) + errors)),
             "strategy_source": strategy["source"],
         })
         manifest = {

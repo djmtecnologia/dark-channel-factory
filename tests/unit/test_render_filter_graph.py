@@ -187,3 +187,89 @@ def test_graph_error_does_not_retry_cpu_fallback(
     assert len(calls) == 1  # sem repetir o mesmo grafo no CPU
     assert job_data["_pilot_result"]["failure_stage"] == \
         "ffmpeg_filter_graph"
+
+
+def test_validator_rejects_undefined_and_duplicate_labels():
+    # Review PR #28: label indefinido/duplicado passava e só
+    # quebrava no FFmpeg, depois de gastar o render.
+    undefined = ("[1:v]scale=1920:1080[v_final];"
+                 "[voice]acopy[a_final]")
+    errors = desktop_node.validate_filter_complex_media_types(
+        undefined)
+    assert any("voice" in e for e in errors)
+    duplicate = ("[0:a]acopy[v_final];"
+                 "[1:v]scale=100:100[v_final];"
+                 "[0:a]acopy[a_final]")
+    errors = desktop_node.validate_filter_complex_media_types(
+        duplicate)
+    assert any("mais de uma vez" in e for e in errors)
+
+
+def test_validator_mixed_inputs_and_audio_concat():
+    # amix com uma entrada de vídeo é mismatch mesmo havendo
+    # outra de áudio; concat de áudio (v=0:a=1) é válido.
+    mixed = ("[1:v]scale=100:100[v_final];"
+             "[1:v][0:a]amix=inputs=2[a_final]")
+    assert desktop_node.validate_filter_complex_media_types(mixed)
+    audio_concat = ("[1:v]scale=100:100[v_final];"
+                    "[0:a][2:a]concat=n=2:v=0:a=1[a_final]")
+    assert desktop_node.validate_filter_complex_media_types(
+        audio_concat) == []
+
+
+def test_validator_quoted_separators_are_not_filters():
+    graph = ("[1:v]drawtext=text='a;b,acopy',scale=100:100"
+             "[v_final];[0:a]acopy[a_final]")
+    assert desktop_node.validate_filter_complex_media_types(
+        graph) == []
+
+
+def test_qsv_encoder_failure_is_not_filter_graph_error():
+    # Stderr real do FFmpeg 8: a linha de depreciação contém
+    # "filter"; falha comum de encoder QSV não pode matar o
+    # fallback CPU.
+    stderr = ("-filter_complex_script is deprecated, use "
+              "-/filter_complex videos_finais/filter_x.txt instead\n"
+              "[h264_qsv] Error initializing an internal MFX "
+              "session: unsupported (-3)\nInvalid argument")
+    assert not desktop_node._is_filter_graph_error(stderr)
+
+
+@needs_ffmpeg
+def test_assemble_legacy_music_sfx_and_short_synthetic(
+        tmp_path, monkeypatch):
+    scenes, audio, srt = _make_synthetic_inputs(tmp_path)
+    music = tmp_path / "music.mp3"
+    sfx = tmp_path / "sfx.mp3"
+    for path, freq, rate in ((music, 220, 44100),
+                             (sfx, 880, 22050)):
+        subprocess.run(
+            [FFMPEG, "-y", "-f", "lavfi", "-i",
+             f"sine=frequency={freq}:duration=3", "-ar", str(rate),
+             "-c:a", "libmp3lame", str(path)],
+            check=True, capture_output=True)
+    out_dir = tmp_path / "videos_finais"
+    out_dir.mkdir()
+    monkeypatch.setattr(desktop_node, "OUTPUT_DIR", str(out_dir))
+    monkeypatch.setattr(
+        desktop_node, "detect_best_encoder",
+        lambda: {"encoder": "libx264", "preset": "ultrafast",
+                 "pix_fmt": "yuv420p", "args": []})
+    monkeypatch.setattr(desktop_node, "fetch_background_music",
+                        lambda mood: str(music))
+    monkeypatch.chdir(tmp_path)
+    job_data = {"skip_shorts": True, "_pilot_result": {}}
+    assert desktop_node.assemble_production(
+        "synthetic-music", scenes, audio, srt, "T", [0.3] * 7,
+        2.1, job_data, sfx_paths=[str(sfx)] + [None] * 6) is True
+    thumb = tmp_path / "thumb.jpg"
+    subprocess.run(
+        [FFMPEG, "-y", "-f", "lavfi", "-i",
+         "color=c=red:s=720x1280", "-frames:v", "1", str(thumb)],
+        check=True, capture_output=True)
+    short_job = {"skip_background_music": True,
+                 "_pilot_result": {}}
+    assert desktop_node.assemble_production(
+        "synthetic-short", scenes, audio, srt, "T", [0.3] * 7,
+        2.1, short_job, is_short=True,
+        thumb_path=str(thumb)) is True
