@@ -147,7 +147,12 @@ fluxo trend/nicho antigo.
   `OPP_AFFILIATE_JSON` no comando local (exemplo acima), sem
   hardcode por perfil. Outros países: `affiliate_pending`.
 - Thumbnail final A/B/C: `pending_derik` até Derik escolher —
-  geração automática não é aprovação.
+  geração automática não é aprovação. Composição local v2
+  (2026-12-16, Derik: anterior genérica): still licenciado em tela
+  cheia extraído do plano (frame de vídeo incluído; gradiente só
+  sem still), texto de curiosidade por variante (STOP PAYING! /
+  REAL COST? / 7 WAYS), badge/seta, legível em 168x94; pacote
+  manual `thumbnail/prompt.md` + `prompt.json` como plano B.
 - OpenRouter thumbnail: teto duro US$ 1.00/vídeo; primeira chamada
   live só na produção real no notebook (testes são mocks).
 - OAuth/publicação: fora de escopo; publicar exige aprovação

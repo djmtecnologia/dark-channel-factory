@@ -159,8 +159,11 @@ def test_prompt_anti_copy_exact_text_and_strategy():
                   "alto contraste https://example.com/x foco único",
                   "dominant_colors": ["#FFD100", "lixo"]})
     assert set(prompts) == {"A", "B", "C"}
+    # Texto de curiosidade por variante, não o resumo genérico.
+    assert '"STOP PAYING!"' in prompts["A"]
+    assert '"REAL COST?"' in prompts["B"]
+    assert '"7 WAYS"' in prompts["C"]
     for prompt in prompts.values():
-        assert prompt.count('"REAL COST"') == 1
         assert "Do NOT copy" in prompt
         assert "no reference image is attached" in prompt
         assert "any real person" in prompt
@@ -718,3 +721,55 @@ def test_http_error_followed_by_success_unblocks_resume(
                              thumbnail_provider=ok_provider(calls))
     producer.produce(rank=1, now=NOW, job_only=True)
     assert calls  # gerou as variantes restantes sem opt-in
+
+
+def test_variant_texts_punchy_not_generic():
+    from cloud_hub.opportunity_production import thumbnail_variant_texts
+    texts = thumbnail_variant_texts(
+        "MAKING MONEY REAL COST",
+        "7 Ways to Make Money With AI Without Burning Money on Tools")
+    assert texts == {"A": "STOP PAYING!", "B": "REAL COST?",
+                     "C": "7 WAYS"}
+    assert all(len(t.split()) <= 3 for t in texts.values())
+
+
+def test_local_variant_uses_licensed_still_and_hook_text(tmp_path):
+    # Still licenciado (foto) com pessoa/cartão simulados por blocos
+    # de cor: base nunca é gradiente genérico quando há still.
+    still = tmp_path / "scene.jpg"
+    img = Image.new("RGB", (1280, 720), (70, 90, 120))
+    d = ImageDraw.Draw(img)
+    d.ellipse((820, 90, 1120, 390), fill=(245, 200, 160))
+    d.rectangle((760, 420, 1220, 660), fill=(30, 30, 90))
+    img.save(still, "JPEG", quality=92)
+    producer = OpportunityProduction.__new__(OpportunityProduction)
+    materialized = [{
+        "kind": "licensed", "beat": "hook",
+        "query": "person reviewing credit card invoice shocked",
+        "relevance_score": 8.0,
+        "local_asset_path": str(still),
+        "selected_asset": {"source": "pexels",
+                           "source_asset_id": "pexels-1"}}]
+    shas = set()
+    for letter, expected in (("A", "STOP PAYING!"),
+                             ("B", "REAL COST?"), ("C", "7 WAYS")):
+        variant = producer._local_thumbnail_variant(
+            letter, "MAKING MONEY REAL COST", materialized, tmp_path)
+        assert variant["text"] == expected
+        assert variant["base"] == "licensed_scene_still"
+        assert variant["base_source_asset_id"] == "pexels-1"
+        assert variant["composition"] == \
+            "original_local_pillow_punchy_v2"
+        assert variant["legibility"]["pass"] is True
+        assert (variant["width"], variant["height"]) == (1280, 720)
+        shas.add(variant["sha256"])
+    assert len(shas) == 3
+
+
+def test_local_variant_gradient_only_without_still(tmp_path):
+    producer = OpportunityProduction.__new__(OpportunityProduction)
+    variant = producer._local_thumbnail_variant(
+        "A", "MAKING MONEY REAL COST", [], tmp_path)
+    assert variant["base"] == "gradient"
+    assert variant["text"] == "STOP PAYING!"
+    assert variant["legibility"]["pass"] is True
