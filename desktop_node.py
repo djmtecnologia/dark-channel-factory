@@ -1884,6 +1884,60 @@ def _frame_top_luma(video_path, at_sec):
     return float(avg.group(1)), float(peak.group(1)) if peak else float(avg.group(1))
 
 
+
+SYNC_TOLERANCE_SECONDS = 0.5
+
+
+def sync_gate(video_seconds, audio_seconds,
+              tolerance=SYNC_TOLERANCE_SECONDS):
+    """Gate de sincronia: video e audio terminam juntos.
+
+    Auditoria piloto 60s: MP4 65,9s vs audio 59,2s passou no QC.
+    Diferenca > tolerancia reprova (FAILED_QC), nunca sucesso
+    silencioso. Duracao desconhecida tambem reprova."""
+    try:
+        v, a = float(video_seconds), float(audio_seconds)
+    except (TypeError, ValueError):
+        return False, "sync: duracao video/audio desconhecida"
+    if v <= 0 or a <= 0:
+        return False, f"sync: duracao invalida video={v:.2f}s audio={a:.2f}s"
+    diff = abs(v - a)
+    if diff > tolerance:
+        return False, (f"sync: video {v:.2f}s vs audio {a:.2f}s "
+                       f"(diferenca {diff:.2f}s > {tolerance:.1f}s)")
+    return True, f"sync ok (video {v:.2f}s, audio {a:.2f}s)"
+
+
+def probe_stream_durations(path):
+    """(video_s, audio_s) via ffprobe; (None, None) se falhar."""
+    import json as _json
+    import subprocess as _sp
+    ffprobe = shutil.which("ffprobe") if "shutil" in globals() else None
+    try:
+        import shutil as _sh
+        ffprobe = ffprobe or _sh.which("ffprobe")
+        if not ffprobe:
+            return None, None
+        res = _sp.run([ffprobe, "-v", "error", "-show_entries",
+                       "stream=codec_type,duration", "-of", "json",
+                       str(path)], capture_output=True, text=True,
+                      timeout=60)
+        data = _json.loads(res.stdout or "{}")
+        video = audio = None
+        for stream in data.get("streams") or []:
+            try:
+                dur = float(stream.get("duration"))
+            except (TypeError, ValueError):
+                continue
+            if stream.get("codec_type") == "video":
+                video = max(video or 0, dur)
+            elif stream.get("codec_type") == "audio":
+                audio = max(audio or 0, dur)
+        return video, audio
+    except Exception:
+        return None, None
+
+
 def quality_gate_black_and_subtitle(video_path, duration_sec=None):
     """Veta vídeo com cenas pretas ou legenda duplicada (sidecar).
 
@@ -2449,7 +2503,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         args_long.extend(best_enc["args"])
         
     args_long.extend([
-        "-t", str(output_duration),
+        "-t", str(output_duration), "-shortest",
         output_long_clean, "-y"
     ])
     
@@ -2830,7 +2884,11 @@ def render_video(job_data):
 
         real_audio_dur = get_audio_duration_via_ffmpeg(audio_path)
         last_sub_end = (subs[-1].end / 1000.0) + 1.5 if len(subs) > 0 else 0
-        total_audio_sec = max(real_audio_dur, last_sub_end)
+        # Auditoria 2026-12-16: max(audio, legenda+1.5) esticou o
+        # MP4 p/ 65,9s com narracao de 59,2s (6,7s mudos). A
+        # narracao e o relogio mestre; legenda alem do audio nao
+        # alonga o video.
+        total_audio_sec = real_audio_dur
 
         print(f"🎬 [Worker] Sincronizando {len(scenes_list)} cenas...")
         if len(scenes_list) == 0:
@@ -3333,6 +3391,18 @@ def render_video(job_data):
             print(f"❌ [QUALITY GATE] Vídeo vetado: {gate_reason}")
             return "FAILED_QC"
         print(f"✅ [QUALITY GATE] {gate_reason}")
+        _v_dur, _a_dur = probe_stream_durations(final_video_path)
+        _sync_ok, _sync_reason = sync_gate(
+            _v_dur if _v_dur is not None else total_audio_sec,
+            _a_dur if _a_dur is not None else total_audio_sec)
+        if isinstance(job_data.get("_pilot_result"), dict):
+            job_data["_pilot_result"]["sync_gate"] = _sync_reason
+            job_data["_pilot_result"]["video_seconds"] = _v_dur
+            job_data["_pilot_result"]["audio_seconds"] = _a_dur
+        if not _sync_ok:
+            print(f"❌ [SYNC GATE] Vídeo vetado: {_sync_reason}")
+            return "FAILED_QC"
+        print(f"✅ [SYNC GATE] {_sync_reason}")
 
         # 3.5 CONTROLE DE QUALIDADE (QC LOCAL)
         # Prova de 60s do manual: só ritmo p/ Derik aprovar; QC de

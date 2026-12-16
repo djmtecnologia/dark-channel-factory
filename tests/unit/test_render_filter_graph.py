@@ -273,3 +273,12 @@ def test_assemble_legacy_music_sfx_and_short_synthetic(
         "synthetic-short", scenes, audio, srt, "T", [0.3] * 7,
         2.1, short_job, is_short=True,
         thumb_path=str(thumb)) is True
+
+
+def test_audit_sync_gate_rejects_mute_tail():
+    # Auditoria piloto 60s: MP4 65,9s vs audio 59,2s.
+    ok, reason = desktop_node.sync_gate(65.9, 59.2)
+    assert ok is False and "sync" in reason
+    assert desktop_node.sync_gate(59.4, 59.2)[0] is True
+    assert desktop_node.sync_gate(None, 59.2)[0] is False
+    assert desktop_node.sync_gate(59.2, 0)[0] is False

@@ -247,6 +247,18 @@ class ProductionConfig:
             _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
         self.dynamic_vision_max_calls = _clamp(
             _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6), 0, 30, 6)
+        # Vetagem visual Ollama folha de contato: opt-in explicito
+        # (auditoria 2026-12-16). llava em CPU custa minutos/batida;
+        # desligada por padrao p/ nao travar a prova sem aviso.
+        self.dynamic_vision_vetting_enabled = os.getenv(
+            "OPP_DYNAMIC_VISION_VETTING", "").strip().lower() \
+            in ("1", "true", "yes")
+        self.dynamic_vision_model = _clean(
+            os.getenv("OPP_DYNAMIC_VISION_MODEL")
+            or os.getenv("OLLAMA_MODEL_VISION", "llava"), 80) or "llava"
+        self.dynamic_vision_timeout = _clamp(
+            _env_int("OPP_DYNAMIC_VISION_TIMEOUT_SECONDS", 180),
+            10, 600, 180)
         self.thumbnail_retry_after_http_error = os.getenv(
             "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR", "").strip() \
             .lower() in ("1", "true", "yes")
@@ -309,6 +321,11 @@ class ProductionConfig:
                     self.dynamic_search_max_calls,
                 "dynamic_vision_max_calls":
                     self.dynamic_vision_max_calls,
+                "dynamic_vision_vetting_enabled":
+                    self.dynamic_vision_vetting_enabled,
+                "dynamic_vision_model": self.dynamic_vision_model,
+                "dynamic_vision_timeout_seconds":
+                    self.dynamic_vision_timeout,
                 "editorial_format": MANUAL_FORMAT,
                 "youtube_quota_units": 0,
                 "upload_enabled": False}
@@ -929,14 +946,14 @@ def thumbnail_exact_text(brief: Dict[str, Any]) -> str:
 
 
 _THUMBNAIL_PUNCHY = {
-    "en": ("STOP PAYING!", "REAL COST?", "7 WAYS", "WATCH THIS"),
-    "pt": ("PARE DE PAGAR!", "CUSTO REAL?", "7 MANEIRAS",
+    "en": ("STOP WASTING $$$", "REAL COST?", "7 WAYS", "WATCH THIS"),
+    "pt": ("PARE DE DESPERDIÇAR $$$", "CUSTO REAL?", "7 MANEIRAS",
            "VEJA ISSO"),
-    "es": ("¡DEJA DE PAGAR!", "¿COSTO REAL?", "7 MANERAS",
+    "es": ("¡DEJA DE DESPERDICIAR $$$", "¿COSTO REAL?", "7 MANERAS",
            "MIRA ESTO"),
-    "de": ("STOPP ZAHLEN!", "ECHTE KOSTEN?", "7 WEGE",
+    "de": ("STOPP VERSCHWENDEN $$$", "ECHTE KOSTEN?", "7 WEGE",
            "SCHAU DIR DAS AN"),
-    "fr": ("ARRÊTE DE PAYER !", "COÛT RÉEL ?", "7 FAÇONS",
+    "fr": ("ARRÊTE DE GASPILLER $$$", "COÛT RÉEL ?", "7 FAÇONS",
            "REGARDE ÇA"),
 }
 _THUMBNAIL_COST_WORDS = {
@@ -970,9 +987,10 @@ def thumbnail_variant_texts(text: str, title: str = "",
 
 _THUMBNAIL_COMPOSITIONS = {
     "A": ("original fictional presenter character on the right third, "
-          "shocked wide-eyed expression, hands on head, pointing at "
-          "an oversized paper bill "
-          "with a question mark; exact text large on the left"),
+          "shocked wide-eyed open-mouth expression looking at camera, "
+          "falling paper banknotes around, invoice panel with falling "
+          "prices and red downward arrows behind; exact text huge "
+          "stacked on the left, first line red, last line green"),
     "B": ("original fictional presenter character on the right third, "
           "frustrated expression holding a credit card and a long "
           "paper receipt, red downward cost arrow; "
@@ -1374,6 +1392,9 @@ class OpportunityProduction:
         self._qr_writer = qr_writer
         self._search_transport = search_transport
         self._vision_provider = vision_provider
+        if self._vision_provider is None and \
+                self.pconfig.dynamic_vision_vetting_enabled:
+            self._vision_provider = self._ollama_contact_sheet_vetting
         self._dynamic_info: Dict[str, Any] = {}
         self._progress = progress
         self._monotonic = monotonic
@@ -2362,6 +2383,80 @@ class OpportunityProduction:
                         "sha256", "hash_basis")}})
         return materialized
 
+
+    def _ollama_contact_sheet_vetting(self, beat, candidates):
+        """Vetagem visual Ollama (opt-in): folha de contato dos
+        previews licenciados da batida, 1 chamada/batida, teto e
+        timeout da config. Falha = excecao -> parcial honesto no
+        contact_sheet_vetting, nunca aprovacao silenciosa."""
+        import base64 as _b64
+        from PIL import Image, ImageDraw
+        picks = [c for c in candidates
+                 if c.get("preview_url")
+                 and self._asset_url_allowed(
+                     str(c.get("preview_url")))][:12]
+        if not picks:
+            raise RuntimeError("sem preview licenciado p/ vetagem")
+        self._emit(
+            f"vetagem visual Ollama batida {beat}: "
+            f"{len(picks)} previews, timeout "
+            f"{self.pconfig.dynamic_vision_timeout}s "
+            "(llava local pode levar minutos)")
+        thumbs = []
+        for cand in picks:
+            try:
+                data = self._download_asset(
+                    str(cand["preview_url"]), "image")
+                with Image.open(io.BytesIO(data)) as im:
+                    thumbs.append(im.convert("RGB").resize((320, 180)))
+            except Exception:
+                thumbs.append(Image.new("RGB", (320, 180), (30, 30, 30)))
+        cols = 4
+        rows = (len(thumbs) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * 320, rows * 210), (10, 10, 10))
+        draw = ImageDraw.Draw(sheet)
+        for i, thumb in enumerate(thumbs):
+            x, y = (i % cols) * 320, (i // cols) * 210
+            sheet.paste(thumb, (x, y + 30))
+            draw.text((x + 8, y + 6), str(i + 1), fill=(255, 255, 0))
+        buf = io.BytesIO()
+        sheet.save(buf, format="JPEG", quality=80)
+        prompt = (
+            "Contact sheet for a YouTube video beat about AI tool "
+            f"costs ({beat}). Reply JSON only: "
+            '{"approved": [numbers]} listing ONLY thumbnails that '
+            "clearly show practical work, software screens, invoices, "
+            "receipts, calculators or planning. Reject generic "
+            "people on phones, subscribe/like/social animations, "
+            "green screen, watermarks and unrelated scenes.")
+        payload = {"model": self.pconfig.dynamic_vision_model,
+                   "prompt": prompt, "stream": False,
+                   "keep_alive": "10m", "format": "json",
+                   "images": [_b64.b64encode(buf.getvalue()).decode()],
+                   "options": {"temperature": 0, "num_predict": 200}}
+        import requests
+        resp = requests.post(
+            f"{self.pconfig.ollama_base_url}/api/generate",
+            json=payload,
+            timeout=self.pconfig.dynamic_vision_timeout)
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"Ollama vetagem HTTP {resp.status_code}")
+        text = str((resp.json() or {}).get("response") or "")
+        parsed = _loads(text, {})
+        approved = parsed.get("approved") if isinstance(parsed, dict) \
+            else None
+        if not isinstance(approved, list):
+            raise RuntimeError("vetagem sem approved valido")
+        ids = []
+        for n in approved:
+            if isinstance(n, int) and not isinstance(n, bool) \
+                    and 1 <= n <= len(picks):
+                cand = picks[n - 1]
+                ids.append(f"{cand.get('source')}:"
+                           f"{cand.get('source_asset_id')}")
+        return {"approved_ids": ids}
+
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
     def _materialize_dynamic_shots(self, opp, shots, production_dir,
                                    language_code="en-US"):
@@ -2723,7 +2818,7 @@ class OpportunityProduction:
         dinheiro do próprio plano, frame de vídeo incluído),
         saturação/contraste altos, gradiente só atrás do texto,
         texto de curiosidade curtíssimo gigante levemente inclinado
-        (STOP PAYING! / REAL COST? / 7 WAYS), badge de foco e seta.
+        (STOP WASTING $$$ / REAL COST? / 7 WAYS), badge de foco e seta.
         Gradiente puro só quando nenhum still licenciado existe.
         """
         from PIL import Image, ImageDraw, ImageEnhance, ImageFont
@@ -2804,14 +2899,6 @@ class OpportunityProduction:
         image = Image.alpha_composite(
             image.convert("RGBA"), shade).convert("RGB")
         draw = ImageDraw.Draw(image)
-        # Faixa diagonal accent no canto + badge de foco.
-        draw.polygon([(980, 720), (1280, 720), (1280, 560),
-                      (1140, 720)], fill=accent)
-        badge = {"A": "$", "B": "?", "C": "7"}[letter]
-        draw.ellipse([1035, 42, 1235, 242], fill=accent,
-                     outline=(0, 0, 0), width=10)
-        draw.ellipse([1055, 62, 1215, 222], outline=(0, 0, 0),
-                     width=5)
 
         def font(size: int):
             for name in ("C:/Windows/Fonts/arialbd.ttf",
@@ -2823,6 +2910,45 @@ class OpportunityProduction:
                     continue
             return ImageFont.load_default()
 
+        # v3 estilo exemplo de Derik (composicao original): painel
+        # de fatura com valores caindo + setas vermelhas e notas
+        # caindo desenhadas localmente; pessoa = still licenciado.
+        if letter == "A":
+            draw.rounded_rectangle([455, 36, 845, 286], radius=18,
+                                   fill=(245, 245, 250),
+                                   outline=(0, 0, 0), width=6)
+            for i, value in enumerate(("$45.20", "$32.45", "$18.75")):
+                y = 78 + i * 72
+                draw.text((600, y), value, font=font(48),
+                          fill=(20, 20, 30), anchor="lm")
+                draw.polygon([(540, y - 16), (566, y - 16),
+                              (553, y + 20)], fill=(230, 30, 30))
+            for i, (nx, ny, ang) in enumerate(
+                    [(120, 620, -18), (420, 660, 12), (760, 620, -10),
+                     (1010, 430, 20), (300, 90, 15)]):
+                note = Image.new("RGBA", (190, 92), (0, 0, 0, 0))
+                nd = ImageDraw.Draw(note)
+                nd.rounded_rectangle([2, 2, 188, 90], radius=8,
+                                     fill=(196, 222, 190, 255),
+                                     outline=(60, 110, 70, 255),
+                                     width=4)
+                nd.ellipse([70, 16, 120, 76],
+                           outline=(60, 110, 70, 255), width=4)
+                nd.text((24, 46), "$", font=font(44),
+                        fill=(40, 90, 50, 255), anchor="mm")
+                note = note.rotate(ang, resample=Image.BICUBIC,
+                                   expand=True)
+                image.paste(note, (nx, ny), note)
+            draw = ImageDraw.Draw(image)
+        # Faixa diagonal accent no canto + badge de foco.
+        draw.polygon([(980, 720), (1280, 720), (1280, 560),
+                      (1140, 720)], fill=accent)
+        badge = {"A": "$", "B": "?", "C": "7"}[letter]
+        draw.ellipse([1035, 42, 1235, 242], fill=accent,
+                     outline=(0, 0, 0), width=10)
+        draw.ellipse([1055, 62, 1215, 222], outline=(0, 0, 0),
+                     width=5)
+
         draw.text((1135, 142), badge, font=font(150),
                   fill=(0, 0, 0), anchor="mm")
         # Seta grossa do texto p/ o foco (curiosidade visual).
@@ -2833,7 +2959,7 @@ class OpportunityProduction:
         # Texto gigante inclinado em camada própria (sem sobrepor
         # badge; caixa esquerda x<=860).
         words = hook_text.split()
-        lines = words if len(words) <= 2 else [
+        lines = words if len(words) <= 3 else [
             " ".join(words[:-1]), words[-1]]
         box_w, box_h = 800, 500
         size = 250
@@ -2850,7 +2976,10 @@ class OpportunityProduction:
         line_h = int(size * 1.05)
         y = (560 - len(lines) * line_h) // 2
         for i, line in enumerate(lines):
-            fill = accent if i == len(lines) - 1 else (255, 255, 255)
+            _v3 = [(255, 40, 40), (255, 255, 255), (0, 220, 80)]
+            fill = _v3[i % 3] if letter == "A" and len(lines) == 3 \
+                else (accent if i == len(lines) - 1
+                      else (255, 255, 255))
             layer_draw.text(
                 (36, y), line, font=f, fill=fill + (255,),
                 stroke_width=max(6, size // 16),
@@ -2866,7 +2995,7 @@ class OpportunityProduction:
         return {"variant": letter, "path": str(path),
                 "text": hook_text, "brief_text": text,
                 "source": "local_pillow",
-                "composition": "original_local_pillow_punchy_v2",
+                "composition": "original_local_pillow_punchy_v3",
                 "base": ("licensed_scene_still" if base_asset
                          else "gradient"),
                 "base_source_asset_id": (

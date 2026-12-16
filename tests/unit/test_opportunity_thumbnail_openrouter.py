@@ -160,7 +160,7 @@ def test_prompt_anti_copy_exact_text_and_strategy():
                   "dominant_colors": ["#FFD100", "lixo"]})
     assert set(prompts) == {"A", "B", "C"}
     # Texto de curiosidade por variante, não o resumo genérico.
-    assert '"STOP PAYING!"' in prompts["A"]
+    assert '"STOP WASTING $$$"' in prompts["A"]
     assert '"REAL COST?"' in prompts["B"]
     assert '"7 WAYS"' in prompts["C"]
     for prompt in prompts.values():
@@ -728,7 +728,7 @@ def test_variant_texts_punchy_not_generic():
     texts = thumbnail_variant_texts(
         "MAKING MONEY REAL COST",
         "7 Ways to Make Money With AI Without Burning Money on Tools")
-    assert texts == {"A": "STOP PAYING!", "B": "REAL COST?",
+    assert texts == {"A": "STOP WASTING $$$", "B": "REAL COST?",
                      "C": "7 WAYS"}
     assert all(len(t.split()) <= 3 for t in texts.values())
 
@@ -751,7 +751,7 @@ def test_local_variant_uses_licensed_still_and_hook_text(tmp_path):
         "selected_asset": {"source": "pexels",
                            "source_asset_id": "pexels-1"}}]
     shas = set()
-    for letter, expected in (("A", "STOP PAYING!"),
+    for letter, expected in (("A", "STOP WASTING $$$"),
                              ("B", "REAL COST?"), ("C", "7 WAYS")):
         variant = producer._local_thumbnail_variant(
             letter, "MAKING MONEY REAL COST", materialized, tmp_path)
@@ -759,7 +759,7 @@ def test_local_variant_uses_licensed_still_and_hook_text(tmp_path):
         assert variant["base"] == "licensed_scene_still"
         assert variant["base_source_asset_id"] == "pexels-1"
         assert variant["composition"] == \
-            "original_local_pillow_punchy_v2"
+            "original_local_pillow_punchy_v3"
         assert variant["legibility"]["pass"] is True
         assert (variant["width"], variant["height"]) == (1280, 720)
         shas.add(variant["sha256"])
@@ -771,16 +771,16 @@ def test_local_variant_gradient_only_without_still(tmp_path):
     variant = producer._local_thumbnail_variant(
         "A", "MAKING MONEY REAL COST", [], tmp_path)
     assert variant["base"] == "gradient"
-    assert variant["text"] == "STOP PAYING!"
+    assert variant["text"] == "STOP WASTING $$$"
     assert variant["legibility"]["pass"] is True
 
 
 def test_variant_texts_localized_distinct_no_substring():
     from cloud_hub.opportunity_production import thumbnail_variant_texts
     de = thumbnail_variant_texts("REAL COST", "7 Wege", "de-DE")
-    assert de == {"A": "STOPP ZAHLEN!", "B": "ECHTE KOSTEN?",
+    assert de == {"A": "STOPP VERSCHWENDEN $$$", "B": "ECHTE KOSTEN?",
                   "C": "7 WEGE"}
     generic = thumbnail_variant_texts("AI AGENTS GUIDE", "Guide")
     assert len(set(generic.values())) == 3
     pay = thumbnail_variant_texts("PAYMENT APPS REVIEW", "Apps")
-    assert pay["A"] != "STOP PAYING!"
+    assert pay["A"] != "STOP WASTING $$$"

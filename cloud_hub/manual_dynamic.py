@@ -160,6 +160,9 @@ def _way_narration(index: int, way: Dict[str, Any]) -> str:
         f"a viral idea into a manual you can actually use this week, "
         f"with your own numbers, your own prices, and no promise "
         f"from anyone about what you will earn. "
+        f"Watch the practical demonstration in your own workflow: "
+        f"open the tool, run the steps on screen, save the "
+        f"finished output, and record the receipt before judging. "
         f"Say the result of this way out loud in one plain "
         f"sentence. If it needs hype to sound impressive, it is not "
         f"finished yet. Finished means someone else could repeat "
@@ -171,20 +174,18 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                         language_code: str = "en-US") -> Dict[str, Any]:
     """Roteiro manual determinístico (~570s estimados a 3,15 p/s)."""
     scenes: List[Dict[str, Any]] = []
+    # Auditoria 2026-12-16: hook de ~41s atrasava a Way 1.
+    # Estrutura: 0-5s problema, 5-12s promessa, 12-20s exemplo,
+    # disclosure curto; Way 1 comeca ~20-25s.
     hook = (
-        "A viral video can show you someone else's result, but it "
-        "cannot run your week for you. So this is the manual "
-        "version: seven ways to make money with AI without burning "
-        "money on tools, in the order you should actually do them. "
-        "Each way has steps you can follow today, a concrete "
-        "example, the real cost side, and the mistake that makes "
-        "beginners pay twice. No hype, no income promise, and no "
-        "hidden sponsor pitch disguised as advice. Quick disclosure: "
-        "this video was produced with AI assistance, and every cost "
-        "here should be checked against your own numbers before you "
-        "spend anything. Keep a notebook open, because by the end "
-        "you will have a checklist you can run before any renewal, "
-        "any upgrade, and any shiny new tool announcement.")
+        "Paying for AI tools every month and still finishing "
+        "nothing? Here are seven practical ways to make money "
+        "with AI without burning money on tools, in order, each "
+        "with steps, a concrete example, the real cost, and the "
+        "mistake to avoid. Example: one weekly report, one tool, "
+        "measured cost per finished result. Quick disclosure: "
+        "AI-assisted production, no income promise, check every "
+        "price yourself. Way one starts now.")
     scenes.append({"index": 1, "section": "hook", "way_number": None,
                    "narration": hook,
                    "on_screen_text": "7 WAYS - THE MANUAL"})
@@ -293,6 +294,13 @@ def validate_manual_script(script: Any, *,
                     reasons.append(
                         f"{scene.get('section')}: sem {marker} "
                         "(manual exige passo/exemplo/custo/erro)")
+    hook_words = _words(str(scenes[0].get("narration") or "")) \
+        if scenes and isinstance(scenes[0], dict) else 0
+    if hook_words / WORDS_PER_SECOND > 27.0:
+        reasons.append(
+            f"hook longo demais: {hook_words} palavras ≈ "
+            f"{hook_words / WORDS_PER_SECOND:.0f}s; Way 1 precisa "
+            "começar até ~25s (auditoria 2026-12-16)")
     text = " ".join(full)
     if "checklist" not in text.lower():
         reasons.append("sem checklist final aplicável")
@@ -334,9 +342,9 @@ def validate_manual_script(script: Any, *,
 # 60s mostrou cena genérica de celular sem relação com a narração).
 # Cada batida busca variantes próprias dentro do teto de buscas.
 _BEAT_QUERIES = {
-    "hook": ["person reviewing credit card invoice laptop shocked",
-             "credit card statement charges close up",
-             "stack of receipts calculator desk"],
+    "hook": ["person shocked credit card invoice screen close up",
+             "credit card statement charges calculator close up",
+             "ai software invoice billing screen laptop"],
     "checklist": ["checklist clipboard checking items pen",
                   "person ticking checklist notebook desk",
                   "planning checklist sticky notes wall"],
@@ -345,27 +353,27 @@ _BEAT_QUERIES = {
                       "person planning budget notebook coffee"],
 }
 _WAY_QUERIES = {
-    1: ["person writing plan notebook desk",
-        "writing goals list notebook close up",
-        "planning task list whiteboard office"],
-    2: ["minimal workspace single laptop desk",
-        "person working one laptop clean desk",
-        "organized digital files laptop screen"],
-    3: ["calculator bills budgeting desk",
-        "credit card statement calculator close up",
-        "person comparing prices laptop notebook"],
-    4: ["workflow automation flowchart screen",
-        "person doing manual paperwork process desk",
-        "automation dashboard computer screen"],
-    5: ["calendar planning deadline desk",
-        "person marking calendar date pen",
-        "timer deadline planning notebook"],
-    6: ["spreadsheet numbers analysis laptop",
-        "calculator spreadsheet cost analysis",
-        "person reviewing financial chart laptop"],
-    7: ["person cancelling paid plan laptop invoice",
-        "closing laptop tidy desk",
-        "person reviewing monthly invoice phone billing"],
+    1: ["person writing plan task list screen demonstration",
+        "writing goals checklist notebook close up",
+        "planning workflow whiteboard office demonstration"],
+    2: ["single ai assistant software screen demonstration",
+        "person working one laptop software dashboard",
+        "organized digital files folders screen"],
+    3: ["calculator subscription invoice budgeting screen",
+        "credit card statement charges calculator close up",
+        "person comparing software pricing plans screen"],
+    4: ["automation workflow builder screen demonstration",
+        "person manual paperwork process then automation",
+        "automation dashboard runs results screen"],
+    5: ["calendar deadline experiment planning screen",
+        "person marking calendar review date pen",
+        "budget cap spreadsheet planning screen"],
+    6: ["spreadsheet cost per result analysis screen",
+        "calculator receipts spreadsheet cost analysis",
+        "person reviewing financial chart dashboard screen"],
+    7: ["person cancelling paid plan invoice screen",
+        "reviewing subscriptions list cancelling screen",
+        "person reviewing monthly invoice billing close up"],
 }
 _GENERIC_TOKENS = {"phone", "smartphone", "selfie", "city", "street",
                    "walking", "crowd", "party", "beach", "travel"}
@@ -597,6 +605,7 @@ def select_shot_candidates(
     """
     used_ids: set = set()
     used_sha: set = set()
+    used_themes: set = set()
     licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
     photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
     photos = 0
@@ -618,12 +627,25 @@ def select_shot_candidates(
         shot["blocklist_vetoes"] = sum(
             1 for c in pool if blocked_candidate_reason(c))
         chosen = None
+        chosen_theme = None
         best_relevance = max(
             (candidate_relevance(c, shot) for c in pool),
             default=None)
-        for candidate in pool:
+        # Dedup tematico: mesmo tema visual (tokens casados com a
+        # batida) nao repete em planos seguidos se houver alternativa
+        # relevante; segundo passe aceita repetir tema, nunca asset.
+        for _theme_pass in (0, 1):
+         for candidate in pool:
+            if chosen is not None:
+                break
             if candidate_relevance(candidate, shot) < \
                     MIN_RELEVANCE_SCORE:
+                continue
+            _meta = _tokens(candidate.get("tags_text")) | _tokens(
+                str(candidate.get("page_url") or "").replace("-", " "))
+            _theme = frozenset(_meta & (_tokens(shot.get("query"))
+                                        - _STOP))
+            if _theme_pass == 0 and _theme and _theme in used_themes:
                 continue
             key = (f"{candidate.get('source')}:"
                    f"{candidate.get('source_asset_id')}")
@@ -641,6 +663,7 @@ def select_shot_candidates(
                     and photos >= photo_cap:
                 continue
             chosen = candidate
+            chosen_theme = _theme
             break
         if chosen is None and pool:
             # Sem candidato relevante/único/aprovado: gráfico local
@@ -659,6 +682,8 @@ def select_shot_candidates(
         else:
             shot["relevance_score"] = candidate_relevance(
                 chosen, shot)
+            if chosen_theme:
+                used_themes.add(chosen_theme)
             used_ids.add(f"{chosen.get('source')}:"
                          f"{chosen.get('source_asset_id')}")
             if chosen.get("sha256"):
