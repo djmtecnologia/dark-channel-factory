@@ -577,3 +577,85 @@ def test_review_p020_audit_multilingual_and_unique_ways():
         script, title=script["title"], affiliate_configured=True,
         script_info={"source": "template_manual7"})
     assert dup["ok"] is False
+
+
+def test_blocked_proof_writes_output_file_with_diagnostic(
+        tmp_path, monkeypatch):
+    # Prova 2026-12-16: blocked sem resultado-prova60.txt.
+    import json as _json
+    from cloud_hub import opportunity_production as prod_mod
+    from cloud_hub.opportunity_engine import (
+        OpportunityBlocked, main as opp_main)
+
+    class _BlockedProducer:
+        def __init__(self, *a, **k):
+            pass
+
+        def produce(self, *a, **k):
+            raise OpportunityBlocked(
+                "relevância insuficiente: 4/9 planos",
+                diagnostic={"shots": [{"index": 1, "beat": "hook",
+                                       "query": "invoice",
+                                       "relevance_score": 0}],
+                            "rescue": {"research_calls": 2}})
+
+    monkeypatch.setattr(prod_mod, "OpportunityProduction",
+                        _BlockedProducer)
+    out = tmp_path / "resultado-prova60.txt"
+    rc = opp_main(["--profile", "us_aibusinessus",
+                   "--produce-approved-rank", "1",
+                   "--proof-seconds", "60", "--quiet",
+                   "--db-url", f"sqlite:///{tmp_path}/x.db",
+                   "--output-file", str(out)])
+    assert rc == 2
+    data = _json.loads(out.read_text(encoding="utf-8"))
+    assert data["status"] == "blocked"
+    assert data["diagnostic"]["shots"][0]["beat"] == "hook"
+    assert data["diagnostic"]["rescue"]["research_calls"] == 2
+
+
+def test_vetting_rejecting_all_does_not_block_proof_alone(tmp_path):
+    # llava reprovando tudo nao esvazia a prova: rebusca/relaxamento
+    # registrado e selecao por relevancia/licenca (parcial honesto).
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    lines = []
+    producer._progress = lines.append
+    producer._vision_provider = (
+        lambda beat, pool: {"approved_ids": []})
+    result = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert result["status"] == "proof_ready_for_derik"
+    rescue = result["dynamic"]["rescue"]
+    assert rescue["research_calls"] > 0 or \
+        rescue["vetting_relaxed_beats"]
+    assert result["dynamic"]["vision_vetting"]["status"] in (
+        "partial", "ok")
+    assert any("vetagem visual batida" in line
+               and "aprovado" in line for line in lines)
+
+
+def test_research_rescue_saves_shot_before_blocking(tmp_path):
+    # Pool inicial irrelevante; rebusca com query variante relevante
+    # salva os planos dentro do teto, sem bloquear.
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    original = producer._search_transport
+    state = {"calls": 0}
+
+    def flaky(source, query, asset_type, per_page):
+        state["calls"] += 1
+        found = original(source, query, asset_type, per_page)
+        if state["calls"] <= 4:
+            for cand in found:
+                cand["tags_text"] = "unrelated beach sunset ocean"
+                cand["page_url"] = (
+                    "https://www.pexels.com/video/beach-"
+                    f"{cand['source_asset_id']}/")
+        return found
+
+    producer._search_transport = flaky
+    producer._vision_provider = None
+    producer.pconfig.dynamic_vision_vetting_enabled = False
+    result = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert result["status"] == "proof_ready_for_derik"
+    assert result["dynamic"]["search_calls_used"] <= 40
