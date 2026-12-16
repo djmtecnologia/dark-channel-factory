@@ -690,7 +690,7 @@ def test_affiliate_url_injection_and_thumbnail_promise_blocked(tmp_path):
     result = producer.produce(rank=1, now=NOW, job_only=True)
     assert result["affiliate_pending"] is True
     assert "example.invalid" not in result["description"]
-    assert result["thumbnail"]["variants"][0]["text"] == "REAL COST"
+    assert result["thumbnail"]["variants"][0]["text"] == "STOP PAYING!"
 
 
 def test_cli_dry_run_creates_no_tables_and_desktop_pilot_guards(tmp_path):

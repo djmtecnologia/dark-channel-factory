@@ -244,7 +244,7 @@ def test_local_thumbnail_bold_no_overlap_legible(tmp_path):
             tmp_path)
         assert variant["base"] == "gradient"
         assert variant["composition"] == \
-            "original_local_pillow_bold"
+            "original_local_pillow_punchy_v2"
         assert variant["legibility"]["pass"] is True
         data = (tmp_path / f"variante_{letter}.jpg").read_bytes()
         assert thumbnail_legibility(data)["pass"] is True

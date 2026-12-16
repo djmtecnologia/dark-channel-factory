@@ -62,6 +62,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -927,15 +928,57 @@ def thumbnail_exact_text(brief: Dict[str, Any]) -> str:
     return " ".join(words)[:32] or "REAL COST"
 
 
+_THUMBNAIL_PUNCHY = {
+    "en": ("STOP PAYING!", "REAL COST?", "7 WAYS", "WATCH THIS"),
+    "pt": ("PARE DE PAGAR!", "CUSTO REAL?", "7 MANEIRAS",
+           "VEJA ISSO"),
+    "es": ("¡DEJA DE PAGAR!", "¿COSTO REAL?", "7 MANERAS",
+           "MIRA ESTO"),
+    "de": ("STOPP ZAHLEN!", "ECHTE KOSTEN?", "7 WEGE",
+           "SCHAU DIR DAS AN"),
+    "fr": ("ARRÊTE DE PAYER !", "COÛT RÉEL ?", "7 FAÇONS",
+           "REGARDE ÇA"),
+}
+_THUMBNAIL_COST_WORDS = {
+    "COST", "MONEY", "PAY", "PAYING", "CUSTO", "DINHEIRO", "PAGAR",
+    "COSTO", "DINERO", "KOSTEN", "GELD", "ZAHLEN", "COÛT",
+    "ARGENT", "PAYER"}
+
+
+def thumbnail_variant_texts(text: str, title: str = "",
+                            language_code: str = "en") -> Dict[str, str]:
+    """Texto de curiosidade curtíssimo por variante (<=3 palavras).
+
+    Derik (2026-12-16): "MAKING MONEY REAL COST" ficou genérico.
+    A interrompe, B questiona, C promete estrutura — no idioma do
+    perfil (canais DE/ES/FR não recebem texto em inglês), sem
+    promessa de renda/resultado e sem variantes duplicadas.
+    """
+    lang = str(language_code or "en")[:2].lower()
+    stop, cost_q, seven_ways, watch = _THUMBNAIL_PUNCHY.get(
+        lang, _THUMBNAIL_PUNCHY["en"])
+    upper = (text or "").upper()
+    words_all = re.findall(r"[^\W\d_]+", upper, flags=re.UNICODE)
+    if _THUMBNAIL_COST_WORDS.intersection(words_all):
+        return {"A": stop, "B": cost_q, "C": seven_ways}
+    words = re.findall(r"[^\s]+", upper)[:3]
+    base = " ".join(words) or cost_q.rstrip("?")
+    seven = str(title or "").strip().startswith("7")
+    return {"A": base, "B": base.rstrip("!?") + "?",
+            "C": seven_ways if seven else watch}
+
+
 _THUMBNAIL_COMPOSITIONS = {
     "A": ("original fictional presenter character on the right third, "
-          "surprised expression, pointing at an oversized paper bill "
+          "shocked wide-eyed expression, hands on head, pointing at "
+          "an oversized paper bill "
           "with a question mark; exact text large on the left"),
-    "B": ("original fictional presenter character on the left third, "
-          "holding an empty wallet upside down, coins falling out; "
+    "B": ("original fictional presenter character on the right third, "
+          "frustrated expression holding a credit card and a long "
+          "paper receipt, red downward cost arrow; "
           "exact text large on the right"),
-    "C": ("one central visual metaphor: a glowing laptop beside a "
-          "tall stack of subscription receipts and a big clock; "
+    "C": ("right third: a tall stack of paper receipts beside a laptop "
+          "and a giant number-7 badge, dramatic spotlight; "
           "exact text large across the top"),
 }
 _THUMBNAIL_ACCENTS = {"A": "bright yellow", "B": "electric cyan",
@@ -943,7 +986,7 @@ _THUMBNAIL_ACCENTS = {"A": "bright yellow", "B": "electric cyan",
 
 
 def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
-                            text: str,
+                            text: str, language_code: str = "en",
                             strategy: Optional[Dict[str, Any]] = None
                             ) -> Dict[str, str]:
     """Prompts A/B/C remodelados da estratégia VCI, anti-cópia.
@@ -959,6 +1002,8 @@ def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
     label = THEME_LABELS.get(brief.get("theme") or "general",
                              "AI business")
     prompts = {}
+    variant_texts = thumbnail_variant_texts(
+        text, title, language_code)
     for letter in "ABC":
         prompts[letter] = (
             "Create a completely ORIGINAL 16:9 YouTube thumbnail "
@@ -974,9 +1019,11 @@ def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
                f"Dark uncluttered background with "
                f"{_THUMBNAIL_ACCENTS[letter]} accent. ")
             + f"Composition: {_THUMBNAIL_COMPOSITIONS[letter]}. "
-            "Cinematic rim light, bold saturated colors, safe "
+            "Strong emotion and curiosity, cinematic rim light, "
+            "bold saturated colors, safe "
             "margins on all edges, nothing cropped at the border. "
-            f"The ONLY text in the image is exactly \"{text}\", "
+            f"The ONLY text in the image is exactly "
+            f"\"{variant_texts[letter]}\", "
             "spelled exactly like that, shown once, very large bold "
             "condensed sans-serif, white fill with thick black "
             "outline, perfectly legible even at 168x94 pixels. "
@@ -2615,78 +2662,156 @@ class OpportunityProduction:
         return materialized
 
     # -- thumbnail ---------------------------------------------------------
+    @staticmethod
+    def _thumbnail_still(path: str):
+        """Still de asset licenciado (foto ou frame de vídeo).
+
+        A prova de 60s caía no gradiente genérico porque os planos
+        são vídeo (.mp4) e a base só aceitava foto. Extrai frame
+        via OpenCV ou ffmpeg local (sem rede/custo); None se falhar.
+        """
+        from PIL import Image
+        lower = str(path).lower()
+        if lower.endswith((".jpg", ".jpeg", ".png", ".webp")):
+            try:
+                with Image.open(path) as src:
+                    return src.convert("RGB").copy()
+            except Exception:
+                return None
+        if not lower.endswith((".mp4", ".mov", ".webm", ".mkv")):
+            return None
+        try:
+            import cv2  # opcional no pipeline local
+            cap = cv2.VideoCapture(str(path))
+            try:
+                total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+                if total > 10:
+                    cap.set(cv2.CAP_PROP_POS_FRAMES, total // 4)
+                ok, frame = cap.read()
+            finally:
+                cap.release()
+            if ok and frame is not None:
+                return Image.fromarray(
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        except Exception:
+            pass
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
+        try:
+            proc = subprocess.run(
+                [ffmpeg, "-v", "error", "-ss", "1", "-i", str(path),
+                 "-frames:v", "1", "-f", "image2pipe",
+                 "-vcodec", "mjpeg", "-"],
+                capture_output=True, timeout=30)
+            if proc.returncode == 0 and proc.stdout:
+                with Image.open(io.BytesIO(proc.stdout)) as src:
+                    return src.convert("RGB").copy()
+        except Exception:
+            return None
+        return None
+
     def _local_thumbnail_variant(
             self, letter: str, text: str,
             materialized: List[Dict[str, Any]],
-            thumb_dir: Path) -> Dict[str, Any]:
-        """Variante local chamativa (Pillow), original, sem cópia.
+            thumb_dir: Path, title: str = "",
+            language_code: str = "en") -> Dict[str, Any]:
+        """Variante local chamativa v2 (Pillow), original, sem cópia.
 
-        Correção da prova de 60s: a base reaproveitava o card
-        gráfico (WAY 1/7) e o texto caía por cima, ilegível e nada
-        chamativo. Agora: base só de still licenciado (nunca
-        gráfico/texto), texto gigante auto-ajustado numa caixa
-        própria sem sobreposição, faixa de contraste e foco visual
-        forte (moeda/recibo desenhado) ligado à promessa de custo.
+        Derik (2026-12-16): fundo escuro + moeda $ ficou genérico.
+        Agora: still licenciado em tela cheia (pessoa/cartão/
+        dinheiro do próprio plano, frame de vídeo incluído),
+        saturação/contraste altos, gradiente só atrás do texto,
+        texto de curiosidade curtíssimo gigante levemente inclinado
+        (STOP PAYING! / REAL COST? / 7 WAYS), badge de foco e seta.
+        Gradiente puro só quando nenhum still licenciado existe.
         """
-        from PIL import Image, ImageDraw, ImageFont, ImageFilter
-        bases = [m["local_asset_path"] for m in materialized
-                 if m.get("kind") != "graphic"
-                 and (m.get("selected_asset") or {}).get(
-                     "source") != "local_graphic"
-                 and "_graphic" not in str(
-                     m["local_asset_path"]).lower()
-                 and str(m["local_asset_path"]).lower().endswith(
-                     (".jpg", ".jpeg", ".png", ".webp"))]
-        accents = {"A": (255, 210, 0), "B": (0, 229, 255),
-                   "C": (255, 92, 92)}
+        from PIL import Image, ImageDraw, ImageEnhance, ImageFont
+        hook_text = thumbnail_variant_texts(
+            text, title, language_code).get(letter, text)
+        emotion_words = ("person", "shocked", "card", "invoice",
+                         "receipt", "money", "wallet", "bill")
+
+        def rank(m):
+            query = str(m.get("query") or "").lower()
+            return (0 if m.get("beat") == "hook" else 1,
+                    -sum(w in query for w in emotion_words),
+                    -float(m.get("relevance_score") or 0))
+
+        candidates = [m for m in materialized
+                      if m.get("kind") != "graphic"
+                      and (m.get("selected_asset") or {}).get(
+                          "source") != "local_graphic"
+                      and "_graphic" not in str(
+                          m.get("local_asset_path") or "").lower()
+                      and m.get("local_asset_path")]
+        candidates.sort(key=rank)
+        accents = {"A": (255, 210, 0), "B": (255, 64, 64),
+                   "C": (0, 229, 255)}
+        accent = accents[letter]
         index = "ABC".index(letter)
         image = None
-        if bases:
-            try:
-                with Image.open(bases[index % len(bases)]) as src:
-                    image = src.convert("RGB").resize(
-                        (THUMBNAIL_W, THUMBNAIL_H))
-                image = image.filter(ImageFilter.GaussianBlur(2))
-            except Exception:
-                image = None
+        base_asset = None
+        # Rotaciona o still preferido por variante; tenta os
+        # próximos se o frame falhar (nunca gráfico/texto).
+        for offset in range(len(candidates)):
+            cand = candidates[(index + offset) % len(candidates)] \
+                if candidates else None
+            if cand is None:
+                break
+            still = self._thumbnail_still(
+                str(cand["local_asset_path"]))
+            if still is not None and min(still.size) >= 200:
+                # Crop-fill 16:9 focal à direita (pessoa/cartão),
+                # sem esticar; texto ocupa a esquerda.
+                scale = max(THUMBNAIL_W / still.width,
+                            THUMBNAIL_H / still.height)
+                resized = still.resize(
+                    (max(THUMBNAIL_W, int(still.width * scale)),
+                     max(THUMBNAIL_H, int(still.height * scale))))
+                left = max(0, resized.width - THUMBNAIL_W)
+                top = max(0, (resized.height - THUMBNAIL_H) // 2)
+                image = resized.crop(
+                    (left, top, left + THUMBNAIL_W,
+                     top + THUMBNAIL_H))
+                base_asset = cand
+                break
         if image is None:
             image = Image.new("RGB", (THUMBNAIL_W, THUMBNAIL_H),
-                              (10, 14, 34))
+                              (12, 10, 40))
             grad = ImageDraw.Draw(image)
             for x in range(THUMBNAIL_W):
-                shade = int(34 * x / THUMBNAIL_W)
+                shade = int(60 * x / THUMBNAIL_W)
                 grad.line([(x, 0), (x, THUMBNAIL_H)],
-                          fill=(10 + shade, 14, 34 + shade))
-        # Escurece p/ contraste do texto (foco fica à direita).
-        overlay = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
-                            (0, 0, 0, 120))
-        image = Image.alpha_composite(
-            image.convert("RGBA"), overlay).convert("RGB")
-        draw = ImageDraw.Draw(image)
-        accent = accents[letter]
-        # Faixa diagonal de destaque + foco: moeda gigante com $
-        # (A/C) ou recibo com ? (B), sempre fora da caixa de texto.
-        draw.polygon([(820, 720), (1280, 720), (1280, 470),
-                      (1010, 720)], fill=accent)
-        if letter == "B":
-            draw.rounded_rectangle([930, 120, 1170, 560], 18,
-                                   fill=(250, 250, 248),
-                                   outline=(0, 0, 0), width=8)
-            for i, w in enumerate((180, 140, 180, 110)):
-                y = 190 + i * 62
-                draw.rectangle([965, y, 965 + w, y + 22],
-                               fill=(70, 76, 92))
-            draw.ellipse([990, 430, 1110, 550], fill=(220, 30, 40),
-                         outline=(255, 255, 255), width=6)
-            focal = "?"
-            fx, fy = 1050, 480
+                          fill=(12 + shade, 10, 40 + shade))
         else:
-            draw.ellipse([880, 130, 1220, 470], fill=accent,
-                         outline=(0, 0, 0), width=10)
-            draw.ellipse([915, 165, 1185, 435],
-                         outline=(0, 0, 0), width=6)
-            focal = "$"
-            fx, fy = 1050, 300
+            image = ImageEnhance.Color(image).enhance(1.35)
+            image = ImageEnhance.Contrast(image).enhance(1.15)
+            image = ImageEnhance.Sharpness(image).enhance(1.4)
+        # Gradiente escuro só atrás do texto (esquerda) e rodapé:
+        # o still/emotion continua visível à direita.
+        shade = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
+                          (0, 0, 0, 0))
+        shade_draw = ImageDraw.Draw(shade)
+        for x in range(900):
+            alpha = int(215 * (1 - x / 900) ** 1.4)
+            shade_draw.line([(x, 0), (x, THUMBNAIL_H)],
+                            fill=(0, 0, 0, alpha))
+        for y in range(THUMBNAIL_H - 180, THUMBNAIL_H):
+            alpha = int(120 * (y - (THUMBNAIL_H - 180)) / 180)
+            shade_draw.line([(0, y), (THUMBNAIL_W, y)],
+                            fill=(0, 0, 0, alpha))
+        image = Image.alpha_composite(
+            image.convert("RGBA"), shade).convert("RGB")
+        draw = ImageDraw.Draw(image)
+        # Faixa diagonal accent no canto + badge de foco.
+        draw.polygon([(980, 720), (1280, 720), (1280, 560),
+                      (1140, 720)], fill=accent)
+        badge = {"A": "$", "B": "?", "C": "7"}[letter]
+        draw.ellipse([1035, 42, 1235, 242], fill=accent,
+                     outline=(0, 0, 0), width=10)
+        draw.ellipse([1055, 62, 1215, 222], outline=(0, 0, 0),
+                     width=5)
 
         def font(size: int):
             for name in ("C:/Windows/Fonts/arialbd.ttf",
@@ -2698,54 +2823,65 @@ class OpportunityProduction:
                     continue
             return ImageFont.load_default()
 
-        draw.text((fx, fy), focal, font=font(240),
+        draw.text((1135, 142), badge, font=font(150),
                   fill=(0, 0, 0), anchor="mm")
-        # Texto: caixa própria à esquerda (x<=830), auto-fit p/
-        # nunca sobrepor o foco nem vazar da borda.
-        words = text.split()
-        if len(words) >= 4:
-            lines = [words[0], words[1], " ".join(words[2:4])]
-        elif len(words) == 3:
-            lines = [words[0], " ".join(words[1:])]
-        elif len(words) == 2:
-            lines = words
-        else:
-            lines = [text]
-        box_w, box_h = 780, 560
-        size = 190
-        while size > 60:
+        # Seta grossa do texto p/ o foco (curiosidade visual).
+        draw.line([(700, 650), (930, 540)], fill=(255, 64, 64),
+                  width=30)
+        draw.polygon([(930, 540), (845, 530), (895, 610)],
+                     fill=(255, 64, 64), outline=(0, 0, 0))
+        # Texto gigante inclinado em camada própria (sem sobrepor
+        # badge; caixa esquerda x<=860).
+        words = hook_text.split()
+        lines = words if len(words) <= 2 else [
+            " ".join(words[:-1]), words[-1]]
+        box_w, box_h = 800, 500
+        size = 250
+        while size > 70:
             f = font(size)
             if all(draw.textlength(ln, font=f) <= box_w
                    for ln in lines) and \
-                    len(lines) * int(size * 1.12) <= box_h:
+                    len(lines) * int(size * 1.05) <= box_h:
                 break
             size -= 10
+        layer = Image.new("RGBA", (900, 560), (0, 0, 0, 0))
+        layer_draw = ImageDraw.Draw(layer)
         f = font(size)
-        line_h = int(size * 1.12)
-        y = (THUMBNAIL_H - len(lines) * line_h) // 2
+        line_h = int(size * 1.05)
+        y = (560 - len(lines) * line_h) // 2
         for i, line in enumerate(lines):
-            fill = accent if i == 0 else (255, 255, 255)
-            draw.text((48, y), line, font=f, fill=fill,
-                      stroke_width=max(4, size // 22),
-                      stroke_fill=(0, 0, 0))
+            fill = accent if i == len(lines) - 1 else (255, 255, 255)
+            layer_draw.text(
+                (36, y), line, font=f, fill=fill + (255,),
+                stroke_width=max(6, size // 16),
+                stroke_fill=(0, 0, 0, 255))
             y += line_h
+        layer = layer.rotate(3, resample=Image.BICUBIC, expand=False)
+        image.paste(layer, (8, 70), layer)
         path = thumb_dir / f"variante_{letter}.jpg"
         if path.is_symlink():
             raise OpportunityBlocked(
                 "destino de variante de thumbnail é symlink; recusado")
         image.save(path, "JPEG", quality=92)
-        return {"variant": letter, "path": str(path), "text": text,
+        return {"variant": letter, "path": str(path),
+                "text": hook_text, "brief_text": text,
                 "source": "local_pillow",
-                "composition": "original_local_pillow_bold",
-                "base": "licensed_scene_still" if bases else "gradient",
+                "composition": "original_local_pillow_punchy_v2",
+                "base": ("licensed_scene_still" if base_asset
+                         else "gradient"),
+                "base_source_asset_id": (
+                    (base_asset.get("selected_asset") or {}).get(
+                        "source_asset_id") if base_asset else None),
                 "width": THUMBNAIL_W, "height": THUMBNAIL_H,
                 "sha256": _sha256_file(path),
                 "legibility": thumbnail_legibility(path.read_bytes())}
 
+
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
                    production_dir: Path,
-                   allow_paid: bool = True) -> Dict[str, Any]:
+                   allow_paid: bool = True,
+                   language_code: str = "en") -> Dict[str, Any]:
         plan = self._thumbnail_plan(
             opp, production_dir=production_dir, brief=brief)
         thumb_dir = production_dir / "thumbnail"
@@ -2775,14 +2911,17 @@ class OpportunityProduction:
         text = thumbnail_exact_text(brief)
         strategy = self._thumbnail_strategy(opp)
         prompts = build_thumbnail_prompts(
-            title=title, brief=brief, text=text, strategy=strategy)
+            title=title, brief=brief, text=text,
+            language_code=language_code, strategy=strategy)
         cache = self._thumbnail_cache_state(production_dir)
         variants: Dict[str, Dict[str, Any]] = {}
         # Cache válido (mesmo texto, arquivo íntegro, legível): reusa
         # sem gastar; gasto prévio continua contando no teto.
         for letter, cached in cache["cached_variants"].items():
             path = thumb_dir / f"variante_{letter}.jpg"
-            if cached.get("text") != text or path.is_symlink() \
+            if cached.get("text") not in (
+                    text, thumbnail_variant_texts(
+                        text, title, language_code).get(letter)) or path.is_symlink() \
                     or not path.is_file():
                 continue
             if cached.get("sha256") != _sha256_file(path):
@@ -2791,7 +2930,8 @@ class OpportunityProduction:
             if not legibility.get("pass"):
                 continue
             variants[letter] = {
-                "variant": letter, "path": str(path), "text": text,
+                "variant": letter, "path": str(path),
+                "text": cached.get("text"), "brief_text": text,
                 "source": "openrouter", "from_cache": True,
                 "model": cached.get("model"),
                 "generation_id": cached.get("generation_id"),
@@ -2925,7 +3065,9 @@ class OpportunityProduction:
                     path.write_bytes(normalized)
                     variants[letter] = {
                         "variant": letter, "path": str(path),
-                        "text": text, "source": "openrouter",
+                        "text": thumbnail_variant_texts(
+                            text, title, language_code)[letter],
+                        "brief_text": text, "source": "openrouter",
                         "from_cache": False,
                         "model": outcome.get("model")
                         or self.pconfig.thumbnail_model,
@@ -2942,7 +3084,8 @@ class OpportunityProduction:
         for letter in "ABC":
             if letter not in variants:
                 variants[letter] = self._local_thumbnail_variant(
-                    letter, text, materialized, thumb_dir)
+                    letter, text, materialized, thumb_dir,
+                    title=title, language_code=language_code)
                 fallback_letters.append(letter)
         ordered = [variants[letter] for letter in "ABC"]
         openrouter_variants = [v for v in ordered
@@ -2982,9 +3125,12 @@ class OpportunityProduction:
                 list(cache.get("prior_errors") or []) + errors)),
             "strategy_source": strategy["source"],
         })
+        variant_texts = thumbnail_variant_texts(
+            text, title, language_code)
         manifest = {
             "status": "pending_derik", "variants": ordered,
-            "text": text, "source": source,
+            "text": text, "variant_texts": variant_texts,
+            "source": source,
             "openrouter": summary,
             "note": "variantes originais remodeladas da estratégia "
                     "VCI; nenhuma copia a thumbnail de referência "
@@ -2997,6 +3143,30 @@ class OpportunityProduction:
                 "manifest de thumbnail é symlink; recusado")
         (thumb_dir / "manifest.json").write_text(json.dumps(
             manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        # Pacote manual (plano B de Derik): prompt pronto p/ outra
+        # IA, com texto exato por variante e anti-cópia.
+        for name, content in (
+                ("prompt.md",
+                 "# Thumbnail manual — plano B\n\n"
+                 f"Título: {title}\n\n"
+                 + "\n\n".join(
+                     f"## Variante {letter} — texto exato "
+                     f"\"{variant_texts[letter]}\"\n\n"
+                     f"{prompts[letter]}" for letter in "ABC")
+                 + "\n"),
+                ("prompt.json", json.dumps({
+                    "title": title, "brief_text": text,
+                    "variant_texts": variant_texts,
+                    "prompts": prompts,
+                    "negative": "no copied thumbnail, no real "
+                                "person likeness, no logos, no "
+                                "watermark, no extra text"},
+                    ensure_ascii=False, indent=2))):
+            target = thumb_dir / name
+            if target.is_symlink():
+                raise OpportunityBlocked(
+                    "pacote manual de thumbnail é symlink; recusado")
+            target.write_text(content, encoding="utf-8")
         provisional = ordered[0]
         return {"status": "pending_derik", "approved_variant": None,
                 "source": source, "selected_path": None,
@@ -3239,7 +3409,8 @@ class OpportunityProduction:
             opp, shots, production_dir, language_code)
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
-            allow_paid=not proof_seconds)
+            allow_paid=not proof_seconds,
+            language_code=language_code)
         qr = self._qr(affiliate, production_dir)
         description = self._description(
             title, brief, script.get("scenes") or scenes, affiliate)
