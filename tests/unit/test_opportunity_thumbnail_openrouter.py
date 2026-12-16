@@ -773,3 +773,14 @@ def test_local_variant_gradient_only_without_still(tmp_path):
     assert variant["base"] == "gradient"
     assert variant["text"] == "STOP PAYING!"
     assert variant["legibility"]["pass"] is True
+
+
+def test_variant_texts_localized_distinct_no_substring():
+    from cloud_hub.opportunity_production import thumbnail_variant_texts
+    de = thumbnail_variant_texts("REAL COST", "7 Wege", "de-DE")
+    assert de == {"A": "STOPP ZAHLEN!", "B": "ECHTE KOSTEN?",
+                  "C": "7 WEGE"}
+    generic = thumbnail_variant_texts("AI AGENTS GUIDE", "Guide")
+    assert len(set(generic.values())) == 3
+    pay = thumbnail_variant_texts("PAYMENT APPS REVIEW", "Apps")
+    assert pay["A"] != "STOP PAYING!"

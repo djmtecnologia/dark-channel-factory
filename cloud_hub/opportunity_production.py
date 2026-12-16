@@ -928,23 +928,44 @@ def thumbnail_exact_text(brief: Dict[str, Any]) -> str:
     return " ".join(words)[:32] or "REAL COST"
 
 
-def thumbnail_variant_texts(text: str, title: str = "") -> Dict[str, str]:
+_THUMBNAIL_PUNCHY = {
+    "en": ("STOP PAYING!", "REAL COST?", "7 WAYS", "WATCH THIS"),
+    "pt": ("PARE DE PAGAR!", "CUSTO REAL?", "7 MANEIRAS",
+           "VEJA ISSO"),
+    "es": ("¡DEJA DE PAGAR!", "¿COSTO REAL?", "7 MANERAS",
+           "MIRA ESTO"),
+    "de": ("STOPP ZAHLEN!", "ECHTE KOSTEN?", "7 WEGE",
+           "SCHAU DIR DAS AN"),
+    "fr": ("ARRÊTE DE PAYER !", "COÛT RÉEL ?", "7 FAÇONS",
+           "REGARDE ÇA"),
+}
+_THUMBNAIL_COST_WORDS = {
+    "COST", "MONEY", "PAY", "PAYING", "CUSTO", "DINHEIRO", "PAGAR",
+    "COSTO", "DINERO", "KOSTEN", "GELD", "ZAHLEN", "COÛT",
+    "ARGENT", "PAYER"}
+
+
+def thumbnail_variant_texts(text: str, title: str = "",
+                            language_code: str = "en") -> Dict[str, str]:
     """Texto de curiosidade curtíssimo por variante (<=3 palavras).
 
     Derik (2026-12-16): "MAKING MONEY REAL COST" ficou genérico.
-    Thumbnail chamativa usa tensão/pergunta, não resumo do título:
-    A interrompe (STOP PAYING!), B questiona (REAL COST?), C promete
-    estrutura (7 WAYS) — sem promessa de renda/resultado.
+    A interrompe, B questiona, C promete estrutura — no idioma do
+    perfil (canais DE/ES/FR não recebem texto em inglês), sem
+    promessa de renda/resultado e sem variantes duplicadas.
     """
+    lang = str(language_code or "en")[:2].lower()
+    stop, cost_q, seven_ways, watch = _THUMBNAIL_PUNCHY.get(
+        lang, _THUMBNAIL_PUNCHY["en"])
     upper = (text or "").upper()
-    if "COST" in upper or "MONEY" in upper or "PAY" in upper:
-        return {"A": "STOP PAYING!", "B": "REAL COST?",
-                "C": "7 WAYS"}
-    words = re.findall(r"[A-Z0-9$%?!']+", upper)[:3]
-    base = " ".join(words) or "REAL COST"
+    words_all = re.findall(r"[^\W\d_]+", upper, flags=re.UNICODE)
+    if _THUMBNAIL_COST_WORDS.intersection(words_all):
+        return {"A": stop, "B": cost_q, "C": seven_ways}
+    words = re.findall(r"[^\s]+", upper)[:3]
+    base = " ".join(words) or cost_q.rstrip("?")
     seven = str(title or "").strip().startswith("7")
     return {"A": base, "B": base.rstrip("!?") + "?",
-            "C": "7 WAYS" if seven else base}
+            "C": seven_ways if seven else watch}
 
 
 _THUMBNAIL_COMPOSITIONS = {
@@ -965,7 +986,7 @@ _THUMBNAIL_ACCENTS = {"A": "bright yellow", "B": "electric cyan",
 
 
 def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
-                            text: str,
+                            text: str, language_code: str = "en",
                             strategy: Optional[Dict[str, Any]] = None
                             ) -> Dict[str, str]:
     """Prompts A/B/C remodelados da estratégia VCI, anti-cópia.
@@ -981,7 +1002,8 @@ def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
     label = THEME_LABELS.get(brief.get("theme") or "general",
                              "AI business")
     prompts = {}
-    variant_texts = thumbnail_variant_texts(text, title)
+    variant_texts = thumbnail_variant_texts(
+        text, title, language_code)
     for letter in "ABC":
         prompts[letter] = (
             "Create a completely ORIGINAL 16:9 YouTube thumbnail "
@@ -2692,7 +2714,8 @@ class OpportunityProduction:
     def _local_thumbnail_variant(
             self, letter: str, text: str,
             materialized: List[Dict[str, Any]],
-            thumb_dir: Path) -> Dict[str, Any]:
+            thumb_dir: Path, title: str = "",
+            language_code: str = "en") -> Dict[str, Any]:
         """Variante local chamativa v2 (Pillow), original, sem cópia.
 
         Derik (2026-12-16): fundo escuro + moeda $ ficou genérico.
@@ -2704,7 +2727,8 @@ class OpportunityProduction:
         Gradiente puro só quando nenhum still licenciado existe.
         """
         from PIL import Image, ImageDraw, ImageEnhance, ImageFont
-        hook_text = thumbnail_variant_texts(text).get(letter, text)
+        hook_text = thumbnail_variant_texts(
+            text, title, language_code).get(letter, text)
         emotion_words = ("person", "shocked", "card", "invoice",
                          "receipt", "money", "wallet", "bill")
 
@@ -2856,7 +2880,8 @@ class OpportunityProduction:
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
                    production_dir: Path,
-                   allow_paid: bool = True) -> Dict[str, Any]:
+                   allow_paid: bool = True,
+                   language_code: str = "en") -> Dict[str, Any]:
         plan = self._thumbnail_plan(
             opp, production_dir=production_dir, brief=brief)
         thumb_dir = production_dir / "thumbnail"
@@ -2886,7 +2911,8 @@ class OpportunityProduction:
         text = thumbnail_exact_text(brief)
         strategy = self._thumbnail_strategy(opp)
         prompts = build_thumbnail_prompts(
-            title=title, brief=brief, text=text, strategy=strategy)
+            title=title, brief=brief, text=text,
+            language_code=language_code, strategy=strategy)
         cache = self._thumbnail_cache_state(production_dir)
         variants: Dict[str, Dict[str, Any]] = {}
         # Cache válido (mesmo texto, arquivo íntegro, legível): reusa
@@ -2894,8 +2920,8 @@ class OpportunityProduction:
         for letter, cached in cache["cached_variants"].items():
             path = thumb_dir / f"variante_{letter}.jpg"
             if cached.get("text") not in (
-                    text, thumbnail_variant_texts(text, title).get(
-                        letter)) or path.is_symlink() \
+                    text, thumbnail_variant_texts(
+                        text, title, language_code).get(letter)) or path.is_symlink() \
                     or not path.is_file():
                 continue
             if cached.get("sha256") != _sha256_file(path):
@@ -3040,7 +3066,7 @@ class OpportunityProduction:
                     variants[letter] = {
                         "variant": letter, "path": str(path),
                         "text": thumbnail_variant_texts(
-                            text, title)[letter],
+                            text, title, language_code)[letter],
                         "brief_text": text, "source": "openrouter",
                         "from_cache": False,
                         "model": outcome.get("model")
@@ -3058,7 +3084,8 @@ class OpportunityProduction:
         for letter in "ABC":
             if letter not in variants:
                 variants[letter] = self._local_thumbnail_variant(
-                    letter, text, materialized, thumb_dir)
+                    letter, text, materialized, thumb_dir,
+                    title=title, language_code=language_code)
                 fallback_letters.append(letter)
         ordered = [variants[letter] for letter in "ABC"]
         openrouter_variants = [v for v in ordered
@@ -3098,7 +3125,8 @@ class OpportunityProduction:
                 list(cache.get("prior_errors") or []) + errors)),
             "strategy_source": strategy["source"],
         })
-        variant_texts = thumbnail_variant_texts(text, title)
+        variant_texts = thumbnail_variant_texts(
+            text, title, language_code)
         manifest = {
             "status": "pending_derik", "variants": ordered,
             "text": text, "variant_texts": variant_texts,
@@ -3381,7 +3409,8 @@ class OpportunityProduction:
             opp, shots, production_dir, language_code)
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
-            allow_paid=not proof_seconds)
+            allow_paid=not proof_seconds,
+            language_code=language_code)
         qr = self._qr(affiliate, production_dir)
         description = self._description(
             title, brief, script.get("scenes") or scenes, affiliate)
