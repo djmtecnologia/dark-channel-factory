@@ -382,7 +382,9 @@ def _tokens(text: Any) -> set:
 # por palavra, visual irrelevante). Stock social/CTA é veto duro
 # antes da relevância, em seleção, cache e busca.
 _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
-                   "greenscreen", "chroma", "watermark"}
+                   "subscribing", "subscribed", "unsubscribe",
+                   "greenscreen", "chroma", "watermark",
+                   "followers", "subscribenow"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -398,7 +400,8 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     Olha tags, slug da página e título/nome quando presentes.
     'subscription' sozinho (fatura) não veta; botão/canal sim."""
     meta = " ".join(str(candidate.get(k) or "") for k in
-                    ("tags_text", "page_url", "title", "name"))
+                    ("tags_text", "page_url", "title", "name",
+                     "download_url", "preview_url"))
     tokens = _tokens(meta.replace("-", " "))
     hit = sorted(_BLOCKED_TOKENS & tokens)
     if hit:

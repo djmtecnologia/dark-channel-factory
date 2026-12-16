@@ -373,6 +373,21 @@ def test_subscribe_trap_blocked_invoice_passes_and_cache_researches(
                            "credit-card-invoice-receipts-2/"}
     assert blocked_candidate_reason(trap)
     assert blocked_candidate_reason(invoice) is None
+    # Variantes de escrita e slug só na URL de download também
+    # vetam; fatura com "subscriptions" continua passando.
+    for variant in (
+            {"tags_text": "subscribing animation invoice"},
+            {"tags_text": "subscribed bell icon invoice"},
+            {"tags_text": "invoice receipts",
+             "download_url": "https://cdn.example.com/"
+                             "subscribe-now-animation.mp4"}):
+        assert blocked_candidate_reason(
+            {**_candidate("hook", 9), **variant})
+    assert blocked_candidate_reason(
+        {**_candidate("hook", 10),
+         "tags_text": "subscriptions invoice bills calculator",
+         "page_url": "https://www.pexels.com/video/"
+                     "subscriptions-invoice-10/"}) is None
     assert candidate_relevance(trap, shot) < 1.0
     selected, missing = select_shot_candidates(
         [shot], {"hook": [trap, invoice]})
