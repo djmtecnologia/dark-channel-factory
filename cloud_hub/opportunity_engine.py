@@ -120,7 +120,16 @@ NEGATIVE_PROMPT = (
 
 
 class OpportunityBlocked(ValueError):
-    """Geração/decisão recusada com motivo explícito."""
+    """Geração/decisão recusada com motivo explícito.
+
+    ``diagnostic`` carrega o detalhe estruturado (por plano/batida)
+    p/ o CLI gravar no --output-file mesmo bloqueado — bloqueio sem
+    diagnóstico obrigava Derik a adivinhar (prova 60s 2026-12-16).
+    """
+
+    def __init__(self, message, diagnostic=None):
+        super().__init__(message)
+        self.diagnostic = diagnostic
 
 
 class OpportunityPersistError(RuntimeError):
@@ -5938,21 +5947,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if warning:
                     result["env_warning"] = warning
     except OpportunityPersistError as exc:
-        print(json.dumps({"status": "persist_failed", "error": str(exc),
-                          "shadow_mode": True}, ensure_ascii=False))
+        result = {"status": "persist_failed", "error": str(exc),
+                  "shadow_mode": True}
+        emit_result(result, args.output_file, args.overwrite_output)
         return 2
     except OperationalError as exc:
-        print(json.dumps(
-            {"status": "db_unavailable",
-             "error": "banco indisponível "
-                      f"({type(exc).__name__}); verifique DATABASE_URL/"
-                      "rede e tente de novo (idempotente, sem regastar "
-                      "provedor/quota)",
-             "shadow_mode": True}, ensure_ascii=False))
+        result = {"status": "db_unavailable",
+                  "error": "banco indisponível "
+                           f"({type(exc).__name__}); verifique "
+                           "DATABASE_URL/rede e tente de novo "
+                           "(idempotente, sem regastar provedor/quota)",
+                  "shadow_mode": True}
+        emit_result(result, args.output_file, args.overwrite_output)
         return 2
     except (OpportunityBlocked, ValueError) as exc:
-        print(json.dumps({"status": "blocked", "error": str(exc),
-                          "shadow_mode": True}, ensure_ascii=False))
+        result = {"status": "blocked", "error": str(exc),
+                  "shadow_mode": True}
+        diagnostic = getattr(exc, "diagnostic", None)
+        if diagnostic:
+            result["diagnostic"] = diagnostic
+        # --output-file SEMPRE gravado, inclusive blocked: sem o
+        # txt Derik nao tinha como diagnosticar (2026-12-16).
+        emit_result(result, args.output_file, args.overwrite_output)
         return 2
     if not emit_result(result, args.output_file,
                        args.overwrite_output):

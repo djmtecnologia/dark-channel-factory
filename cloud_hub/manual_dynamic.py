@@ -824,7 +824,9 @@ def select_shot_candidates(
 def contact_sheet_vetting(
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
         vision_provider: Optional[Callable],
-        *, max_calls: int) -> Dict[str, Any]:
+        *, max_calls: int,
+        progress: Optional[Callable[[str], None]] = None
+        ) -> Dict[str, Any]:
     """Vetagem Ollama em folha de contato: 1 chamada por batida.
 
     O provider recebe (beat, candidatos) e devolve ids aprovados
@@ -867,13 +869,24 @@ def contact_sheet_vetting(
         beat_ids = {str(i) for i in ids}
         approved_by_beat[str(beat)] = beat_ids
         approved.update(beat_ids)
+        if progress is not None:
+            progress(
+                f"vetagem visual batida {beat}: "
+                f"{len(beat_ids)} aprovado(s), "
+                f"{max(0, len(candidates) - len(beat_ids))} "
+                "vetado(s)/nao aprovado(s)")
     return {"status": "ok" if not errors else "partial",
             "calls_used": calls, "vetted_beats": vetted_beats,
             "approved_ids": approved_by_beat if vetted_beats else None,
             "correspondence": [
                 {"beat": beat,
                  "approved_ids": sorted(ids),
-                 "approved_count": len(ids)}
+                 "approved_count": len(ids),
+                 "candidates_count": len(
+                     candidates_by_beat.get(beat) or []),
+                 "vetoed_count": max(
+                     0, len(candidates_by_beat.get(beat) or [])
+                     - len(ids))}
                 for beat, ids in sorted(approved_by_beat.items())],
             "errors": errors}
 

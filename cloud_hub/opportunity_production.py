@@ -2617,24 +2617,197 @@ class OpportunityProduction:
                 "OPP_DYNAMIC_VISION_VETTING=0")
         vetting = contact_sheet_vetting(
             candidates_by_beat, self._vision_provider,
-            max_calls=self.pconfig.dynamic_vision_max_calls)
-        selected, missing = select_shot_candidates(
-            shots, candidates_by_beat,
-            vetted_ids=vetting.get("approved_ids"))
-        graphic_fallbacks = [s for s in selected
-                             if s.get("relevance_fallback_graphic")]
-        planned_graphics = sum(
-            1 for s in selected if s.get("kind") == "graphic"
-            and not s.get("relevance_fallback_graphic"))
-        if len(graphic_fallbacks) > graphic_fallback_budget(
-                len(selected), planned_graphics):
+            max_calls=self.pconfig.dynamic_vision_max_calls,
+            progress=self._emit)
+        rescue = {"research_calls": 0, "research_beats": [],
+                  "vetting_relaxed_beats": [],
+                  "theme_relaxed_shots": 0}
+
+        def _select(vetted):
+            return select_shot_candidates(
+                shots, candidates_by_beat, vetted_ids=vetted)
+
+        def _fallbacks(sel):
+            return [x for x in sel
+                    if x.get("relevance_fallback_graphic")]
+
+        def _budget(sel):
+            planned = sum(
+                1 for x in sel if x.get("kind") == "graphic"
+                and not x.get("relevance_fallback_graphic"))
+            return graphic_fallback_budget(len(sel), planned)
+
+        def _diagnostic(sel, miss):
+            approved = vetting.get("approved_ids")
+            return {
+                "search_calls_used": search_calls,
+                "search_max_calls":
+                    self.pconfig.dynamic_search_max_calls,
+                "sources_with_key": sources,
+                "cache_rejected_irrelevant":
+                    cache_rejected_irrelevant,
+                "cache_rejected_blocked": cache_rejected_blocked,
+                "search_vetoed_blocked": search_vetoed_blocked,
+                "vision_vetting": {
+                    k: v for k, v in vetting.items()
+                    if k != "approved_ids"},
+                "rescue": rescue,
+                "graphic_fallbacks": len(_fallbacks(sel)),
+                "graphic_fallback_budget": _budget(sel),
+                "missing": miss,
+                "shots": [{
+                    "index": x.get("index"), "beat": x.get("beat"),
+                    "query": x.get("query"), "kind": x.get("kind"),
+                    "relevance_score": x.get("relevance_score"),
+                    "visual_theme": x.get("visual_theme"),
+                    "theme_relaxed": bool(x.get("theme_relaxed")),
+                    "relevance_fallback_graphic": bool(
+                        x.get("relevance_fallback_graphic")),
+                    "fallback_reason": x.get("fallback_reason"),
+                    "blocklist_vetoes": int(
+                        x.get("blocklist_vetoes") or 0),
+                    "candidates_in_beat": len(
+                        candidates_by_beat.get(
+                            str(x.get("beat"))) or []),
+                    "relevant_in_beat": _relevant_count(
+                        candidates_by_beat.get(
+                            str(x.get("beat"))) or [],
+                        str(x.get("beat"))),
+                    "vetting_approved_in_beat": (
+                        None if not isinstance(approved, dict)
+                        else len(approved.get(
+                            str(x.get("beat"))) or set())),
+                } for x in sel]}
+
+        selected, missing = _select(vetting.get("approved_ids"))
+        # Resgate antes de bloquear (prova 60s 2026-12-16): a
+        # vetagem llava aprovou poucos por batida e 4/9 planos
+        # viraram fallback grafico, acima do teto de 1 da prova.
+        # 1) Rebusca com queries variantes das batidas afetadas,
+        #    dentro do teto de busca; candidato novo relevante
+        #    entra como nao vetado registrado, nao bloqueia.
+        if len(_fallbacks(selected)) > _budget(selected) or missing:
+            affected = sorted({
+                str(x.get("beat")) for x in _fallbacks(selected)})
+            extra_queries = {
+                "hook": ["credit card invoice laptop",
+                         "monthly bills calculator desk",
+                         "software subscription cost screen"],
+                "way_1": ["software dashboard screen work",
+                          "task planning software screen",
+                          "report spreadsheet laptop work"]}
+            generic_extra = ["software screen demonstration work",
+                             "automation workflow screen",
+                             "business report laptop desk"]
+            for beat in affected:
+                pool = candidates_by_beat.get(beat) or []
+                variants = [q for q in
+                            (extra_queries.get(beat)
+                             or generic_extra)
+                            if q not in (queries.get(beat) or [])]
+                for query in variants:
+                    for source in sources:
+                        if search_calls >= \
+                                self.pconfig.dynamic_search_max_calls:
+                            break
+                        if transport is None:
+                            transport = default_search_transport(
+                                self.config)
+                        search_calls += 1
+                        rescue["research_calls"] += 1
+                        if beat not in rescue["research_beats"]:
+                            rescue["research_beats"].append(beat)
+                        self._emit(
+                            f"rebusca de resgate {search_calls}/"
+                            f"{self.pconfig.dynamic_search_max_calls} "
+                            f"batida {beat} fonte {source}: {query}")
+                        try:
+                            found = transport(
+                                source, query, "video", 30) or []
+                        except Exception as exc:
+                            self._emit(
+                                f"rebusca {source}/{beat} falhou "
+                                f"({type(exc).__name__})")
+                            continue
+                        seen = {f"{c.get('source')}:"
+                                f"{c.get('source_asset_id')}"
+                                for c in pool}
+                        for candidate in found:
+                            if not isinstance(candidate, dict):
+                                continue
+                            key = (f"{candidate.get('source')}:"
+                                   f"{candidate.get('source_asset_id')}")
+                            if key in seen or validate_candidate(
+                                    candidate):
+                                continue
+                            if blocked_candidate_reason(candidate):
+                                search_vetoed_blocked += 1
+                                continue
+                            if not self._asset_url_allowed(str(
+                                    candidate.get("download_url")
+                                    or "")):
+                                continue
+                            seen.add(key)
+                            pool.append(candidate)
+                            approved = vetting.get("approved_ids")
+                            if isinstance(approved, dict) and \
+                                    _relevant(candidate, beat):
+                                approved.setdefault(
+                                    beat, set()).add(key)
+                                rescue.setdefault(
+                                    "research_unvetted_ids",
+                                    []).append(key)
+                candidates_by_beat[beat] = pool
+            if rescue["research_calls"]:
+                if rescue.get("research_unvetted_ids"):
+                    # Candidato de resgate NAO foi vetado: nao pode
+                    # constar como vetagem ok/aprovada (review #37).
+                    vetting["status"] = "partial"
+                    vetting.setdefault("errors", []).append(
+                        "candidatos de rebusca sem vetagem visual: "
+                        + ", ".join(
+                            rescue["research_unvetted_ids"][:10])
+                        + " (selecao por relevancia/licenca)")
+                selected, missing = _select(
+                    vetting.get("approved_ids"))
+        # 2) Vetagem que reprova quase tudo de uma batida nao
+        #    bloqueia sozinha: llava so veta incompativel claro;
+        #    batida com aprovados < planos necessarios segue por
+        #    relevancia/licenca, parcial honesto registrado.
+        if (len(_fallbacks(selected)) > _budget(selected)
+                or missing) and isinstance(
+                    vetting.get("approved_ids"), dict):
+            relaxed = dict(vetting["approved_ids"])
+            for beat in list(relaxed):
+                if len(relaxed[beat]) < needed.get(beat, 0):
+                    rescue["vetting_relaxed_beats"].append(beat)
+                    del relaxed[beat]
+            if rescue["vetting_relaxed_beats"]:
+                vetting["status"] = "partial"
+                vetting.setdefault("errors", []).append(
+                    "vetagem relaxada nas batidas "
+                    + ", ".join(rescue["vetting_relaxed_beats"])
+                    + " (aprovados insuficientes p/ os planos; "
+                    "selecao por relevancia/licenca registrada)")
+                self._emit(
+                    "vetagem relaxada nas batidas "
+                    + ", ".join(rescue["vetting_relaxed_beats"])
+                    + ": aprovados insuficientes, seguindo por "
+                    "relevancia/licenca (parcial honesto)")
+                selected, missing = _select(relaxed)
+                vetting["approved_ids"] = relaxed
+        rescue["theme_relaxed_shots"] = sum(
+            1 for x in selected if x.get("theme_relaxed"))
+        graphic_fallbacks = _fallbacks(selected)
+        if len(graphic_fallbacks) > _budget(selected):
             raise OpportunityBlocked(
                 "relevância insuficiente: "
                 f"{len(graphic_fallbacks)}/{len(selected)} planos "
                 "sem candidato licenciado relevante p/ a narração "
                 f"(piso {MIN_RELEVANCE_SCORE:.0f}); recusa honesta "
                 "em vez de vídeo cheio de gráfico/cena genérica — "
-                "verifique chaves das fontes e rode a prova de novo")
+                "diagnóstico por plano no --output-file",
+                diagnostic=_diagnostic(selected, missing))
         if missing:
             raise OpportunityBlocked(
                 "cenas dinâmicas insuficientes sem repetir asset: "
@@ -2645,8 +2818,10 @@ class OpportunityProduction:
                 + (", ".join(sources) if sources else
                    "nenhuma (carregue PEXELS_API_KEY/"
                    "PIXABAY_API_KEY na sessão)")
-                + "; "
-                "nenhuma cena repetida/sem licença foi usada)")
+                + "; nenhuma cena repetida/sem licença foi usada; "
+                "diagnóstico por plano no --output-file)",
+                diagnostic=_diagnostic(selected, missing))
+        self._dynamic_rescue = rescue
         materialized = []
         downloaded_hashes: Dict[str, int] = {}
         for shot in selected:
@@ -2765,6 +2940,7 @@ class OpportunityProduction:
                 int(m.get("blocklist_vetoes") or 0)
                 for m in materialized),
             "graphic_fallbacks": len(graphic_fallbacks),
+            "rescue": getattr(self, "_dynamic_rescue", {}),
             "relevance_by_shot": [{
                 "index": m.get("index"), "beat": m.get("beat"),
                 "query": m.get("query"), "kind": m.get("kind"),
