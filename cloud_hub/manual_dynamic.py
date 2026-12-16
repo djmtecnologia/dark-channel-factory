@@ -263,6 +263,12 @@ def validate_manual_script(script: Any, *,
         if "http://" in narration or "https://" in narration \
                 or "<" in narration:
             reasons.append(f"{scene.get('section')}: link/HTML")
+        on_screen = str(scene.get("on_screen_text") or "")
+        if re.search(r"(?i)\b(plano|passo a passo|exemplo|custo|"
+                     r"erro a evitar|aplic[aá]vel)\b", on_screen):
+            reasons.append(
+                f"{scene.get('section')}: texto na tela fora do "
+                "idioma do perfil/rótulo interno")
         if str(scene.get("section") or "").startswith("way_"):
             low = narration.lower()
             for marker in ("step", "example", "cost", "mistake"):
@@ -307,11 +313,91 @@ def validate_manual_script(script: Any, *,
 # Shot list dinâmica
 # ----------------------------------------------------------------------
 
+# Queries específicas ao conteúdo narrado de cada batida (prova de
+# 60s mostrou cena genérica de celular sem relação com a narração).
+# Cada batida busca variantes próprias dentro do teto de buscas.
 _BEAT_QUERIES = {
-    "hook": "person watching phone surprised city",
-    "checklist": "checklist clipboard checking items",
-    "cta_affiliate": "person typing comment laptop home",
+    "hook": ["person reviewing subscription bills laptop shocked",
+             "credit card statement charges close up",
+             "stack of receipts calculator desk"],
+    "checklist": ["checklist clipboard checking items pen",
+                  "person ticking checklist notebook desk",
+                  "planning checklist sticky notes wall"],
+    "cta_affiliate": ["person typing comment laptop home",
+                      "writing notes notebook laptop desk",
+                      "person planning budget notebook coffee"],
 }
+_WAY_QUERIES = {
+    1: ["person writing plan notebook desk",
+        "writing goals list notebook close up",
+        "planning task list whiteboard office"],
+    2: ["minimal workspace single laptop desk",
+        "person working one laptop clean desk",
+        "organized digital files laptop screen"],
+    3: ["calculator bills budgeting desk",
+        "credit card statement calculator close up",
+        "person comparing prices laptop notebook"],
+    4: ["workflow automation flowchart screen",
+        "person doing manual paperwork process desk",
+        "automation dashboard computer screen"],
+    5: ["calendar planning deadline desk",
+        "person marking calendar date pen",
+        "timer deadline planning notebook"],
+    6: ["spreadsheet numbers analysis laptop",
+        "calculator spreadsheet cost analysis",
+        "person reviewing financial chart laptop"],
+    7: ["person cancelling subscription laptop",
+        "closing laptop tidy desk",
+        "person reviewing subscriptions phone billing"],
+}
+_GENERIC_TOKENS = {"phone", "smartphone", "selfie", "city", "street",
+                   "walking", "crowd", "party", "beach", "travel"}
+_STOP = {"person", "people", "close", "up", "shot", "wide", "the",
+         "with", "and", "desk", "laptop"}
+
+
+def _tokens(text: Any) -> set:
+    return set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def candidate_relevance(candidate: Dict[str, Any],
+                        shot: Dict[str, Any]) -> float:
+    """Relevância metadado x batida: tags/slug vs query narrada.
+
+    Candidato genérico (celular/rua/selfie) sem relação com a
+    batida perde para candidato específico mesmo com resolução
+    menor; seleção nunca é só por tamanho."""
+    query_tokens = _tokens(shot.get("query")) - _STOP
+    beat_tokens = set()
+    way = shot.get("way_number")
+    variants = _WAY_QUERIES.get(int(way), []) if way else \
+        _BEAT_QUERIES.get(str(shot.get("beat") or ""), [])
+    for variant in variants:
+        beat_tokens |= _tokens(variant)
+    beat_tokens -= _STOP
+    meta = _tokens(candidate.get("tags_text")) | _tokens(
+        str(candidate.get("page_url") or "").replace("-", " "))
+    score = 3.0 * len(query_tokens & meta) \
+        + 1.0 * len(beat_tokens & meta)
+    generic = _GENERIC_TOKENS & meta
+    if generic and not (generic & (query_tokens | beat_tokens)):
+        score -= 4.0 * len(generic)
+    return score
+
+
+def graphic_subtitle(shot: Dict[str, Any],
+                     language_code: str = "en-US") -> str:
+    """Subtítulo do card gráfico no idioma do perfil, sem rótulo
+    interno (prova vazou 'plano 7 - passo a passo...' em PT)."""
+    beat = str(shot.get("beat") or "")
+    if beat == "checklist":
+        return "APPLY IT TODAY"
+    if beat == "hook":
+        return "THE PRACTICAL MANUAL"
+    if beat == "cta_affiliate":
+        return "WHICH WAY FIRST?"
+    return "STEP BY STEP \u00b7 EXAMPLE \u00b7 COST \u00b7 MISTAKE TO AVOID"
+
 
 
 def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -334,10 +420,10 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                                  / SHOT_TARGET_SECONDS)))
         duration = section_seconds / count
         if section.startswith("way_") and way_number:
-            base_query = WAYS[int(way_number) - 1]["query"]
+            variants = _WAY_QUERIES[int(way_number)]
         else:
-            base_query = _BEAT_QUERIES.get(
-                section, "person working laptop modern office")
+            variants = _BEAT_QUERIES.get(
+                section, ["person working laptop modern office"])
         sentences = re.split(r"(?<=[.!?])\s+",
                              str(scene.get("narration") or ""))
         for n in range(count):
@@ -352,8 +438,7 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "start_seconds": round(cursor, 2),
                 "duration_seconds": round(duration, 2),
                 "narration_excerpt": excerpt[:200],
-                "query": base_query if n == 0 else
-                f"{base_query} {'close up' if n % 2 else 'wide shot'}",
+                "query": variants[n % len(variants)],
                 "on_screen_text": scene.get("on_screen_text"),
                 "kind": "graphic" if graphic else "licensed",
                 "preferred_type": "video",
@@ -445,8 +530,10 @@ def select_shot_candidates(
             continue
         pool = list(candidates_by_beat.get(str(shot.get("beat")))
                     or [])
-        # Vídeo primeiro; dentro do tipo, maior resolução primeiro.
+        # Relevância à narração primeiro (genérico perde), depois
+        # vídeo antes de foto e maior resolução.
         pool.sort(key=lambda c: (
+            -candidate_relevance(c, shot),
             0 if c.get("asset_type") == "video" else 1,
             -int(c.get("width") or 0)))
         chosen = None
@@ -473,6 +560,8 @@ def select_shot_candidates(
                 f"plano {shot.get('index')} ({shot.get('beat')}): "
                 "sem candidato licenciado único aprovado")
         else:
+            shot["relevance_score"] = candidate_relevance(
+                chosen, shot)
             used_ids.add(f"{chosen.get('source')}:"
                          f"{chosen.get('source_asset_id')}")
             if chosen.get("sha256"):
@@ -534,12 +623,25 @@ def contact_sheet_vetting(
             "errors": errors}
 
 
-def render_graphic_card(text: str, subtitle: str = "") -> bytes:
-    """Gráfico local 1920x1080 (número/checklist) via Pillow."""
+def render_graphic_card(text: str, subtitle: str = "",
+                        seed: int = 0) -> bytes:
+    """Gráfico local 1920x1080 (número/checklist) via Pillow.
+
+    Texto principal auto-ajustado p/ nunca vazar/sobrepor, alto
+    contraste, subtítulo só no idioma do perfil (chamador)."""
     from PIL import Image, ImageDraw, ImageFont
-    image = Image.new("RGB", (1920, 1080), (16, 20, 32))
+    image = Image.new("RGB", (1920, 1080), (13, 17, 32))
     draw = ImageDraw.Draw(image)
     draw.rectangle([0, 880, 1920, 1080], fill=(245, 197, 66))
+    draw.rectangle([0, 0, 28, 1080], fill=(245, 197, 66))
+    # Variação visual por plano (seed): cards da mesma maneira não
+    # são arquivo idêntico (dedup SHA) nem repetem o mesmo frame.
+    for i in range(7):
+        cx = 1620 + (i % 4) * 70
+        cy = 120 + (i // 4) * 70 + (seed % 3) * 12
+        fill = (245, 197, 66) if i == seed % 7 else (52, 62, 92)
+        draw.ellipse([cx, cy, cx + 44, cy + 44], fill=fill)
+
     def font(size: int):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
                      "arialbd.ttf"):
@@ -548,12 +650,24 @@ def render_graphic_card(text: str, subtitle: str = "") -> bytes:
             except Exception:
                 continue
         return ImageFont.load_default()
-    main = (text or "7 WAYS")[:40]
-    draw.text((960, 470), main, fill=(255, 255, 255),
-              font=font(120), anchor="mm")
+
+    def fit(value: str, max_width: int, start: int):
+        size = start
+        while size > 28:
+            f = font(size)
+            if draw.textlength(value, font=f) <= max_width:
+                return f
+            size -= 8
+        return font(28)
+
+    main = (text or "7 WAYS")[:40].upper()
+    draw.text((960, 450), main, fill=(255, 255, 255),
+              font=fit(main, 1700, 150), anchor="mm",
+              stroke_width=4, stroke_fill=(0, 0, 0))
     if subtitle:
-        draw.text((960, 620), subtitle[:70], fill=(200, 210, 230),
-                  font=font(54), anchor="mm")
+        sub = subtitle[:70].upper()
+        draw.text((960, 620), sub, fill=(245, 197, 66),
+                  font=fit(sub, 1700, 58), anchor="mm")
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()

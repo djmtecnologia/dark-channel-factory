@@ -171,3 +171,71 @@ def test_review_proof_report_separate_and_key(tmp_path):
     assert Path(result["qc_report_path"]).is_file()
     assert not (Path(result["qc_report_path"]).parent
                 / "production-report.json").exists()
+
+
+def test_proof_fixes_english_card_relevance_and_queries():
+    from cloud_hub.manual_dynamic import (
+        candidate_relevance, graphic_subtitle)
+    # Card gráfico: subtítulo no idioma do perfil, sem rótulo interno.
+    for beat in ("hook", "way_1", "checklist", "cta_affiliate"):
+        sub = graphic_subtitle({"beat": beat})
+        assert "plano" not in sub.lower()
+        assert "passo" not in sub.lower()
+    assert "STEP BY STEP" in graphic_subtitle({"beat": "way_1"})
+    # Queries específicas por batida, sem celular genérico no hook.
+    script = build_manual_script(
+        title="t", brief={}, affiliate_configured=True)
+    shots = build_shot_list(script)
+    hook_queries = {s["query"] for s in shots if s["beat"] == "hook"}
+    assert len(hook_queries) >= 2
+    assert not any("phone" in q for q in hook_queries)
+    way1 = [s for s in shots if s["beat"] == "way_1"
+            and s["kind"] == "licensed"]
+    assert len({s["query"] for s in way1}) >= 2
+    # Relevância: específico vence genérico mesmo com resolução menor.
+    shot = {"index": 1, "kind": "licensed", "beat": "way_3",
+            "way_number": 3, "duration_seconds": 6.0,
+            "query": "calculator bills budgeting desk"}
+    generic = {**_candidate("way_3", 1), "width": 3840,
+               "tags_text": "woman smartphone selfie city street",
+               "page_url": "https://www.pexels.com/video/"
+                           "woman-smartphone-selfie-city-1/"}
+    specific = {**_candidate("way_3", 2), "width": 1280,
+                "tags_text": "calculator bills budgeting desk",
+                "page_url": "https://www.pexels.com/video/"
+                            "calculator-bills-budgeting-2/"}
+    assert candidate_relevance(specific, shot) > \
+        candidate_relevance(generic, shot)
+    selected, missing = select_shot_candidates(
+        [shot], {"way_3": [generic, specific]})
+    assert missing == []
+    assert selected[0]["selected_asset"]["source_asset_id"] == \
+        specific["source_asset_id"]
+    # Texto na tela em PT é rejeitado na validação do roteiro.
+    script["scenes"][1]["on_screen_text"] = "plano 7 - passo a passo"
+    assert any("idioma" in r for r in validate_manual_script(
+        script, affiliate_configured=True))
+
+
+def test_local_thumbnail_bold_no_overlap_legible(tmp_path):
+    from cloud_hub.manual_dynamic import render_graphic_card
+    from cloud_hub.opportunity_production import (
+        OpportunityProduction, thumbnail_legibility)
+    producer = object.__new__(OpportunityProduction)
+    # Base gráfica (card WAY 1/7) nunca vira fundo da thumbnail.
+    graphic = tmp_path / "shot_007_graphic.jpg"
+    graphic.write_bytes(render_graphic_card(
+        "WAY 1/7", "STEP BY STEP"))
+    materialized = [{"kind": "graphic",
+                     "local_asset_path": str(graphic),
+                     "selected_asset": {"source": "local_graphic"}}]
+    for letter in "ABC":
+        variant = producer._local_thumbnail_variant(
+            letter, "MAKING MONEY REAL COST", materialized,
+            tmp_path)
+        assert variant["base"] == "gradient"
+        assert variant["composition"] == \
+            "original_local_pillow_bold"
+        assert variant["legibility"]["pass"] is True
+        data = (tmp_path / f"variante_{letter}.jpg").read_bytes()
+        assert thumbnail_legibility(data)["pass"] is True
