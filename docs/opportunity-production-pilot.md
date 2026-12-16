@@ -197,10 +197,18 @@ manual "7 maneiras de resolver seu problema". Este corte NÃO publica.
   licenciados (Pexels/Pixabay/Coverr, vídeo primeiro, foto ≤20%),
   busca em lote por batida semântica (teto
   `OPP_DYNAMIC_SEARCH_MAX_CALLS`, default 40), dedup duro
-  source_asset_id+SHA256, vetagem Ollama em folha de contato por
-  batida (teto `OPP_DYNAMIC_VISION_MAX_CALLS`, default 6),
-  gráfico local de número/checklist a cada ~35s, texto na tela
-  por maneira. Cache em `production/dynamic/` p/ retomada sem
+  source_asset_id+SHA256, teto por tema visual (caderno <=3,
+  P0.20) com queries de demonstração de ferramenta/automação/
+  relatório, vetagem Ollama em folha de contato LIGADA por
+  padrão por batida (teto `OPP_DYNAMIC_VISION_MAX_CALLS`,
+  default 6, timeout 180s, aviso de minutos; desligar só com
+  `OPP_DYNAMIC_VISION_VETTING=0`), card WAY como lower-third
+  sobre a cena licenciada vizinha, texto na tela por maneira.
+  Homologação da prova grava `script-audit*.json`,
+  `script-full*.txt`, `contact-sheet*.jpg` e o bloco
+  `homologation` no relatório (mapa cena/narração, inspeção
+  visual, validação automática vs humana pendente). Thumbnail
+  v4 sem valores fictícios/decorativos, rosto descoberto. Cache em `production/dynamic/` p/ retomada sem
   regastar busca/download/thumbnail/afiliado.
 - Gate de ritmo antes do render: plano >10s, asset repetido ou
   foto >20% reprova com motivo; sem candidato único suficiente,

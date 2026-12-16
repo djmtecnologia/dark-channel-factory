@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 MANUAL_FORMAT = "manual_7_ways_v1"
@@ -61,7 +62,7 @@ def graphic_fallback_budget(total_shots: int,
 # título, passo a passo, exemplo, custo, erro a evitar, query visual.
 WAYS: List[Dict[str, Any]] = [
     {"title": "Define the job before you buy any tool",
-     "query": "person writing plan notebook desk",
+     "query": "person defining task software screen demonstration",
      "steps": ["Write the exact task in one sentence",
                "Describe what a finished result looks like",
                "Count how often the task really happens"],
@@ -346,16 +347,16 @@ _BEAT_QUERIES = {
              "credit card statement charges calculator close up",
              "ai software invoice billing screen laptop"],
     "checklist": ["checklist clipboard checking items pen",
-                  "person ticking checklist notebook desk",
+                  "digital checklist dashboard screen demonstration",
                   "planning checklist sticky notes wall"],
-    "cta_affiliate": ["person writing decision notebook laptop",
-                      "writing notes notebook laptop desk",
-                      "person planning budget notebook coffee"],
+    "cta_affiliate": ["person reviewing automation results dashboard screen",
+                      "person comparing software cost report screen",
+                      "person planning budget spreadsheet screen"],
 }
 _WAY_QUERIES = {
-    1: ["person writing plan task list screen demonstration",
-        "writing goals checklist notebook close up",
-        "planning workflow whiteboard office demonstration"],
+    1: ["person defining task list software screen demonstration",
+        "workflow diagram whiteboard office demonstration",
+        "person reviewing finished report dashboard screen"],
     2: ["single ai assistant software screen demonstration",
         "person working one laptop software dashboard",
         "organized digital files folders screen"],
@@ -449,6 +450,108 @@ def candidate_relevance(candidate: Dict[str, Any],
     return score
 
 
+# P0.20 (auditoria 2026-12-16): repeticao visual de pessoas
+# escrevendo em caderno entre 25-63s. Tema visual com teto por
+# categoria; demonstracao de tela/ferramenta tem prioridade nas
+# queries e o teto forca variedade quando ha alternativa relevante.
+_THEME_TOKENS = (
+    ("notebook_writing", {"notebook", "writing", "pen", "diary",
+                          "journal", "handwriting"}),
+    ("invoice_cost", {"invoice", "bill", "billing", "receipt",
+                      "receipts", "calculator", "statement",
+                      "subscription", "pricing", "charges"}),
+    ("screen_demo", {"dashboard", "automation", "workflow",
+                     "builder", "demonstration", "software"}),
+    ("spreadsheet_data", {"spreadsheet", "chart", "numbers",
+                          "analysis", "report", "data"}),
+    ("money_cash", {"money", "cash", "dollar", "banknotes",
+                    "wallet"}),
+    ("planning_board", {"whiteboard", "checklist", "calendar",
+                        "sticky", "deadline", "planning"}),
+)
+THEME_CAPS = {"notebook_writing": 3, "money_cash": 4,
+              "invoice_cost": 8, "spreadsheet_data": 8,
+              "screen_demo": 12, "planning_board": 8,
+              "workspace_generic": 8}
+
+
+def visual_theme(candidate: Dict[str, Any]) -> str:
+    """Categoria visual dominante do candidato (tags/slug)."""
+    meta = _tokens(candidate.get("tags_text")) | _tokens(
+        str(candidate.get("page_url") or "").replace("-", " "))
+    for theme, tokens in _THEME_TOKENS:
+        if meta & tokens:
+            return theme
+    return "workspace_generic"
+
+
+def audit_manual_script(script: Dict[str, Any], *, title: str,
+                        affiliate_configured: bool,
+                        guarantee_reason: Optional[Callable] = None,
+                        script_info: Optional[Dict[str, Any]] = None
+                        ) -> Dict[str, Any]:
+    """Auditoria automatica do roteiro completo (P0.20).
+
+    Confere as 7 maneiras (passos/exemplo/custo/erro), promessa,
+    coerencia com o titulo e registra a origem real: template
+    nunca e apresentado como roteiro integral do LLM."""
+    info = script_info or {}
+    reasons = validate_manual_script(
+        script, affiliate_configured=affiliate_configured,
+        guarantee_reason=guarantee_reason)
+    ways = []
+    for scene in script.get("scenes") or []:
+        section = str(scene.get("section") or "")
+        if not section.startswith("way_"):
+            continue
+        low = "".join(c for c in unicodedata.normalize(
+            "NFKD", str(scene.get("narration") or "").lower())
+            if not unicodedata.combining(c))
+        def _has(*words):
+            return any(w in low for w in words)
+        ways.append({
+            "section": section,
+            "way_number": scene.get("way_number"),
+            "has_steps": _has("step", "passo", "schritt", "paso",
+                              "etape"),
+            "has_example": _has("example", "exemplo", "beispiel",
+                                "ejemplo", "exemple"),
+            "has_cost": _has("cost", "custo", "kosten", "costo",
+                             "cout", "preco", "precio", "preis",
+                             "prix"),
+            "has_mistake": _has("mistake", "erro", "fehler",
+                                "error", "erreur"),
+            "words": _words(str(scene.get("narration") or ""))})
+    words = sum(_words(str(sc.get("narration") or ""))
+                for sc in script.get("scenes") or [])
+    title_low = (title or "").lower()
+    source = str(info.get("source") or script.get("source") or "")
+    return {
+        "ok": not reasons and len(ways) == 7 and {
+            w["way_number"] for w in ways} == set(range(1, 8)) and all(
+            w["has_steps"] and w["has_example"] and w["has_cost"]
+            and w["has_mistake"] for w in ways),
+        "reasons": reasons,
+        "ways": ways,
+        "words": words,
+        "estimated_seconds": round(words / WORDS_PER_SECOND, 1),
+        "title_coherence": {
+            "seven_ways": "7" in title_low or "seven" in title_low,
+            "ai": "ai" in title_low.split()
+            or "artificial intelligence" in title_low,
+            "money_or_cost": any(w in title_low for w in (
+                "money", "cost", "wasting", "burning", "paying"))},
+        "origin": {
+            "source": source,
+            "is_template": source.startswith("template"),
+            "presented_as_llm": source == "llm_local",
+            "llm_calls_used": info.get("llm_calls_used"),
+            "llm_errors": info.get("llm_errors") or [],
+            "cached": bool(info.get("cached"))},
+        "validation": "automatic",
+        "human_validation_required": True}
+
+
 def graphic_subtitle(shot: Dict[str, Any],
                      language_code: str = "en-US") -> str:
     """Subtítulo do card gráfico no idioma do perfil, sem rótulo
@@ -528,6 +631,9 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "query": variants[n % len(variants)],
                 "on_screen_text": scene.get("on_screen_text"),
                 "kind": "graphic" if graphic else "licensed",
+                "graphic_style": ("overlay_lower_third" if graphic
+                                  else None),
+                "overlay_seconds": 2.5 if graphic else None,
                 "preferred_type": "video",
             }
             shots.append(shot)
@@ -605,7 +711,9 @@ def select_shot_candidates(
     """
     used_ids: set = set()
     used_sha: set = set()
-    used_themes: set = set()
+    theme_counts: Dict[str, int] = {}
+    last_theme = None
+    last_subtheme = frozenset()
     licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
     photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
     photos = 0
@@ -614,6 +722,8 @@ def select_shot_candidates(
     for shot in shots:
         shot = dict(shot)
         if shot.get("kind") == "graphic":
+            shot["visual_theme"] = "graphic_overlay"
+            last_theme = "graphic_overlay"
             selected.append(shot)
             continue
         pool = list(candidates_by_beat.get(str(shot.get("beat")))
@@ -631,9 +741,10 @@ def select_shot_candidates(
         best_relevance = max(
             (candidate_relevance(c, shot) for c in pool),
             default=None)
-        # Dedup tematico: mesmo tema visual (tokens casados com a
-        # batida) nao repete em planos seguidos se houver alternativa
-        # relevante; segundo passe aceita repetir tema, nunca asset.
+        # Dedup tematico forte (P0.20): teto por categoria visual
+        # (caderno <=3 no video) e sem repetir tema em planos
+        # seguidos quando ha alternativa relevante; segundo passe
+        # relaxa o teto registrando theme_relaxed, nunca asset.
         for _theme_pass in (0, 1):
          for candidate in pool:
             if chosen is not None:
@@ -641,11 +752,18 @@ def select_shot_candidates(
             if candidate_relevance(candidate, shot) < \
                     MIN_RELEVANCE_SCORE:
                 continue
+            _theme = visual_theme(candidate)
             _meta = _tokens(candidate.get("tags_text")) | _tokens(
                 str(candidate.get("page_url") or "").replace("-", " "))
-            _theme = frozenset(_meta & (_tokens(shot.get("query"))
-                                        - _STOP))
-            if _theme_pass == 0 and _theme and _theme in used_themes:
+            _subtheme = frozenset(_meta & (_tokens(shot.get("query"))
+                                           - _STOP))
+            if _theme_pass == 0 and (
+                    theme_counts.get(_theme, 0)
+                    >= THEME_CAPS.get(_theme, 8)
+                    or (_theme == last_theme and _theme in (
+                        "notebook_writing", "money_cash",
+                        "workspace_generic"))
+                    or (_subtheme and _subtheme == last_subtheme)):
                 continue
             key = (f"{candidate.get('source')}:"
                    f"{candidate.get('source_asset_id')}")
@@ -664,6 +782,11 @@ def select_shot_candidates(
                 continue
             chosen = candidate
             chosen_theme = _theme
+            last_subtheme = _subtheme
+            shot["theme_relaxed"] = bool(_theme_pass == 1 and (
+                theme_counts.get(_theme, 0)
+                >= THEME_CAPS.get(_theme, 8)
+                or _theme == last_theme))
             break
         if chosen is None and pool:
             # Sem candidato relevante/único/aprovado: gráfico local
@@ -683,7 +806,10 @@ def select_shot_candidates(
             shot["relevance_score"] = candidate_relevance(
                 chosen, shot)
             if chosen_theme:
-                used_themes.add(chosen_theme)
+                theme_counts[chosen_theme] = \
+                    theme_counts.get(chosen_theme, 0) + 1
+                last_theme = chosen_theme
+                shot["visual_theme"] = chosen_theme
             used_ids.add(f"{chosen.get('source')}:"
                          f"{chosen.get('source_asset_id')}")
             if chosen.get("sha256"):
@@ -710,8 +836,10 @@ def contact_sheet_vetting(
     if vision_provider is None or max_calls <= 0:
         return {"status": "skipped", "calls_used": 0,
                 "approved_ids": None,
-                "note": "vetagem visual desligada por teto 0; "
-                        "seleção por metadados/licença/dedup"}
+                "note": "vetagem visual desligada explicitamente "
+                        "ou teto 0; seleção por metadados/licença/"
+                        "dedup, sem validação semântica inventada",
+                "correspondence": []}
     approved: set = set()
     approved_by_beat: Dict[str, set] = {}
     calls = 0
@@ -742,6 +870,11 @@ def contact_sheet_vetting(
     return {"status": "ok" if not errors else "partial",
             "calls_used": calls, "vetted_beats": vetted_beats,
             "approved_ids": approved_by_beat if vetted_beats else None,
+            "correspondence": [
+                {"beat": beat,
+                 "approved_ids": sorted(ids),
+                 "approved_count": len(ids)}
+                for beat, ids in sorted(approved_by_beat.items())],
             "errors": errors}
 
 
@@ -790,6 +923,53 @@ def render_graphic_card(text: str, subtitle: str = "",
         sub = subtitle[:70].upper()
         draw.text((960, 620), sub, fill=(245, 197, 66),
                   font=fit(sub, 1700, 58), anchor="mm")
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue()
+
+
+def render_graphic_overlay(base_image, text: str,
+                           subtitle: str = "",
+                           seed: int = 0) -> bytes:
+    """Card WAY integrado: faixa curta sobre a cena licenciada.
+
+    Auditoria P0.20: cartao estatico longo quebra a continuidade.
+    O indicador vira lower-third sobre o still da cena vizinha,
+    mantendo o fundo cinematografico visivel."""
+    from PIL import Image, ImageDraw, ImageFont
+    if isinstance(base_image, (bytes, bytearray)):
+        with Image.open(io.BytesIO(bytes(base_image))) as src:
+            image = src.convert("RGB").copy()
+    else:
+        image = base_image.convert("RGB").copy()
+    scale = max(1920 / image.width, 1080 / image.height)
+    image = image.resize((max(1920, int(image.width * scale)),
+                          max(1080, int(image.height * scale))))
+    left = (image.width - 1920) // 2
+    top = (image.height - 1080) // 2
+    image = image.crop((left, top, left + 1920, top + 1080))
+    draw = ImageDraw.Draw(image, "RGBA")
+    draw.rounded_rectangle([64, 780, 1180, 1016], radius=28,
+                           fill=(10, 14, 28, 225),
+                           outline=(245, 197, 66, 255), width=6)
+    draw.rectangle([64, 780, 92, 1016], fill=(245, 197, 66, 255))
+
+    def font(size: int):
+        for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
+                     "arialbd.ttf"):
+            try:
+                return ImageFont.truetype(name, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+
+    main = (text or "7 WAYS")[:40].upper()
+    draw.text((140, 830), main, fill=(255, 255, 255, 255),
+              font=font(92), stroke_width=3,
+              stroke_fill=(0, 0, 0, 255))
+    if subtitle:
+        draw.text((144, 950), subtitle[:64].upper(),
+                  fill=(245, 197, 66, 255), font=font(40))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()

@@ -244,7 +244,7 @@ def test_local_thumbnail_bold_no_overlap_legible(tmp_path):
             tmp_path)
         assert variant["base"] == "gradient"
         assert variant["composition"] == \
-            "original_local_pillow_punchy_v3"
+            "original_local_pillow_punchy_v4"
         assert variant["legibility"]["pass"] is True
         data = (tmp_path / f"variante_{letter}.jpg").read_bytes()
         assert thumbnail_legibility(data)["pass"] is True
@@ -468,3 +468,112 @@ def test_audit_thematic_dedup_prefers_new_theme():
     assert missing == []
     ids = [s["selected_asset"]["source_asset_id"] for s in selected]
     assert ids[0] == "a1" and ids[1] == "a3"  # tema novo > repetido
+
+
+def test_p020_theme_cap_notebook_and_audit_and_overlay():
+    from cloud_hub.manual_dynamic import (
+        audit_manual_script, render_graphic_overlay, visual_theme)
+    # Teto de tema: pool so de caderno + alternativas de tela;
+    # seletor nao enche a prova de escrita em caderno.
+    shots = [{"index": i, "beat": "way_1", "section": "way_1",
+              "way_number": 1, "kind": "licensed",
+              "duration_seconds": 6.5,
+              "query": "person defining task list software screen "
+                       "demonstration notebook writing plan"}
+             for i in range(1, 9)]
+    def cand(i, tags):
+        return {"source": "pexels", "source_asset_id": f"c-{i}",
+                "asset_type": "video",
+                "page_url": f"https://www.pexels.com/video/c-{i}/",
+                "download_url": f"https://videos.pexels.com/c-{i}.mp4",
+                "license": "pexels_license", "width": 1920,
+                "height": 1080, "tags_text": tags,
+                "sha256": hashlib.sha256(f"c{i}".encode()).hexdigest()}
+    pool = [cand(i, "notebook writing pen plan task list software "
+                    "screen demonstration") for i in range(6)] + \
+           [cand(10 + i, "software dashboard screen demonstration "
+                         "task list workflow automation report")
+            for i in range(6)] + \
+           [cand(20 + i, "spreadsheet report chart analysis task list") for i in range(4)]
+    selected, missing = select_shot_candidates(
+        shots, {"way_1": pool})
+    assert missing == []
+    themes = [s["visual_theme"] for s in selected]
+    assert themes.count("notebook_writing") <= 3
+    assert len(set(themes)) >= 2
+    assert visual_theme(pool[0]) == "notebook_writing"
+    # Auditoria do roteiro: 7 maneiras completas, template honesto.
+    script = build_manual_script(
+        title="7 Ways to Make Money With AI Without Burning Money "
+              "on Tools", brief={}, affiliate_configured=True)
+    audit = audit_manual_script(
+        script, title=script["title"], affiliate_configured=True,
+        script_info={"source": "template_manual7",
+                     "llm_calls_used": 2,
+                     "llm_errors": ["timeout: 300s"]})
+    assert audit["ok"] is True and len(audit["ways"]) == 7
+    assert audit["origin"]["is_template"] is True
+    assert audit["origin"]["presented_as_llm"] is False
+    assert audit["origin"]["llm_errors"] == ["timeout: 300s"]
+    assert audit["human_validation_required"] is True
+    # Overlay integrado sobre cena (nao cartao cheio).
+    from PIL import Image
+    import io as _io
+    base = Image.new("RGB", (640, 360), (80, 90, 110))
+    buf = _io.BytesIO(); base.save(buf, format="JPEG")
+    overlay = render_graphic_overlay(buf.getvalue(), "WAY 1/7",
+                                     "STEP BY STEP")
+    assert overlay[:2] == b"\xff\xd8" and len(overlay) > 5000
+    # Queries sem caderno nas batidas criticas.
+    from cloud_hub.manual_dynamic import _BEAT_QUERIES, _WAY_QUERIES
+    assert all("notebook" not in q
+               for q in _WAY_QUERIES[1] + _BEAT_QUERIES["cta_affiliate"])
+
+
+def test_p020_vetting_default_on_and_thumbnail_v4_no_fictional():
+    import os
+    from unittest.mock import patch
+    from cloud_hub.opportunity_production import (
+        ProductionConfig, build_thumbnail_prompts)
+    with patch.dict(os.environ, {}, clear=False):
+        os.environ.pop("OPP_DYNAMIC_VISION_VETTING", None)
+        assert ProductionConfig().dynamic_vision_vetting_enabled
+    with patch.dict(os.environ,
+                    {"OPP_DYNAMIC_VISION_VETTING": "0"}):
+        assert not ProductionConfig().dynamic_vision_vetting_enabled
+    prompts = build_thumbnail_prompts(
+        title="7 Ways to Make Money With AI Without Burning Money "
+              "on Tools", brief={"theme": "make_money"},
+        text="MAKING MONEY REAL COST")
+    joined = " ".join(prompts.values())
+    assert "STOP WASTING $$$" in prompts["A"]
+    assert "45.20" not in joined and "32.45" not in joined
+    assert "NO prices" in joined
+
+
+def test_review_p020_audit_multilingual_and_unique_ways():
+    from cloud_hub.manual_dynamic import audit_manual_script
+    script = build_manual_script(
+        title="7 Ways to Make Money With AI Without Burning Money "
+              "on Tools", brief={}, affiliate_configured=True)
+    # Roteiro em PT: marcadores localizados contam.
+    for scene in script["scenes"]:
+        if str(scene.get("section", "")).startswith("way_"):
+            scene["narration"] = ("Passo a passo: defina a tarefa. "
+                                  "Exemplo hipotético simples. "
+                                  "Custo: zero no plano gratuito. "
+                                  "Erro a evitar: comprar antes.")
+    audit = audit_manual_script(
+        script, title=script["title"], affiliate_configured=True,
+        script_info={"source": "template_manual7"})
+    assert all(w["has_steps"] and w["has_example"]
+               and w["has_cost"] and w["has_mistake"]
+               for w in audit["ways"])
+    # Maneiras duplicadas nao passam como 7 maneiras.
+    for scene in script["scenes"]:
+        if str(scene.get("section", "")).startswith("way_"):
+            scene["way_number"] = 1
+    dup = audit_manual_script(
+        script, title=script["title"], affiliate_configured=True,
+        script_info={"source": "template_manual7"})
+    assert dup["ok"] is False

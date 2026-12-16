@@ -759,7 +759,7 @@ def test_local_variant_uses_licensed_still_and_hook_text(tmp_path):
         assert variant["base"] == "licensed_scene_still"
         assert variant["base_source_asset_id"] == "pexels-1"
         assert variant["composition"] == \
-            "original_local_pillow_punchy_v3"
+            "original_local_pillow_punchy_v4"
         assert variant["legibility"]["pass"] is True
         assert (variant["width"], variant["height"]) == (1280, 720)
         shas.add(variant["sha256"])

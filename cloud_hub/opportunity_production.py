@@ -79,7 +79,8 @@ from cloud_hub.manual_dynamic import (
     blocked_candidate_reason, build_shot_list,
     candidate_relevance, contact_sheet_vetting,
     graphic_fallback_budget, manual_title, proof_slice,
-    graphic_subtitle, render_graphic_card,
+    audit_manual_script, graphic_subtitle, render_graphic_card,
+    render_graphic_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
 from cloud_hub.opportunity_engine import (
@@ -247,12 +248,14 @@ class ProductionConfig:
             _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
         self.dynamic_vision_max_calls = _clamp(
             _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6), 0, 30, 6)
-        # Vetagem visual Ollama folha de contato: opt-in explicito
-        # (auditoria 2026-12-16). llava em CPU custa minutos/batida;
-        # desligada por padrao p/ nao travar a prova sem aviso.
+        # Vetagem visual Ollama folha de contato: LIGADA por padrao
+        # (P0.20, auditoria 2026-12-16) dentro de teto pequeno e
+        # timeout honesto; llava em CPU pode levar minutos/batida
+        # (aviso emitido antes). Desligar so explicitamente:
+        # OPP_DYNAMIC_VISION_VETTING=0.
         self.dynamic_vision_vetting_enabled = os.getenv(
             "OPP_DYNAMIC_VISION_VETTING", "").strip().lower() \
-            in ("1", "true", "yes")
+            not in ("0", "false", "no", "off")
         self.dynamic_vision_model = _clean(
             os.getenv("OPP_DYNAMIC_VISION_MODEL")
             or os.getenv("OLLAMA_MODEL_VISION", "llava"), 80) or "llava"
@@ -987,14 +990,16 @@ def thumbnail_variant_texts(text: str, title: str = "",
 
 _THUMBNAIL_COMPOSITIONS = {
     "A": ("original fictional presenter character on the right third, "
-          "shocked wide-eyed open-mouth expression looking at camera, "
-          "falling paper banknotes around, invoice panel with falling "
-          "prices and red downward arrows behind; exact text huge "
-          "stacked on the left, first line red, last line green"),
+          "face fully uncovered, shocked expression looking at "
+          "camera, one credit card in hand, clean uncluttered "
+          "background, NO prices, NO amounts, NO banknotes, "
+          "NO decorative panels; exact text huge stacked on the "
+          "left, first line red, last line green"),
     "B": ("original fictional presenter character on the right third, "
-          "frustrated expression holding a credit card and a long "
-          "paper receipt, red downward cost arrow; "
-          "exact text large on the right"),
+          "face fully uncovered, frustrated expression holding a "
+          "credit card and a long paper receipt, clean background, "
+          "NO prices or amounts anywhere; "
+          "exact text large on the left"),
     "C": ("right third: a tall stack of paper receipts beside a laptop "
           "and a giant number-7 badge, dramatic spotlight; "
           "exact text large across the top"),
@@ -1396,6 +1401,8 @@ class OpportunityProduction:
                 self.pconfig.dynamic_vision_vetting_enabled:
             self._vision_provider = self._ollama_contact_sheet_vetting
         self._dynamic_info: Dict[str, Any] = {}
+        self._script_audit: Dict[str, Any] = {}
+        self._contact_sheet: Dict[str, Any] = {}
         self._progress = progress
         self._monotonic = monotonic
         self._started = monotonic()
@@ -2393,6 +2400,7 @@ class OpportunityProduction:
         from PIL import Image, ImageDraw
         picks = [c for c in candidates
                  if c.get("preview_url")
+                 and not blocked_candidate_reason(c)
                  and self._asset_url_allowed(
                      str(c.get("preview_url")))][:12]
         if not picks:
@@ -2598,6 +2606,15 @@ class OpportunityProduction:
                  for beat, pool in candidates_by_beat.items()},
                 ensure_ascii=False, indent=2, default=str),
                 encoding="utf-8")
+        if self._vision_provider is not None and \
+                self.pconfig.dynamic_vision_max_calls > 0:
+            self._emit(
+                "vetagem visual Ollama LIGADA (P0.20): ate "
+                f"{self.pconfig.dynamic_vision_max_calls} batida(s), "
+                f"timeout {self.pconfig.dynamic_vision_timeout}s/"
+                "batida — llava local pode levar minutos por "
+                "batida; desligar so com "
+                "OPP_DYNAMIC_VISION_VETTING=0")
         vetting = contact_sheet_vetting(
             candidates_by_beat, self._vision_provider,
             max_calls=self.pconfig.dynamic_vision_max_calls)
@@ -2639,11 +2656,31 @@ class OpportunityProduction:
                 if path.is_symlink():
                     raise OpportunityBlocked(
                         f"plano {index}: gráfico é symlink; recusado")
-                # Gráfico local custo zero: sempre regrava p/ nunca
-                # reusar card antigo com texto fora do idioma.
-                path.write_bytes(render_graphic_card(
-                    str(shot.get("on_screen_text") or "7 WAYS"),
-                    graphic_subtitle(shot, language_code), seed=index))
+                # Grafico integrado (P0.20): lower-third sobre o
+                # still da cena licenciada vizinha; cartao cheio so
+                # sem cena vizinha utilizavel. Sempre regrava p/
+                # nunca reusar card antigo fora do idioma.
+                _overlay_base = None
+                for _prev in reversed(materialized):
+                    if _prev.get("kind") == "licensed" and \
+                            _prev.get("local_asset_path"):
+                        _overlay_base = self._thumbnail_still(
+                            str(_prev["local_asset_path"]))
+                        if _overlay_base is not None:
+                            break
+                if _overlay_base is not None:
+                    path.write_bytes(render_graphic_overlay(
+                        _overlay_base,
+                        str(shot.get("on_screen_text") or "7 WAYS"),
+                        graphic_subtitle(shot, language_code),
+                        seed=index))
+                    shot["graphic_style"] = "overlay_lower_third"
+                else:
+                    path.write_bytes(render_graphic_card(
+                        str(shot.get("on_screen_text") or "7 WAYS"),
+                        graphic_subtitle(shot, language_code),
+                        seed=index))
+                    shot["graphic_style"] = "full_card_fallback"
                 sha = _sha256_file(path)
                 asset = {"source": "local_graphic",
                          "source_asset_id": f"graphic-{index}",
@@ -2744,6 +2781,36 @@ class OpportunityProduction:
             "vision_vetting": {
                 k: v for k, v in vetting.items()
                 if k != "approved_ids"},
+            "visual_theme_counts": {
+                theme: sum(1 for m in materialized
+                           if m.get("visual_theme") == theme)
+                for theme in sorted({
+                    str(m.get("visual_theme"))
+                    for m in materialized
+                    if m.get("visual_theme")})},
+            "scene_narration_map": [{
+                "index": m.get("index"), "beat": m.get("beat"),
+                "start_seconds": m.get("start_seconds"),
+                "duration_seconds": m.get("duration_seconds"),
+                "narration_excerpt": m.get("narration_excerpt"),
+                "query": m.get("query"), "kind": m.get("kind"),
+                "visual_theme": m.get("visual_theme"),
+                "theme_relaxed": bool(m.get("theme_relaxed")),
+                "graphic_style": m.get("graphic_style"),
+                "relevance_score": m.get("relevance_score"),
+                "asset": {
+                    k: (m.get("selected_asset") or {}).get(k)
+                    for k in ("source", "source_asset_id",
+                              "license", "page_url")},
+                "vision_vetting_approved": (
+                    None if not isinstance(
+                        vetting.get("approved_ids"), dict)
+                    else (
+                        f"{(m.get('selected_asset') or {}).get('source')}"
+                        f":{(m.get('selected_asset') or {}).get('source_asset_id')}"
+                        in (vetting["approved_ids"].get(
+                            str(m.get("beat"))) or set())))}
+                for m in materialized],
             "rhythm_gate": gate}
         if not gate["ok"]:
             raise OpportunityBlocked(
@@ -2755,6 +2822,52 @@ class OpportunityProduction:
             f"(fotos {gate['photos']}/{gate['licensed']}, "
             f"gráficos {gate['graphics']})")
         return materialized
+
+
+    def _write_contact_sheet(self, production_dir, materialized,
+                             proof=False):
+        """Contact sheet da prova (homologacao P0.20).
+
+        Grade rotulada dos stills materializados; sem still
+        utilizavel registra indisponivel, nunca inventa imagem."""
+        from PIL import Image, ImageDraw
+        name = ("contact-sheet-proof.jpg" if proof
+                else "contact-sheet.jpg")
+        path = production_dir / name
+        if path.is_symlink() or production_dir.is_symlink():
+            raise OpportunityBlocked(
+                "contact sheet/producao e symlink; recusado")
+        thumbs = []
+        for m in materialized[:24]:
+            still = self._thumbnail_still(
+                str(m.get("local_asset_path") or ""))
+            if still is None:
+                continue
+            thumbs.append((m.get("index"), m.get("beat"),
+                           still.resize((320, 180))))
+        if not thumbs:
+            self._contact_sheet = {
+                "status": "unavailable", "path": None,
+                "shots_included": 0,
+                "note": "nenhum still extraivel dos assets "
+                        "materializados; contact sheet nao inventada"}
+            return self._contact_sheet
+        cols = 4
+        rows = (len(thumbs) + cols - 1) // cols
+        sheet = Image.new("RGB", (cols * 320, rows * 210),
+                          (10, 10, 10))
+        draw = ImageDraw.Draw(sheet)
+        for i, (index, beat, thumb) in enumerate(thumbs):
+            x, y = (i % cols) * 320, (i // cols) * 210
+            sheet.paste(thumb, (x, y + 30))
+            draw.text((x + 8, y + 6), f"{index} {beat}",
+                      fill=(255, 255, 0))
+        sheet.save(path, "JPEG", quality=85)
+        self._contact_sheet = {
+            "status": "generated", "path": str(path),
+            "shots_included": len(thumbs),
+            "sha256": _sha256_file(path)}
+        return self._contact_sheet
 
     # -- thumbnail ---------------------------------------------------------
     @staticmethod
@@ -2774,6 +2887,11 @@ class OpportunityProduction:
             except Exception:
                 return None
         if not lower.endswith((".mp4", ".mov", ".webm", ".mkv")):
+            return None
+        try:
+            if os.path.getsize(path) < 10240:
+                return None  # arquivo minusculo nao e video real
+        except OSError:
             return None
         try:
             import cv2  # opcional no pipeline local
@@ -2818,7 +2936,8 @@ class OpportunityProduction:
         dinheiro do próprio plano, frame de vídeo incluído),
         saturação/contraste altos, gradiente só atrás do texto,
         texto de curiosidade curtíssimo gigante levemente inclinado
-        (STOP WASTING $$$ / REAL COST? / 7 WAYS), badge de foco e seta.
+        (STOP WASTING $$$ / REAL COST? / 7 WAYS), sem valores
+        fictícios nem decorativos disputando atenção (v4/P0.20).
         Gradiente puro só quando nenhum still licenciado existe.
         """
         from PIL import Image, ImageDraw, ImageEnhance, ImageFont
@@ -2888,8 +3007,8 @@ class OpportunityProduction:
         shade = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
                           (0, 0, 0, 0))
         shade_draw = ImageDraw.Draw(shade)
-        for x in range(900):
-            alpha = int(215 * (1 - x / 900) ** 1.4)
+        for x in range(820):
+            alpha = int(215 * (1 - x / 820) ** 1.4)
             shade_draw.line([(x, 0), (x, THUMBNAIL_H)],
                             fill=(0, 0, 0, alpha))
         for y in range(THUMBNAIL_H - 180, THUMBNAIL_H):
@@ -2910,52 +3029,12 @@ class OpportunityProduction:
                     continue
             return ImageFont.load_default()
 
-        # v3 estilo exemplo de Derik (composicao original): painel
-        # de fatura com valores caindo + setas vermelhas e notas
-        # caindo desenhadas localmente; pessoa = still licenciado.
-        if letter == "A":
-            draw.rounded_rectangle([455, 36, 845, 286], radius=18,
-                                   fill=(245, 245, 250),
-                                   outline=(0, 0, 0), width=6)
-            for i, value in enumerate(("$45.20", "$32.45", "$18.75")):
-                y = 78 + i * 72
-                draw.text((600, y), value, font=font(48),
-                          fill=(20, 20, 30), anchor="lm")
-                draw.polygon([(540, y - 16), (566, y - 16),
-                              (553, y + 20)], fill=(230, 30, 30))
-            for i, (nx, ny, ang) in enumerate(
-                    [(120, 620, -18), (420, 660, 12), (760, 620, -10),
-                     (1010, 430, 20), (300, 90, 15)]):
-                note = Image.new("RGBA", (190, 92), (0, 0, 0, 0))
-                nd = ImageDraw.Draw(note)
-                nd.rounded_rectangle([2, 2, 188, 90], radius=8,
-                                     fill=(196, 222, 190, 255),
-                                     outline=(60, 110, 70, 255),
-                                     width=4)
-                nd.ellipse([70, 16, 120, 76],
-                           outline=(60, 110, 70, 255), width=4)
-                nd.text((24, 46), "$", font=font(44),
-                        fill=(40, 90, 50, 255), anchor="mm")
-                note = note.rotate(ang, resample=Image.BICUBIC,
-                                   expand=True)
-                image.paste(note, (nx, ny), note)
-            draw = ImageDraw.Draw(image)
-        # Faixa diagonal accent no canto + badge de foco.
-        draw.polygon([(980, 720), (1280, 720), (1280, 560),
-                      (1140, 720)], fill=accent)
-        badge = {"A": "$", "B": "?", "C": "7"}[letter]
-        draw.ellipse([1035, 42, 1235, 242], fill=accent,
-                     outline=(0, 0, 0), width=10)
-        draw.ellipse([1055, 62, 1215, 222], outline=(0, 0, 0),
-                     width=5)
-
-        draw.text((1135, 142), badge, font=font(150),
-                  fill=(0, 0, 0), anchor="mm")
-        # Seta grossa do texto p/ o foco (curiosidade visual).
-        draw.line([(700, 650), (930, 540)], fill=(255, 64, 64),
-                  width=30)
-        draw.polygon([(930, 540), (845, 530), (895, 610)],
-                     fill=(255, 64, 64), outline=(0, 0, 0))
+        # v4 (P0.20): uma ideia so — STOP WASTING. Sem valores
+        # ficticios, sem notas decorativas, sem badge/
+        # seta disputando atencao e sem cobrir o rosto (texto na
+        # esquerda, still focal a direita).
+        draw.rounded_rectangle([36, 648, 760, 676], radius=14,
+                               fill=(230, 30, 30))
         # Texto gigante inclinado em camada própria (sem sobrepor
         # badge; caixa esquerda x<=860).
         words = hook_text.split()
@@ -2995,7 +3074,7 @@ class OpportunityProduction:
         return {"variant": letter, "path": str(path),
                 "text": hook_text, "brief_text": text,
                 "source": "local_pillow",
-                "composition": "original_local_pillow_punchy_v3",
+                "composition": "original_local_pillow_punchy_v4",
                 "base": ("licensed_scene_still" if base_asset
                          else "gradient"),
                 "base_source_asset_id": (
@@ -3525,6 +3604,29 @@ class OpportunityProduction:
                    f"{script_info['llm_calls_used']} chamada(s) LLM "
                    f"local, custo 0, {script_info['words']} palavras "
                    f"≈ {estimated_seconds:.0f}s estimados)")
+        self._script_audit = audit_manual_script(
+            script, title=title,
+            affiliate_configured=bool(affiliate.get("url")),
+            guarantee_reason=_guarantee_reason,
+            script_info=script_info)
+        script_info = {**script_info, "audit": self._script_audit}
+        _audit_name = ("script-audit-proof.json" if proof_seconds
+                       else "script-audit.json")
+        _full_name = ("script-full-proof.txt" if proof_seconds
+                      else "script-full.txt")
+        for _name in (_audit_name, _full_name):
+            if (production_dir / _name).is_symlink():
+                raise OpportunityBlocked(
+                    f"{_name} e symlink; escrita recusada")
+        (production_dir / _audit_name).write_text(json.dumps(
+            self._script_audit, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+        (production_dir / _full_name).write_text(
+            "\n\n".join(
+                f"[{sc.get('section')}] "
+                f"{sc.get('narration') or ''}"
+                for sc in script.get("scenes") or []) + "\n",
+            encoding="utf-8")
         shots = build_shot_list(script)
         render_script = script
         if proof_seconds:
@@ -3536,6 +3638,8 @@ class OpportunityProduction:
                 "o ritmo antes do render cheio; upload DESLIGADO")
         materialized = self._materialize_dynamic_shots(
             opp, shots, production_dir, language_code)
+        self._write_contact_sheet(
+            production_dir, materialized, proof=bool(proof_seconds))
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
             allow_paid=not proof_seconds,
@@ -3780,6 +3884,34 @@ class OpportunityProduction:
             "openrouter_cost_actual_usd":
                 (thumbnail.get("openrouter") or {}).get(
                     "cost_actual_usd"),
+            "homologation": {
+                "contact_sheet": self._contact_sheet,
+                "script_audit": self._script_audit,
+                "scene_manifest": (self._dynamic_info or {}).get(
+                    "scene_narration_map"),
+                "visual_inspection": (self._dynamic_info or {}).get(
+                    "vision_vetting"),
+                "audio": {
+                    "sync_gate": render_outcome.get("sync_gate"),
+                    "note": "loudness/true-peak do render; escuta "
+                            "humana continua pendente"},
+                "automatic_validation": {
+                    "script_audit_ok": bool(
+                        (self._script_audit or {}).get("ok")),
+                    "rhythm_gate_ok": bool(
+                        ((self._dynamic_info or {}).get(
+                            "rhythm_gate") or {}).get("ok")),
+                    "vision_vetting_status": (
+                        (self._dynamic_info or {}).get(
+                            "vision_vetting") or {}).get("status"),
+                    "qc_outcome": status},
+                "human_validation": {
+                    "required": True,
+                    "status": "pending_derik",
+                    "items": ["thumbnail definitiva",
+                              "escuta da narracao/trilha",
+                              "qualidade visual sustentada",
+                              "aprovacao do roteiro completo"]}},
             "upload_enabled": False, "publishes": False,
             "warnings": warnings,
             "note": "piloto local p/ revisão de Derik; nada foi "
