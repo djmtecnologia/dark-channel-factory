@@ -150,7 +150,7 @@ fluxo trend/nicho antigo.
   geração automática não é aprovação. Composição local v2
   (2026-12-16, Derik: anterior genérica): still licenciado em tela
   cheia extraído do plano (frame de vídeo incluído; gradiente só
-  sem still), texto de curiosidade por variante (STOP PAYING! /
+  sem still), texto de curiosidade por variante (STOP WASTING $$$ /
   REAL COST? / 7 WAYS), badge/seta, legível em 168x94; pacote
   manual `thumbnail/prompt.md` + `prompt.json` como plano B.
 - OpenRouter thumbnail: teto duro US$ 1.00/vídeo; primeira chamada

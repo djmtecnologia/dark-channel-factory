@@ -244,7 +244,7 @@ def test_local_thumbnail_bold_no_overlap_legible(tmp_path):
             tmp_path)
         assert variant["base"] == "gradient"
         assert variant["composition"] == \
-            "original_local_pillow_punchy_v2"
+            "original_local_pillow_punchy_v3"
         assert variant["legibility"]["pass"] is True
         data = (tmp_path / f"variante_{letter}.jpg").read_bytes()
         assert thumbnail_legibility(data)["pass"] is True
@@ -423,3 +423,48 @@ def test_subscribe_trap_blocked_invoice_passes_and_cache_researches(
     assert second["dynamic"]["cache_rejected_blocked"] > 0
     assert second["dynamic"]["search_calls_used"] > 0
     assert calls["search"]
+
+
+def test_audit_hook_short_way1_early_and_sync_gate():
+    script = build_manual_script(
+        title="t", brief={}, affiliate_configured=True)
+    hook_words = len(script["scenes"][0]["narration"].split())
+    assert hook_words / 3.15 <= 25
+    shots = build_shot_list(script)
+    way1 = [s for s in shots if s["beat"] == "way_1"][0]
+    assert way1["start_seconds"] <= 25
+    assert validate_manual_script(
+        script, affiliate_configured=True) == []
+    # hook longo (formato antigo ~41s) reprova
+    script["scenes"][0]["narration"] += " extra" * 80
+    assert any("hook longo" in r for r in validate_manual_script(
+        script, affiliate_configured=True))
+
+
+def test_audit_thematic_dedup_prefers_new_theme():
+    shot = {"index": 1, "beat": "way_4", "way_number": 4,
+            "kind": "licensed",
+            "query": "automation workflow builder screen demonstration"}
+    shot2 = dict(shot, index=2)
+    cands = [
+        {"source": "pexels", "source_asset_id": "a1",
+         "asset_type": "video", "width": 1920,
+         "tags_text": "automation workflow builder screen",
+         "page_url": "https://www.pexels.com/video/a1/",
+         "sha256": "a" * 64},
+        {"source": "pexels", "source_asset_id": "a2",
+         "asset_type": "video", "width": 1920,
+         "tags_text": "automation workflow builder screen",
+         "page_url": "https://www.pexels.com/video/a2/",
+         "sha256": "b" * 64},
+        {"source": "pexels", "source_asset_id": "a3",
+         "asset_type": "video", "width": 1280,
+         "tags_text": "automation dashboard runs results",
+         "page_url": "https://www.pexels.com/video/a3/",
+         "sha256": "c" * 64},
+    ]
+    selected, missing = select_shot_candidates(
+        [shot, shot2], {"way_4": cands})
+    assert missing == []
+    ids = [s["selected_asset"]["source_asset_id"] for s in selected]
+    assert ids[0] == "a1" and ids[1] == "a3"  # tema novo > repetido
