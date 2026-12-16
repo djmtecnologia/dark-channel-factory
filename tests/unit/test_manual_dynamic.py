@@ -267,7 +267,13 @@ def test_graphic_subtitle_honors_profile_language():
 
 
 def test_relevance_floor_graphic_fallback_and_chapters(tmp_path):
-    from cloud_hub.manual_dynamic import MIN_RELEVANCE_SCORE
+    from cloud_hub.manual_dynamic import (
+        MIN_RELEVANCE_SCORE, graphic_fallback_budget)
+    # Teto gráfico conta planejados: 83 planos/16 cards -> só 4
+    # fallbacks (total 20 = 25%), nunca 20 por cima dos cards.
+    assert graphic_fallback_budget(83, 16) == 4
+    assert graphic_fallback_budget(9, 1) == 1
+    assert graphic_fallback_budget(9, 3) == 0
     from cloud_hub.opportunity_production import OpportunityProduction
     # Plano só com candidato genérico relevância 0: gráfico local
     # declarado, nunca cena genérica silenciosa.

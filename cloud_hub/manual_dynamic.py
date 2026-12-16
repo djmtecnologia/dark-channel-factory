@@ -44,6 +44,18 @@ WORDS_PER_SECOND = 3.15
 # relevance_score 0 é cena genérica sem relação com a narração;
 # nunca entra silencioso — rebusca ou gráfico local/recusa.
 MIN_RELEVANCE_SCORE = 1.0
+GRAPHIC_MAX_RATIO = 0.25
+
+
+def graphic_fallback_budget(total_shots: int,
+                            planned_graphics: int) -> int:
+    """Fallbacks gráficos permitidos sem passar de 25% do total.
+
+    Gráficos planejados (card a cada ~35s) já contam no teto:
+    somar teto de fallback por cima viraria vídeo ~43% gráfico.
+    """
+    return max(0, int(total_shots * GRAPHIC_MAX_RATIO)
+               - int(planned_graphics))
 
 # As 7 maneiras do manual de custo (tema make_money/cost). Cada uma:
 # título, passo a passo, exemplo, custo, erro a evitar, query visual.

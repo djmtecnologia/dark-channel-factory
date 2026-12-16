@@ -76,7 +76,8 @@ from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
     MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS, build_manual_script,
     build_shot_list, candidate_relevance, contact_sheet_vetting,
-    manual_title, proof_slice, graphic_subtitle, render_graphic_card,
+    graphic_fallback_budget, manual_title, proof_slice,
+    graphic_subtitle, render_graphic_card,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
 from cloud_hub.opportunity_engine import (
@@ -2454,7 +2455,11 @@ class OpportunityProduction:
             vetted_ids=vetting.get("approved_ids"))
         graphic_fallbacks = [s for s in selected
                              if s.get("relevance_fallback_graphic")]
-        if len(graphic_fallbacks) > max(2, len(selected) // 4):
+        planned_graphics = sum(
+            1 for s in selected if s.get("kind") == "graphic"
+            and not s.get("relevance_fallback_graphic"))
+        if len(graphic_fallbacks) > graphic_fallback_budget(
+                len(selected), planned_graphics):
             raise OpportunityBlocked(
                 "relevância insuficiente: "
                 f"{len(graphic_fallbacks)}/{len(selected)} planos "
