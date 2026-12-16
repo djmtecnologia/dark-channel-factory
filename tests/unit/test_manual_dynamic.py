@@ -342,3 +342,69 @@ def test_proof_researches_when_cache_relevance_zero(tmp_path):
     for entry in second["dynamic"]["relevance_by_shot"]:
         if entry["kind"] == "licensed":
             assert entry["relevance_score"] >= 1.0
+
+
+def test_subscribe_trap_blocked_invoice_passes_and_cache_researches(
+        tmp_path):
+    # Prova pós-PR #32: "subscription bills" entregou animação de
+    # botão SUBSCRIBE/green screen com relevância alta por palavra.
+    from cloud_hub.manual_dynamic import (
+        blocked_candidate_reason, candidate_relevance)
+    script = build_manual_script(
+        title="t", brief={}, affiliate_configured=True)
+    shots = build_shot_list(script)
+    hook_queries = {s["query"] for s in shots if s["beat"] == "hook"}
+    assert not any("subscription" in q for q in hook_queries)
+    shot = {"index": 1, "kind": "licensed", "beat": "hook",
+            "way_number": None, "duration_seconds": 6.0,
+            "query": "person reviewing credit card invoice "
+                     "laptop shocked",
+            "on_screen_text": "7 WAYS - THE MANUAL"}
+    trap = {**_candidate("hook", 1), "width": 3840,
+            "tags_text": "subscribe button green screen "
+                         "subscription notification bell invoice "
+                         "credit card reviewing shocked",
+            "page_url": "https://www.pexels.com/video/"
+                        "subscribe-button-green-screen-1/"}
+    invoice = {**_candidate("hook", 2), "width": 1280,
+               "tags_text": "credit card invoice receipts "
+                            "calculator subscription bills",
+               "page_url": "https://www.pexels.com/video/"
+                           "credit-card-invoice-receipts-2/"}
+    assert blocked_candidate_reason(trap)
+    assert blocked_candidate_reason(invoice) is None
+    assert candidate_relevance(trap, shot) < 1.0
+    selected, missing = select_shot_candidates(
+        [shot], {"hook": [trap, invoice]})
+    assert missing == []
+    assert selected[0]["selected_asset"]["source_asset_id"] == \
+        invoice["source_asset_id"]
+    assert selected[0]["blocklist_vetoes"] == 1
+    # Só armadilha no pool: gráfico declarado, nunca subscribe.
+    selected, missing = select_shot_candidates(
+        [shot], {"hook": [trap]})
+    assert missing == [] and selected[0]["kind"] == "graphic"
+    # Cache envenenado com subscribe: rejeita e busca de novo.
+    import json as _json
+    from pathlib import Path as _Path
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    first = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    dyn = _Path(first["production_dir"]) / "dynamic"
+    manifest = _json.loads(
+        (dyn / "candidates.json").read_text(encoding="utf-8"))
+    poisoned = {beat: [{**c,
+                        "tags_text": "subscribe button green "
+                                     "screen invoice receipts",
+                        "page_url": "https://www.pexels.com/"
+                                    "video/subscribe-button-1/"}
+                       for c in pool]
+                for beat, pool in manifest.items()}
+    (dyn / "candidates.json").write_text(
+        _json.dumps(poisoned), encoding="utf-8")
+    calls["search"].clear()
+    second = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert second["status"] == "proof_ready_for_derik"
+    assert second["dynamic"]["cache_rejected_blocked"] > 0
+    assert second["dynamic"]["search_calls_used"] > 0
+    assert calls["search"]

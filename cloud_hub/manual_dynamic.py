@@ -334,13 +334,13 @@ def validate_manual_script(script: Any, *,
 # 60s mostrou cena genérica de celular sem relação com a narração).
 # Cada batida busca variantes próprias dentro do teto de buscas.
 _BEAT_QUERIES = {
-    "hook": ["person reviewing subscription bills laptop shocked",
+    "hook": ["person reviewing credit card invoice laptop shocked",
              "credit card statement charges close up",
              "stack of receipts calculator desk"],
     "checklist": ["checklist clipboard checking items pen",
                   "person ticking checklist notebook desk",
                   "planning checklist sticky notes wall"],
-    "cta_affiliate": ["person typing comment laptop home",
+    "cta_affiliate": ["person writing decision notebook laptop",
                       "writing notes notebook laptop desk",
                       "person planning budget notebook coffee"],
 }
@@ -363,9 +363,9 @@ _WAY_QUERIES = {
     6: ["spreadsheet numbers analysis laptop",
         "calculator spreadsheet cost analysis",
         "person reviewing financial chart laptop"],
-    7: ["person cancelling subscription laptop",
+    7: ["person cancelling paid plan laptop invoice",
         "closing laptop tidy desk",
-        "person reviewing subscriptions phone billing"],
+        "person reviewing monthly invoice phone billing"],
 }
 _GENERIC_TOKENS = {"phone", "smartphone", "selfie", "city", "street",
                    "walking", "crowd", "party", "beach", "travel"}
@@ -377,6 +377,40 @@ def _tokens(text: Any) -> set:
     return set(re.findall(r"[a-z0-9]+", str(text or "").lower()))
 
 
+# Armadilha da prova pós-PR #32: query "subscription bills" casou
+# tags de animação de botão SUBSCRIBE/green screen (relevância alta
+# por palavra, visual irrelevante). Stock social/CTA é veto duro
+# antes da relevância, em seleção, cache e busca.
+_BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
+                   "greenscreen", "chroma", "watermark"}
+_BLOCKED_PHRASES = ("subscription button", "subscription channel",
+                    "subscribe button", "like button",
+                    "notification bell", "bell icon",
+                    "follow button", "follow us", "social media",
+                    "green screen", "click subscribe",
+                    "youtube channel", "instagram icon",
+                    "facebook icon", "tiktok icon")
+
+
+def blocked_candidate_reason(candidate: Dict[str, Any]):
+    """Motivo de veto blocklist social/CTA ou None se limpo.
+
+    Olha tags, slug da página e título/nome quando presentes.
+    'subscription' sozinho (fatura) não veta; botão/canal sim."""
+    meta = " ".join(str(candidate.get(k) or "") for k in
+                    ("tags_text", "page_url", "title", "name"))
+    tokens = _tokens(meta.replace("-", " "))
+    hit = sorted(_BLOCKED_TOKENS & tokens)
+    if hit:
+        return f"blocklist:{hit[0]}"
+    text = " " + " ".join(sorted(tokens)) + " "
+    flat = " " + re.sub(r"[^a-z0-9]+", " ", meta.lower()) + " "
+    for phrase in _BLOCKED_PHRASES:
+        if f" {phrase} " in flat or phrase in text:
+            return f"blocklist:{phrase}"
+    return None
+
+
 def candidate_relevance(candidate: Dict[str, Any],
                         shot: Dict[str, Any]) -> float:
     """Relevância metadado x batida: tags/slug vs query narrada.
@@ -384,6 +418,8 @@ def candidate_relevance(candidate: Dict[str, Any],
     Candidato genérico (celular/rua/selfie) sem relação com a
     batida perde para candidato específico mesmo com resolução
     menor; seleção nunca é só por tamanho."""
+    if blocked_candidate_reason(candidate):
+        return -100.0
     query_tokens = _tokens(shot.get("query")) - _STOP
     beat_tokens = set()
     way = shot.get("way_number")
@@ -576,6 +612,8 @@ def select_shot_candidates(
             -candidate_relevance(c, shot),
             0 if c.get("asset_type") == "video" else 1,
             -int(c.get("width") or 0)))
+        shot["blocklist_vetoes"] = sum(
+            1 for c in pool if blocked_candidate_reason(c))
         chosen = None
         best_relevance = max(
             (candidate_relevance(c, shot) for c in pool),

@@ -75,7 +75,8 @@ from sqlalchemy.exc import IntegrityError
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
     MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS, build_manual_script,
-    build_shot_list, candidate_relevance, contact_sheet_vetting,
+    blocked_candidate_reason, build_shot_list,
+    candidate_relevance, contact_sheet_vetting,
     graphic_fallback_budget, manual_title, proof_slice,
     graphic_subtitle, render_graphic_card,
     rhythm_gate, select_shot_candidates, validate_manual_script,
@@ -2358,6 +2359,8 @@ class OpportunityProduction:
             return sum(1 for c in pool if _relevant(c, beat))
 
         cache_rejected_irrelevant = 0
+        cache_rejected_blocked = 0
+        search_vetoed_blocked = 0
         if manifest_path.is_file() and not manifest_path.is_symlink():
             cached = _loads(manifest_path.read_text(
                 encoding="utf-8"), {})
@@ -2375,6 +2378,9 @@ class OpportunityProduction:
                                 validate_candidate(c) or not \
                                 self._asset_url_allowed(str(
                                     c.get("download_url") or "")):
+                            continue
+                        if blocked_candidate_reason(c):
+                            cache_rejected_blocked += 1
                             continue
                         if not _relevant(c, str(k)):
                             cache_rejected_irrelevant += 1
@@ -2430,6 +2436,9 @@ class OpportunityProduction:
                       key = (f"{candidate.get('source')}:"
                              f"{candidate.get('source_asset_id')}")
                       if key in seen or validate_candidate(candidate):
+                          continue
+                      if blocked_candidate_reason(candidate):
+                          search_vetoed_blocked += 1
                           continue
                       if not self._asset_url_allowed(
                               str(candidate.get("download_url")
@@ -2571,6 +2580,11 @@ class OpportunityProduction:
             "format": MANUAL_FORMAT, "shots": len(materialized),
             "relevance_floor": MIN_RELEVANCE_SCORE,
             "cache_rejected_irrelevant": cache_rejected_irrelevant,
+            "cache_rejected_blocked": cache_rejected_blocked,
+            "search_vetoed_blocked": search_vetoed_blocked,
+            "blocklist_vetoes": sum(
+                int(m.get("blocklist_vetoes") or 0)
+                for m in materialized),
             "graphic_fallbacks": len(graphic_fallbacks),
             "relevance_by_shot": [{
                 "index": m.get("index"), "beat": m.get("beat"),
@@ -2578,6 +2592,8 @@ class OpportunityProduction:
                 "relevance_score": m.get("relevance_score"),
                 "relevance_fallback_graphic": bool(
                     m.get("relevance_fallback_graphic")),
+                "blocklist_vetoes": int(
+                    m.get("blocklist_vetoes") or 0),
                 "asset_origin": m.get("asset_origin")}
                 for m in materialized],
             "search_calls_used": search_calls,
