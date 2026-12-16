@@ -74,11 +74,10 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    MANUAL_FORMAT, build_manual_script, build_shot_list,
-    contact_sheet_vetting, manual_title, proof_slice,
-    graphic_subtitle, render_graphic_card, rhythm_gate,
-    select_shot_candidates,
-    validate_manual_script,
+    MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS, build_manual_script,
+    build_shot_list, candidate_relevance, contact_sheet_vetting,
+    manual_title, proof_slice, graphic_subtitle, render_graphic_card,
+    rhythm_gate, select_shot_candidates, validate_manual_script,
 )
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
@@ -2342,18 +2341,45 @@ class OpportunityProduction:
                   for beat in beats}
         manifest_path = dyn_dir / "candidates.json"
         candidates_by_beat: Dict[str, List[Dict[str, Any]]] = {}
+        beat_shots: Dict[str, List[Dict[str, Any]]] = {}
+        for shot in shots:
+            if shot.get("kind") == "licensed":
+                beat_shots.setdefault(
+                    str(shot.get("beat")), []).append(shot)
+
+        def _relevant(candidate, beat):
+            return any(
+                candidate_relevance(candidate, shot)
+                >= MIN_RELEVANCE_SCORE
+                for shot in beat_shots.get(beat, []))
+
+        def _relevant_count(pool, beat):
+            return sum(1 for c in pool if _relevant(c, beat))
+
+        cache_rejected_irrelevant = 0
         if manifest_path.is_file() and not manifest_path.is_symlink():
             cached = _loads(manifest_path.read_text(
                 encoding="utf-8"), {})
             if isinstance(cached, dict):
                 # Cache não é confiável: revalida licença/URL como
-                # candidato novo (manifest editado não injeta asset).
-                candidates_by_beat = {
-                    str(k): [c for c in v if isinstance(c, dict)
-                             and not validate_candidate(c)
-                             and self._asset_url_allowed(
-                                 str(c.get("download_url") or ""))]
-                    for k, v in cached.items() if isinstance(v, list)}
+                # candidato novo (manifest editado não injeta asset)
+                # e relevância: cache com relevance 0 (hook da prova
+                # 60s) nunca reusa — força rebusca dentro do teto.
+                for k, v in cached.items():
+                    if not isinstance(v, list):
+                        continue
+                    kept = []
+                    for c in v:
+                        if not isinstance(c, dict) or \
+                                validate_candidate(c) or not \
+                                self._asset_url_allowed(str(
+                                    c.get("download_url") or "")):
+                            continue
+                        if not _relevant(c, str(k)):
+                            cache_rejected_irrelevant += 1
+                            continue
+                        kept.append(c)
+                    candidates_by_beat[str(k)] = kept
         search_calls = 0
         transport = self._search_transport
         sources = []
@@ -2375,7 +2401,7 @@ class OpportunityProduction:
             for asset_type in ("video", "image"):
              for query in queries.get(beat) or [""]:
                 for source in sources:
-                  if len(pool) >= want:
+                  if _relevant_count(pool, beat) >= want:
                       break
                   if search_calls >= \
                           self.pconfig.dynamic_search_max_calls:
@@ -2412,15 +2438,30 @@ class OpportunityProduction:
                       pool.append(candidate)
             candidates_by_beat[beat] = pool
         if not manifest_path.is_symlink():
+            # Manifest só com relevantes: cache nunca reusa cena
+            # genérica; pool em memória mantém os demais p/ o
+            # seletor declarar fallback gráfico quando faltar.
             manifest_path.write_text(json.dumps(
-                candidates_by_beat, ensure_ascii=False, indent=2,
-                default=str), encoding="utf-8")
+                {beat: [c for c in pool if _relevant(c, beat)]
+                 for beat, pool in candidates_by_beat.items()},
+                ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8")
         vetting = contact_sheet_vetting(
             candidates_by_beat, self._vision_provider,
             max_calls=self.pconfig.dynamic_vision_max_calls)
         selected, missing = select_shot_candidates(
             shots, candidates_by_beat,
             vetted_ids=vetting.get("approved_ids"))
+        graphic_fallbacks = [s for s in selected
+                             if s.get("relevance_fallback_graphic")]
+        if len(graphic_fallbacks) > max(2, len(selected) // 4):
+            raise OpportunityBlocked(
+                "relevância insuficiente: "
+                f"{len(graphic_fallbacks)}/{len(selected)} planos "
+                "sem candidato licenciado relevante p/ a narração "
+                f"(piso {MIN_RELEVANCE_SCORE:.0f}); recusa honesta "
+                "em vez de vídeo cheio de gráfico/cena genérica — "
+                "verifique chaves das fontes e rode a prova de novo")
         if missing:
             raise OpportunityBlocked(
                 "cenas dinâmicas insuficientes sem repetir asset: "
@@ -2523,6 +2564,17 @@ class OpportunityProduction:
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
+            "relevance_floor": MIN_RELEVANCE_SCORE,
+            "cache_rejected_irrelevant": cache_rejected_irrelevant,
+            "graphic_fallbacks": len(graphic_fallbacks),
+            "relevance_by_shot": [{
+                "index": m.get("index"), "beat": m.get("beat"),
+                "query": m.get("query"), "kind": m.get("kind"),
+                "relevance_score": m.get("relevance_score"),
+                "relevance_fallback_graphic": bool(
+                    m.get("relevance_fallback_graphic")),
+                "asset_origin": m.get("asset_origin")}
+                for m in materialized],
             "search_calls_used": search_calls,
             "search_max_calls":
                 self.pconfig.dynamic_search_max_calls,
@@ -2974,9 +3026,10 @@ class OpportunityProduction:
         label = THEME_LABELS.get(brief.get("theme") or "general",
                                  "AI business")
         lines = [
-            f"{title}. An honest, cost-first breakdown of {label}: "
-            "what you pay to start, what grows with usage, and the "
-            "hidden costs most videos skip.",
+            f"{title}. A practical manual for {label}: seven ways "
+            "in order, each with steps, an example, the real cost "
+            "side and the mistake to avoid, plus a checklist you "
+            "can apply today.",
             "",
             "No income promise. Check every price and limit against "
             "your own numbers before spending anything.",
@@ -2988,13 +3041,29 @@ class OpportunityProduction:
             section = scene.get("section")
             if section not in seen:
                 seen.add(section)
-                label_section = {"hook": "The real bill",
-                                 "development": "Step by step",
-                                 "proof": "How to verify",
-                                 "cta_affiliate": "Your move"}.get(
-                                     section, section)
+                if str(section).startswith("way_"):
+                    try:
+                        n = int(str(section).split("_")[1])
+                        label_section = (
+                            f"Way {n}: {WAYS[n - 1]['title']}")
+                    except Exception:
+                        label_section = str(section)
+                else:
+                    label_section = {
+                        "hook": "The problem and the manual",
+                        "checklist": "Checklist: apply it today",
+                        "cta_affiliate": "Your move and disclosure",
+                        "development": "Step by step",
+                        "proof": "How to verify"}.get(
+                            section, section)
                 lines.append(f"{_timestamp(cursor)} {label_section}")
-            cursor += float(scene.get("duration_seconds") or 60)
+            duration = scene.get("duration_seconds")
+            if not duration:
+                words = len(re.findall(
+                    r"\S+", str(scene.get("narration") or "")))
+                duration = words / NARRATION_WORDS_PER_SECOND \
+                    if words else 60
+            cursor += float(duration)
         if affiliate.get("url"):
             lines += ["",
                       f"Tool mentioned: {affiliate.get('product_name')}",
@@ -3151,7 +3220,8 @@ class OpportunityProduction:
             opp, brief, title, materialized, production_dir,
             allow_paid=not proof_seconds)
         qr = self._qr(affiliate, production_dir)
-        description = self._description(title, brief, scenes, affiliate)
+        description = self._description(
+            title, brief, script.get("scenes") or scenes, affiliate)
         tags = ["AI business", "AI tools", "make money with AI",
                 "AI costs", "beginner AI", "AI automation"]
         script_scenes = []
@@ -3351,7 +3421,10 @@ class OpportunityProduction:
                          "path": None},
             "description": description, "tags": tags or [],
             "pinned_comment": (
-                f"Tool mentioned: {affiliate['url']}"
+                "Tool mentioned (affiliate link \u2014 the channel "
+                "may earn a commission at no extra cost to you; "
+                "compare current pricing yourself before deciding): "
+                f"{affiliate['url']}"
                 if affiliate.get("url") else None),
             "video_path": render_outcome.get("final_video_path"),
             "metadata_path": render_outcome.get("metadata_path"),
