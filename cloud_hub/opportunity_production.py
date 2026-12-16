@@ -76,7 +76,8 @@ from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
     MANUAL_FORMAT, build_manual_script, build_shot_list,
     contact_sheet_vetting, manual_title, proof_slice,
-    render_graphic_card, rhythm_gate, select_shot_candidates,
+    graphic_subtitle, render_graphic_card, rhythm_gate,
+    select_shot_candidates,
     validate_manual_script,
 )
 from cloud_hub.opportunity_engine import (
@@ -2314,7 +2315,8 @@ class OpportunityProduction:
         return materialized
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
-    def _materialize_dynamic_shots(self, opp, shots, production_dir):
+    def _materialize_dynamic_shots(self, opp, shots, production_dir,
+                                   language_code="en-US"):
         """80-100 planos únicos licenciados + gráficos locais.
 
         Busca em lote por batida (1 busca/batida/fonte até encher),
@@ -2360,15 +2362,18 @@ class OpportunityProduction:
                                 ("coverr", "COVERR_API_KEY")):
             if transport is not None or os.getenv(key_env):
                 sources.append(source)
-        queries = {}
+        queries: Dict[str, List[str]] = {}
         for shot in shots:
-            queries.setdefault(str(shot.get("beat")),
-                               str(shot.get("query") or ""))
+            variants = queries.setdefault(str(shot.get("beat")), [])
+            query = str(shot.get("query") or "")
+            if query and query not in variants and len(variants) < 3:
+                variants.append(query)
         for beat in beats:
             pool = candidates_by_beat.get(beat) or []
             # Folga p/ dedup/vetagem/foto-teto sem nova busca.
             want = needed[beat] + 6
             for asset_type in ("video", "image"):
+             for query in queries.get(beat) or [""]:
                 for source in sources:
                   if len(pool) >= want:
                       break
@@ -2383,7 +2388,7 @@ class OpportunityProduction:
                       f"{self.pconfig.dynamic_search_max_calls} "
                       f"batida {beat} fonte {source} (vídeo primeiro)")
                   try:
-                      found = transport(source, queries[beat],
+                      found = transport(source, query,
                                         asset_type, 30) or []
                   except Exception as exc:
                       self._emit(
@@ -2437,15 +2442,11 @@ class OpportunityProduction:
                 if path.is_symlink():
                     raise OpportunityBlocked(
                         f"plano {index}: gráfico é symlink; recusado")
-                if not path.is_file():
-                    subtitle = (
-                        f"plano {index} - checklist aplicável hoje"
-                        if shot.get("beat") == "checklist" else
-                        f"plano {index} - passo a passo - exemplo - "
-                        "custo - erro a evitar")
-                    path.write_bytes(render_graphic_card(
-                        str(shot.get("on_screen_text")
-                            or "7 WAYS"), subtitle))
+                # Gráfico local custo zero: sempre regrava p/ nunca
+                # reusar card antigo com texto fora do idioma.
+                path.write_bytes(render_graphic_card(
+                    str(shot.get("on_screen_text") or "7 WAYS"),
+                    graphic_subtitle(shot, language_code), seed=index))
                 sha = _sha256_file(path)
                 asset = {"source": "local_graphic",
                          "source_asset_id": f"graphic-{index}",
@@ -2545,10 +2546,23 @@ class OpportunityProduction:
             self, letter: str, text: str,
             materialized: List[Dict[str, Any]],
             thumb_dir: Path) -> Dict[str, Any]:
-        """Variante local original (Pillow) — fallback honesto."""
-        from PIL import Image, ImageDraw, ImageFont
+        """Variante local chamativa (Pillow), original, sem cópia.
+
+        Correção da prova de 60s: a base reaproveitava o card
+        gráfico (WAY 1/7) e o texto caía por cima, ilegível e nada
+        chamativo. Agora: base só de still licenciado (nunca
+        gráfico/texto), texto gigante auto-ajustado numa caixa
+        própria sem sobreposição, faixa de contraste e foco visual
+        forte (moeda/recibo desenhado) ligado à promessa de custo.
+        """
+        from PIL import Image, ImageDraw, ImageFont, ImageFilter
         bases = [m["local_asset_path"] for m in materialized
-                 if str(m["local_asset_path"]).lower().endswith(
+                 if m.get("kind") != "graphic"
+                 and (m.get("selected_asset") or {}).get(
+                     "source") != "local_graphic"
+                 and "_graphic" not in str(
+                     m["local_asset_path"]).lower()
+                 and str(m["local_asset_path"]).lower().endswith(
                      (".jpg", ".jpeg", ".png", ".webp"))]
         accents = {"A": (255, 210, 0), "B": (0, 229, 255),
                    "C": (255, 92, 92)}
@@ -2559,33 +2573,89 @@ class OpportunityProduction:
                 with Image.open(bases[index % len(bases)]) as src:
                     image = src.convert("RGB").resize(
                         (THUMBNAIL_W, THUMBNAIL_H))
+                image = image.filter(ImageFilter.GaussianBlur(2))
             except Exception:
-                image = None  # base ilegível: gradiente, sem travar
+                image = None
         if image is None:
             image = Image.new("RGB", (THUMBNAIL_W, THUMBNAIL_H),
-                              (12 + index * 10, 16, 42))
+                              (10, 14, 34))
+            grad = ImageDraw.Draw(image)
+            for x in range(THUMBNAIL_W):
+                shade = int(34 * x / THUMBNAIL_W)
+                grad.line([(x, 0), (x, THUMBNAIL_H)],
+                          fill=(10 + shade, 14, 34 + shade))
+        # Escurece p/ contraste do texto (foco fica à direita).
         overlay = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
-                            (0, 0, 0, 110))
+                            (0, 0, 0, 120))
         image = Image.alpha_composite(
             image.convert("RGBA"), overlay).convert("RGB")
         draw = ImageDraw.Draw(image)
-        try:
-            font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 96)
-        except Exception:
-            try:
-                font = ImageFont.truetype(
-                    "/usr/share/fonts/truetype/dejavu/"
-                    "DejaVuSans-Bold.ttf", 96)
-            except Exception:
-                font = ImageFont.load_default()
+        accent = accents[letter]
+        # Faixa diagonal de destaque + foco: moeda gigante com $
+        # (A/C) ou recibo com ? (B), sempre fora da caixa de texto.
+        draw.polygon([(820, 720), (1280, 720), (1280, 470),
+                      (1010, 720)], fill=accent)
+        if letter == "B":
+            draw.rounded_rectangle([930, 120, 1170, 560], 18,
+                                   fill=(250, 250, 248),
+                                   outline=(0, 0, 0), width=8)
+            for i, w in enumerate((180, 140, 180, 110)):
+                y = 190 + i * 62
+                draw.rectangle([965, y, 965 + w, y + 22],
+                               fill=(70, 76, 92))
+            draw.ellipse([990, 430, 1110, 550], fill=(220, 30, 40),
+                         outline=(255, 255, 255), width=6)
+            focal = "?"
+            fx, fy = 1050, 480
+        else:
+            draw.ellipse([880, 130, 1220, 470], fill=accent,
+                         outline=(0, 0, 0), width=10)
+            draw.ellipse([915, 165, 1185, 435],
+                         outline=(0, 0, 0), width=6)
+            focal = "$"
+            fx, fy = 1050, 300
+
+        def font(size: int):
+            for name in ("C:/Windows/Fonts/arialbd.ttf",
+                         "/usr/share/fonts/truetype/dejavu/"
+                         "DejaVuSans-Bold.ttf", "arialbd.ttf"):
+                try:
+                    return ImageFont.truetype(name, size)
+                except Exception:
+                    continue
+            return ImageFont.load_default()
+
+        draw.text((fx, fy), focal, font=font(240),
+                  fill=(0, 0, 0), anchor="mm")
+        # Texto: caixa própria à esquerda (x<=830), auto-fit p/
+        # nunca sobrepor o foco nem vazar da borda.
         words = text.split()
-        lines = [" ".join(words[:2]), " ".join(words[2:])] \
-            if len(words) > 2 else [text]
-        y = 70
-        for line in [ln for ln in lines if ln]:
-            draw.text((60, y), line, font=font, fill=accents[letter],
-                      stroke_width=6, stroke_fill=(0, 0, 0))
-            y += 120
+        if len(words) >= 4:
+            lines = [words[0], words[1], " ".join(words[2:4])]
+        elif len(words) == 3:
+            lines = [words[0], " ".join(words[1:])]
+        elif len(words) == 2:
+            lines = words
+        else:
+            lines = [text]
+        box_w, box_h = 780, 560
+        size = 190
+        while size > 60:
+            f = font(size)
+            if all(draw.textlength(ln, font=f) <= box_w
+                   for ln in lines) and \
+                    len(lines) * int(size * 1.12) <= box_h:
+                break
+            size -= 10
+        f = font(size)
+        line_h = int(size * 1.12)
+        y = (THUMBNAIL_H - len(lines) * line_h) // 2
+        for i, line in enumerate(lines):
+            fill = accent if i == 0 else (255, 255, 255)
+            draw.text((48, y), line, font=f, fill=fill,
+                      stroke_width=max(4, size // 22),
+                      stroke_fill=(0, 0, 0))
+            y += line_h
         path = thumb_dir / f"variante_{letter}.jpg"
         if path.is_symlink():
             raise OpportunityBlocked(
@@ -2593,7 +2663,7 @@ class OpportunityProduction:
         image.save(path, "JPEG", quality=92)
         return {"variant": letter, "path": str(path), "text": text,
                 "source": "local_pillow",
-                "composition": "original_local_pillow",
+                "composition": "original_local_pillow_bold",
                 "base": "licensed_scene_still" if bases else "gradient",
                 "width": THUMBNAIL_W, "height": THUMBNAIL_H,
                 "sha256": _sha256_file(path),
@@ -3076,7 +3146,7 @@ class OpportunityProduction:
                 f"{len(shots)} planos dinâmicos p/ Derik aprovar "
                 "o ritmo antes do render cheio; upload DESLIGADO")
         materialized = self._materialize_dynamic_shots(
-            opp, shots, production_dir)
+            opp, shots, production_dir, language_code)
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
             allow_paid=not proof_seconds)
