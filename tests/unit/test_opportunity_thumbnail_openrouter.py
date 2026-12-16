@@ -72,7 +72,7 @@ def make_producer(store, cfg, *, thumbnail_provider=None,
             "page_url": f"https://www.pexels.com/video/{base}-{i}/",
             "download_url": (f"https://videos.pexels.com/video-files/"
                              f"{base}-{i}/clip.mp4"),
-            "license": "pexels_license",
+            "license": "pexels_license", "tags_text": query,
             "license_url": "https://www.pexels.com/license/",
             "author": "Fixture", "attribution_required": False,
             "width": 1920, "height": 1080,

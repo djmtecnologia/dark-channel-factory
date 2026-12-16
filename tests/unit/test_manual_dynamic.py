@@ -20,6 +20,15 @@ def _candidate(beat, i, asset_type="video"):
             "page_url": f"https://www.pexels.com/video/{beat}-{i}/",
             "download_url": f"https://videos.pexels.com/{beat}-{i}.mp4",
             "license": "pexels_license", "width": 1920, "height": 1080,
+            "tags_text": ("subscription bills receipts calculator "
+                          "notebook planning checklist workflow "
+                          "automation calendar spreadsheet laptop "
+                          "typing comment budget minimal workspace "
+                          "files notes renewals cancelling closing "
+                          "tidy reviewing comparing prices statement "
+                          "charges manual paperwork dashboard timer "
+                          "deadline marking goals list whiteboard "
+                          "organized digital analysis numbers"),
             "sha256": hashlib.sha256(
                 f"{beat}-{i}".encode()).hexdigest()}
 
@@ -255,3 +264,81 @@ def test_graphic_subtitle_honors_profile_language():
         {"beat": "way_1"}, "en-US")
     assert "STEP BY STEP" in graphic_subtitle(
         {"beat": "way_1"}, "xx-XX")
+
+
+def test_relevance_floor_graphic_fallback_and_chapters(tmp_path):
+    from cloud_hub.manual_dynamic import (
+        MIN_RELEVANCE_SCORE, graphic_fallback_budget)
+    # Teto gráfico conta planejados: 83 planos/16 cards -> só 4
+    # fallbacks (total 20 = 25%), nunca 20 por cima dos cards.
+    assert graphic_fallback_budget(83, 16) == 4
+    assert graphic_fallback_budget(9, 1) == 1
+    assert graphic_fallback_budget(9, 3) == 0
+    from cloud_hub.opportunity_production import OpportunityProduction
+    # Plano só com candidato genérico relevância 0: gráfico local
+    # declarado, nunca cena genérica silenciosa.
+    shot = {"index": 2, "kind": "licensed", "beat": "hook",
+            "way_number": None, "duration_seconds": 6.0,
+            "query": "credit card statement charges close up",
+            "on_screen_text": "7 WAYS - THE MANUAL"}
+    generic = {**_candidate("hook", 9),
+               "tags_text": "woman smartphone selfie city street",
+               "page_url": "https://www.pexels.com/video/"
+                           "woman-smartphone-selfie-9/"}
+    selected, missing = select_shot_candidates(
+        [shot], {"hook": [generic]})
+    assert missing == []
+    assert selected[0]["kind"] == "graphic"
+    assert selected[0]["relevance_fallback_graphic"] is True
+    assert selected[0]["relevance_score"] < MIN_RELEVANCE_SCORE
+    # Pool vazio continua recusa (sem fonte), não gráfico silencioso.
+    selected, missing = select_shot_candidates([shot], {"hook": []})
+    assert missing and selected[0]["kind"] == "licensed"
+    # Capítulos do manual + disclosure na descrição.
+    script = build_manual_script(
+        title="t", brief={"theme": "make_money"},
+        affiliate_configured=True)
+    desc = OpportunityProduction._description(
+        "7 Ways", {"theme": "make_money"}, script["scenes"],
+        {"url": "https://example.invalid/make",
+         "product_name": "Make"})
+    for n in range(1, 8):
+        assert f"Way {n}:" in desc
+    assert "Checklist: apply it today" in desc
+    assert "The real bill" not in desc
+    assert "Affiliate disclosure" in desc
+    import re as _re
+    chapters = [line for line in desc.splitlines()
+                if _re.match(r"^\d+:\d{2} ", line)]
+    assert chapters[0].startswith("0:00")
+    assert len(chapters) == 10
+
+
+def test_proof_researches_when_cache_relevance_zero(tmp_path):
+    # Cache envenenado com candidatos genéricos relevância 0 não
+    # reusa: prova busca de novo dentro do teto e reporta relevância.
+    import json as _json
+    from pathlib import Path as _Path
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    producer, calls = make_producer(store, cfg)
+    first = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert first["dynamic"]["search_calls_used"] > 0
+    dyn = _Path(first["production_dir"]) / "dynamic"
+    manifest = _json.loads(
+        (dyn / "candidates.json").read_text(encoding="utf-8"))
+    poisoned = {beat: [{**c, "tags_text": "woman smartphone selfie",
+                        "page_url": "https://www.pexels.com/video/"
+                                    "woman-smartphone-selfie-1/"}
+                       for c in pool]
+                for beat, pool in manifest.items()}
+    (dyn / "candidates.json").write_text(
+        _json.dumps(poisoned), encoding="utf-8")
+    calls["search"].clear()
+    second = producer.produce(rank=1, now=NOW, proof_seconds=60)
+    assert second["status"] == "proof_ready_for_derik"
+    assert second["dynamic"]["cache_rejected_irrelevant"] > 0
+    assert second["dynamic"]["search_calls_used"] > 0
+    assert calls["search"]
+    for entry in second["dynamic"]["relevance_by_shot"]:
+        if entry["kind"] == "licensed":
+            assert entry["relevance_score"] >= 1.0

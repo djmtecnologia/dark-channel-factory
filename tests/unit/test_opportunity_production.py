@@ -151,6 +151,7 @@ def make_producer(store, cfg, *, render_outcome=True, script_cap=0,
             "download_url": (f"https://videos.pexels.com/video-files/"
                              f"{base}-{i}/clip.mp4"),
             "license": "pexels_license",
+            "tags_text": query,
             "license_url": "https://www.pexels.com/license/",
             "author": "Fixture", "attribution_required": False,
             "width": 1920, "height": 1080,
@@ -347,8 +348,10 @@ def test_affiliate_configured_injects_link_qr_and_disclosure(tmp_path):
     assert result["affiliate_url_present"] is True
     assert "https://example.invalid/produto" in result["description"]
     assert "Affiliate disclosure" in result["description"]
-    assert result["pinned_comment"].endswith(
-        "https://example.invalid/produto")
+    assert "affiliate link" in result["pinned_comment"]
+    assert "commission" in result["pinned_comment"]
+    assert "https://example.invalid/produto" in \
+        result["pinned_comment"]
     assert result["qr"]["status"] == "generated"
     assert qr_calls == ["https://example.invalid/produto"]
     [job] = jobs(store)
@@ -504,7 +507,7 @@ def test_cli_dry_run_and_job_only_with_output_file(tmp_path, monkeypatch):
                 "page_url": f"https://www.pexels.com/video/{base}-{i}/",
                 "download_url": (f"https://videos.pexels.com/"
                                  f"video-files/{base}-{i}/clip.mp4"),
-                "license": "pexels_license",
+                "license": "pexels_license", "tags_text": query,
                 "license_url": "https://www.pexels.com/license/",
                 "author": "Fixture", "attribution_required": False,
                 "width": 1920, "height": 1080,

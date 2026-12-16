@@ -40,6 +40,22 @@ RHYTHM_MAX_SHOT_SECONDS = 10.0
 PHOTO_MAX_RATIO = 0.20
 GRAPHIC_EVERY_SECONDS = 35.0
 WORDS_PER_SECOND = 3.15
+# Piso de relevância (auditoria prova 60s 2026-12-16): plano com
+# relevance_score 0 é cena genérica sem relação com a narração;
+# nunca entra silencioso — rebusca ou gráfico local/recusa.
+MIN_RELEVANCE_SCORE = 1.0
+GRAPHIC_MAX_RATIO = 0.25
+
+
+def graphic_fallback_budget(total_shots: int,
+                            planned_graphics: int) -> int:
+    """Fallbacks gráficos permitidos sem passar de 25% do total.
+
+    Gráficos planejados (card a cada ~35s) já contam no teto:
+    somar teto de fallback por cima viraria vídeo ~43% gráfico.
+    """
+    return max(0, int(total_shots * GRAPHIC_MAX_RATIO)
+               - int(planned_graphics))
 
 # As 7 maneiras do manual de custo (tema make_money/cost). Cada uma:
 # título, passo a passo, exemplo, custo, erro a evitar, query visual.
@@ -561,7 +577,13 @@ def select_shot_candidates(
             0 if c.get("asset_type") == "video" else 1,
             -int(c.get("width") or 0)))
         chosen = None
+        best_relevance = max(
+            (candidate_relevance(c, shot) for c in pool),
+            default=None)
         for candidate in pool:
+            if candidate_relevance(candidate, shot) < \
+                    MIN_RELEVANCE_SCORE:
+                continue
             key = (f"{candidate.get('source')}:"
                    f"{candidate.get('source_asset_id')}")
             sha = candidate.get("sha256")
@@ -579,7 +601,17 @@ def select_shot_candidates(
                 continue
             chosen = candidate
             break
-        if chosen is None:
+        if chosen is None and pool:
+            # Sem candidato relevante/único/aprovado: gráfico local
+            # declarado, nunca cena genérica silenciosa.
+            shot["kind"] = "graphic"
+            shot["relevance_fallback_graphic"] = True
+            shot["relevance_score"] = best_relevance
+            shot["fallback_reason"] = (
+                "sem candidato licenciado com relevância >= "
+                f"{MIN_RELEVANCE_SCORE:.0f} p/ a narração; "
+                "gráfico local no lugar de cena genérica")
+        elif chosen is None:
             missing.append(
                 f"plano {shot.get('index')} ({shot.get('beat')}): "
                 "sem candidato licenciado único aprovado")
