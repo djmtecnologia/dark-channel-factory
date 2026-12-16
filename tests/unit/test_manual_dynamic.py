@@ -239,3 +239,19 @@ def test_local_thumbnail_bold_no_overlap_legible(tmp_path):
         assert variant["legibility"]["pass"] is True
         data = (tmp_path / f"variante_{letter}.jpg").read_bytes()
         assert thumbnail_legibility(data)["pass"] is True
+
+
+def test_graphic_subtitle_honors_profile_language():
+    from cloud_hub.manual_dynamic import graphic_subtitle
+    # Review PR #31: language_code era ignorado; perfil PT/DE/ES/FR
+    # recebia card em inglês (vazamento inverso ao da prova).
+    assert "PASSO A PASSO" in graphic_subtitle(
+        {"beat": "way_1"}, "pt-BR")
+    assert graphic_subtitle({"beat": "checklist"}, "de-DE") == \
+        "HEUTE ANWENDEN"
+    assert "PASO A PASO" in graphic_subtitle(
+        {"beat": "way_2"}, "es-ES")
+    assert "STEP BY STEP" in graphic_subtitle(
+        {"beat": "way_1"}, "en-US")
+    assert "STEP BY STEP" in graphic_subtitle(
+        {"beat": "way_1"}, "xx-XX")

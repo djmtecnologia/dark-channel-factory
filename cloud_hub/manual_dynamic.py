@@ -265,7 +265,8 @@ def validate_manual_script(script: Any, *,
             reasons.append(f"{scene.get('section')}: link/HTML")
         on_screen = str(scene.get("on_screen_text") or "")
         if re.search(r"(?i)\b(plano|passo a passo|exemplo|custo|"
-                     r"erro a evitar|aplic[aá]vel)\b", on_screen):
+                     r"erro a evitar|aplic[aá]vel|verifica[cç][aã]o|"
+                     r"maneira|hoje|lista de)\b", on_screen):
             reasons.append(
                 f"{scene.get('section')}: texto na tela fora do "
                 "idioma do perfil/rótulo interno")
@@ -390,13 +391,36 @@ def graphic_subtitle(shot: Dict[str, Any],
     """Subtítulo do card gráfico no idioma do perfil, sem rótulo
     interno (prova vazou 'plano 7 - passo a passo...' em PT)."""
     beat = str(shot.get("beat") or "")
-    if beat == "checklist":
-        return "APPLY IT TODAY"
-    if beat == "hook":
-        return "THE PRACTICAL MANUAL"
-    if beat == "cta_affiliate":
-        return "WHICH WAY FIRST?"
-    return "STEP BY STEP \u00b7 EXAMPLE \u00b7 COST \u00b7 MISTAKE TO AVOID"
+    lang = str(language_code or "en")[:2].lower()
+    texts = {
+        "en": {"checklist": "APPLY IT TODAY",
+               "hook": "THE PRACTICAL MANUAL",
+               "cta_affiliate": "WHICH WAY FIRST?",
+               "way": "STEP BY STEP \u00b7 EXAMPLE \u00b7 COST "
+                      "\u00b7 MISTAKE TO AVOID"},
+        "pt": {"checklist": "APLIQUE HOJE",
+               "hook": "O MANUAL PR\u00c1TICO",
+               "cta_affiliate": "QUAL MANEIRA PRIMEIRO?",
+               "way": "PASSO A PASSO \u00b7 EXEMPLO \u00b7 CUSTO "
+                      "\u00b7 ERRO A EVITAR"},
+        "es": {"checklist": "APL\u00cdCALO HOY",
+               "hook": "EL MANUAL PR\u00c1CTICO",
+               "cta_affiliate": "\u00bfQU\u00c9 MANERA PRIMERO?",
+               "way": "PASO A PASO \u00b7 EJEMPLO \u00b7 COSTO "
+                      "\u00b7 ERROR A EVITAR"},
+        "de": {"checklist": "HEUTE ANWENDEN",
+               "hook": "DAS PRAKTISCHE HANDBUCH",
+               "cta_affiliate": "WELCHER WEG ZUERST?",
+               "way": "SCHRITT F\u00dcR SCHRITT \u00b7 BEISPIEL "
+                      "\u00b7 KOSTEN \u00b7 FEHLER VERMEIDEN"},
+        "fr": {"checklist": "APPLIQUEZ AUJOURD'HUI",
+               "hook": "LE MANUEL PRATIQUE",
+               "cta_affiliate": "QUELLE MANI\u00c8RE D'ABORD ?",
+               "way": "\u00c9TAPE PAR \u00c9TAPE \u00b7 EXEMPLE "
+                      "\u00b7 CO\u00dbT \u00b7 ERREUR \u00c0 \u00c9VITER"},
+    }
+    table = texts.get(lang, texts["en"])
+    return table.get(beat, table["way"])
 
 
 

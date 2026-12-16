@@ -2315,7 +2315,8 @@ class OpportunityProduction:
         return materialized
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
-    def _materialize_dynamic_shots(self, opp, shots, production_dir):
+    def _materialize_dynamic_shots(self, opp, shots, production_dir,
+                                   language_code="en-US"):
         """80-100 planos únicos licenciados + gráficos locais.
 
         Busca em lote por batida (1 busca/batida/fonte até encher),
@@ -2445,7 +2446,7 @@ class OpportunityProduction:
                 # reusar card antigo com texto fora do idioma.
                 path.write_bytes(render_graphic_card(
                     str(shot.get("on_screen_text") or "7 WAYS"),
-                    graphic_subtitle(shot), seed=index))
+                    graphic_subtitle(shot, language_code), seed=index))
                 sha = _sha256_file(path)
                 asset = {"source": "local_graphic",
                          "source_asset_id": f"graphic-{index}",
@@ -3145,7 +3146,7 @@ class OpportunityProduction:
                 f"{len(shots)} planos dinâmicos p/ Derik aprovar "
                 "o ritmo antes do render cheio; upload DESLIGADO")
         materialized = self._materialize_dynamic_shots(
-            opp, shots, production_dir)
+            opp, shots, production_dir, language_code)
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
             allow_paid=not proof_seconds)
