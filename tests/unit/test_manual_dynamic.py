@@ -628,8 +628,9 @@ def test_vetting_rejecting_all_does_not_block_proof_alone(tmp_path):
     rescue = result["dynamic"]["rescue"]
     assert rescue["research_calls"] > 0 or \
         rescue["vetting_relaxed_beats"]
-    assert result["dynamic"]["vision_vetting"]["status"] in (
-        "partial", "ok")
+    # Vetagem reprovando tudo / resgate sem vetagem nunca consta
+    # como vetagem ok (review PR #37).
+    assert result["dynamic"]["vision_vetting"]["status"] == "partial"
     assert any("vetagem visual batida" in line
                and "aprovado" in line for line in lines)
 

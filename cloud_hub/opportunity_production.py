@@ -2759,6 +2759,15 @@ class OpportunityProduction:
                                     []).append(key)
                 candidates_by_beat[beat] = pool
             if rescue["research_calls"]:
+                if rescue.get("research_unvetted_ids"):
+                    # Candidato de resgate NAO foi vetado: nao pode
+                    # constar como vetagem ok/aprovada (review #37).
+                    vetting["status"] = "partial"
+                    vetting.setdefault("errors", []).append(
+                        "candidatos de rebusca sem vetagem visual: "
+                        + ", ".join(
+                            rescue["research_unvetted_ids"][:10])
+                        + " (selecao por relevancia/licenca)")
                 selected, missing = _select(
                     vetting.get("approved_ids"))
         # 2) Vetagem que reprova quase tudo de uma batida nao
