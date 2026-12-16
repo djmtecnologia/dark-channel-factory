@@ -549,3 +549,31 @@ def test_p020_vetting_default_on_and_thumbnail_v4_no_fictional():
     assert "STOP WASTING $$$" in prompts["A"]
     assert "45.20" not in joined and "32.45" not in joined
     assert "NO prices" in joined
+
+
+def test_review_p020_audit_multilingual_and_unique_ways():
+    from cloud_hub.manual_dynamic import audit_manual_script
+    script = build_manual_script(
+        title="7 Ways to Make Money With AI Without Burning Money "
+              "on Tools", brief={}, affiliate_configured=True)
+    # Roteiro em PT: marcadores localizados contam.
+    for scene in script["scenes"]:
+        if str(scene.get("section", "")).startswith("way_"):
+            scene["narration"] = ("Passo a passo: defina a tarefa. "
+                                  "Exemplo hipotético simples. "
+                                  "Custo: zero no plano gratuito. "
+                                  "Erro a evitar: comprar antes.")
+    audit = audit_manual_script(
+        script, title=script["title"], affiliate_configured=True,
+        script_info={"source": "template_manual7"})
+    assert all(w["has_steps"] and w["has_example"]
+               and w["has_cost"] and w["has_mistake"]
+               for w in audit["ways"])
+    # Maneiras duplicadas nao passam como 7 maneiras.
+    for scene in script["scenes"]:
+        if str(scene.get("section", "")).startswith("way_"):
+            scene["way_number"] = 1
+    dup = audit_manual_script(
+        script, title=script["title"], affiliate_configured=True,
+        script_info={"source": "template_manual7"})
+    assert dup["ok"] is False

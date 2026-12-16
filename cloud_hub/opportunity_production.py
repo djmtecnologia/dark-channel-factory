@@ -2400,6 +2400,7 @@ class OpportunityProduction:
         from PIL import Image, ImageDraw
         picks = [c for c in candidates
                  if c.get("preview_url")
+                 and not blocked_candidate_reason(c)
                  and self._asset_url_allowed(
                      str(c.get("preview_url")))][:12]
         if not picks:

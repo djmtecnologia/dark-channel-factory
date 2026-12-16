@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 MANUAL_FORMAT = "manual_7_ways_v1"
@@ -503,21 +504,31 @@ def audit_manual_script(script: Dict[str, Any], *, title: str,
         section = str(scene.get("section") or "")
         if not section.startswith("way_"):
             continue
-        low = str(scene.get("narration") or "").lower()
+        low = "".join(c for c in unicodedata.normalize(
+            "NFKD", str(scene.get("narration") or "").lower())
+            if not unicodedata.combining(c))
+        def _has(*words):
+            return any(w in low for w in words)
         ways.append({
             "section": section,
             "way_number": scene.get("way_number"),
-            "has_steps": "step" in low,
-            "has_example": "example" in low,
-            "has_cost": "cost" in low,
-            "has_mistake": "mistake" in low,
+            "has_steps": _has("step", "passo", "schritt", "paso",
+                              "etape"),
+            "has_example": _has("example", "exemplo", "beispiel",
+                                "ejemplo", "exemple"),
+            "has_cost": _has("cost", "custo", "kosten", "costo",
+                             "cout", "preco", "precio", "preis",
+                             "prix"),
+            "has_mistake": _has("mistake", "erro", "fehler",
+                                "error", "erreur"),
             "words": _words(str(scene.get("narration") or ""))})
     words = sum(_words(str(sc.get("narration") or ""))
                 for sc in script.get("scenes") or [])
     title_low = (title or "").lower()
     source = str(info.get("source") or script.get("source") or "")
     return {
-        "ok": not reasons and len(ways) == 7 and all(
+        "ok": not reasons and len(ways) == 7 and {
+            w["way_number"] for w in ways} == set(range(1, 8)) and all(
             w["has_steps"] and w["has_example"] and w["has_cost"]
             and w["has_mistake"] for w in ways),
         "reasons": reasons,
