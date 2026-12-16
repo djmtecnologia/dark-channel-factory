@@ -3392,9 +3392,9 @@ def render_video(job_data):
             return "FAILED_QC"
         print(f"✅ [QUALITY GATE] {gate_reason}")
         _v_dur, _a_dur = probe_stream_durations(final_video_path)
-        _sync_ok, _sync_reason = sync_gate(
-            _v_dur if _v_dur is not None else total_audio_sec,
-            _a_dur if _a_dur is not None else total_audio_sec)
+        # Probe falhou = duracao desconhecida reprova; nunca
+        # comparar o audio consigo mesmo (review PR #35).
+        _sync_ok, _sync_reason = sync_gate(_v_dur, _a_dur)
         if isinstance(job_data.get("_pilot_result"), dict):
             job_data["_pilot_result"]["sync_gate"] = _sync_reason
             job_data["_pilot_result"]["video_seconds"] = _v_dur

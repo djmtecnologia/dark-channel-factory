@@ -282,3 +282,17 @@ def test_audit_sync_gate_rejects_mute_tail():
     assert desktop_node.sync_gate(59.4, 59.2)[0] is True
     assert desktop_node.sync_gate(None, 59.2)[0] is False
     assert desktop_node.sync_gate(59.2, 0)[0] is False
+
+
+def test_sync_gate_probe_failure_never_self_compares():
+    # Review PR #35: probe falhou nao pode virar sync ok comparando
+    # total_audio_sec consigo mesmo no call site.
+    assert desktop_node.sync_gate(None, None)[0] is False
+    import inspect
+    src = inspect.getsource(desktop_node.render_video) \
+        if hasattr(desktop_node, "render_video") else ""
+    if not src:
+        import pathlib
+        src = pathlib.Path(desktop_node.__file__).read_text(
+            encoding="utf-8", errors="ignore")
+    assert "sync_gate(_v_dur, _a_dur)" in src
