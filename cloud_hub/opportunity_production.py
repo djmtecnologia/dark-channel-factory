@@ -3737,7 +3737,8 @@ class OpportunityProduction:
 
 
     def _enforce_long_vetting_gate(self, production_dir,
-                                   materialized, warnings):
+                                   materialized, warnings,
+                                   now=None):
         """P0.22 fail-closed: producao longa so com vetagem ok.
 
         skipped/desligada/teto 0/parcial/falha/sem evidencia
@@ -3755,14 +3756,24 @@ class OpportunityProduction:
             str(m.get("downloaded_sha256") or
                 (m.get("selected_asset") or {}).get("sha256") or "")
             for m in licensed} - {""})
-        evidence_ids = {
-            str(e.get("candidate_id"))
+        # Evidencia vale p/ a batida em que foi vetada: aprovado
+        # p/ way_1 nao prova correspondencia em way_3. Decisao,
+        # descricao, modelo e SHA256 sao revalidados no gate
+        # (defesa em profundidade contra cache/registro adulterado).
+        evidence_keys = {
+            (str(e.get("beat")), str(e.get("candidate_id")))
             for e in vetting.get("candidate_evidence") or []
-            if isinstance(e, dict)}
+            if isinstance(e, dict)
+            and str(e.get("decision") or "").upper() == "APPROVE"
+            and str(e.get("description") or "").strip()
+            and str(e.get("model") or "").strip()
+            and re.fullmatch(r"[0-9a-f]{64}", str(
+                e.get("image_sha256_sent") or ""))}
         unevidenced = [m for m in licensed
-                       if f"{(m.get('selected_asset') or {}).get('source')}"
-                       f":{(m.get('selected_asset') or {}).get('source_asset_id')}"
-                       not in evidence_ids]
+                       if (str(m.get("beat")),
+                           f"{(m.get('selected_asset') or {}).get('source')}"
+                           f":{(m.get('selected_asset') or {}).get('source_asset_id')}")
+                       not in evidence_keys]
         problems = []
         if vetting.get("status") != "ok":
             problems.append(
@@ -3782,6 +3793,13 @@ class OpportunityProduction:
             | {str(m.get("beat")) for m in unevidenced}
             | (set(vetting.get("beats") or [])
                if vetting.get("status") == "skipped" else set()))
+        if vetting.get("status") != "ok" and not problem_beats:
+            # Parcial sem batida nomeada (ex.: aprovado nao
+            # selecionado sem evidencia) nao dispensa com
+            # waived_beats vazio: override cobre todas.
+            problem_beats = sorted(
+                set(vetting.get("beats") or [])
+                | {str(m.get("beat")) for m in licensed})
         override_path = Path(os.getenv(
             "OPP_VETTING_OVERRIDE_FILE", "").strip()
             or production_dir / "vetting-override.json")
@@ -3803,19 +3821,41 @@ class OpportunityProduction:
             if not str(record.get("reason") or "").strip():
                 reasons.append("override sem reason")
             try:
-                datetime.fromisoformat(str(
+                authorized_at = datetime.fromisoformat(str(
                     record.get("authorized_at") or "").replace(
                         "Z", "+00:00"))
+                if authorized_at.tzinfo is None:
+                    authorized_at = authorized_at.replace(
+                        tzinfo=timezone.utc)
+                reference = _aware(now) or datetime.now(
+                    timezone.utc)
+                if authorized_at > reference + timedelta(hours=1):
+                    reasons.append(
+                        "override com authorized_at no futuro")
+                elif authorized_at < reference - timedelta(days=30):
+                    reasons.append(
+                        "override expirado (authorized_at há mais "
+                        "de 30 dias; revise de novo)")
             except ValueError:
                 reasons.append("override sem authorized_at ISO válido")
+            if not isinstance(record.get("waived_beats"), list):
+                reasons.append("override waived_beats não é lista")
             waived = {str(b) for b in
-                      record.get("waived_beats") or []}
+                      record.get("waived_beats") or []
+                      if isinstance(b, str)}
             if not set(problem_beats) <= waived:
                 reasons.append(
                     "override não cobre as batidas: " + ", ".join(
                         sorted(set(problem_beats) - waived)))
+            if not isinstance(record.get("asset_hashes"), list):
+                reasons.append("override asset_hashes não é lista")
             hashes = {str(h) for h in
-                      record.get("asset_hashes") or []}
+                      record.get("asset_hashes") or []
+                      if isinstance(h, str)}
+            if licensed and not asset_hashes:
+                reasons.append(
+                    "ativos licenciados sem hash p/ o override "
+                    "cobrir; recusa honesta")
             if not set(asset_hashes) <= hashes:
                 reasons.append(
                     "override não cobre os hashes dos ativos "

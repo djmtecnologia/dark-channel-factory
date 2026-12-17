@@ -239,3 +239,55 @@ def test_provider_prompt_and_evidence(tmp_path, monkeypatch):
         lambda beat, pool: out, max_calls=6)
     assert vet["status"] == "ok"
     assert vet["candidate_evidence"][0]["candidate_id"] == "pexels:abc"
+
+
+def test_evidence_from_other_beat_blocks_long(tmp_path):
+    # Review #39: aprovado/evidenciado p/ way_1 nao prova
+    # correspondencia do mesmo candidato selecionado em outra
+    # batida; gate exige (beat, candidate_id).
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer._dynamic_info = {"vision_vetting": {
+        "status": "ok", "not_vetted_beats": [],
+        "beats": ["way_3"],
+        "candidate_evidence": [{
+            "candidate_id": "pexels:abc", "beat": "way_1",
+            "decision": "APPROVE", "description": "scene",
+            "model": "llava",
+            "image_sha256_sent": "a" * 64}]}}
+    materialized = [{"kind": "licensed", "beat": "way_3",
+                     "downloaded_sha256": "b" * 64,
+                     "selected_asset": {
+                         "source": "pexels",
+                         "source_asset_id": "abc"}}]
+    with pytest.raises(OpportunityBlocked, match="fail-closed"):
+        producer._enforce_long_vetting_gate(
+            tmp_path, materialized, [])
+
+
+def test_override_future_expired_or_malformed_blocks(tmp_path):
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer._vision_provider = None
+    producer.pconfig.dynamic_vision_vetting_enabled = False
+    with pytest.raises(OpportunityBlocked) as excinfo:
+        producer.produce(rank=1, now=NOW)
+    diag = excinfo.value.diagnostic
+    base = {"authorized_by": "Derik",
+            "waived_beats": diag["problem_beats"],
+            "reason": "revisao manual",
+            "asset_hashes": diag["asset_hashes"]}
+    for bad in ({"authorized_at": "2999-01-01T00:00:00+00:00"},
+                {"authorized_at": "2020-01-01T00:00:00+00:00"},
+                {"authorized_at": "2026-12-17T13:00:00-03:00",
+                 "waived_beats": "hook",
+                 "asset_hashes": "abc"}):
+        with open(diag["override_path"], "w",
+                  encoding="utf-8") as fh:
+            json.dump({**base, **bad}, fh)
+        producer2, calls2 = make_producer(store, cfg)
+        producer2._vision_provider = None
+        producer2.pconfig.dynamic_vision_vetting_enabled = False
+        with pytest.raises(OpportunityBlocked, match="fail-closed"):
+            producer2.produce(rank=1, now=NOW)
+        assert calls2["render"] == []
