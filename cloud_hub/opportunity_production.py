@@ -2480,7 +2480,10 @@ class OpportunityProduction:
             self.pconfig.ollama_base_url,
             self.pconfig.dynamic_vision_model,
             self.pconfig.dynamic_vision_timeout,
-            num_predict=640,
+            # 12 avaliacoes x (descricao+correspondencia+chaves)
+            # estouravam 640 tokens e truncavam o JSON (minutos
+            # jogados fora); escala com o nº de candidatos.
+            num_predict=min(1024, 128 + 80 * len(picks)),
             progress=self._emit)
         try:
             parsed = client.generate(

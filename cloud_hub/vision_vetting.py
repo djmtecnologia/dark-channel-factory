@@ -83,9 +83,9 @@ def contact_sheet_schema() -> Dict[str, Any]:
                     "properties": {
                         "index": {"type": "integer"},
                         "description": {"type": "string",
-                                        "maxLength": 100},
+                                        "maxLength": 80},
                         "correspondence": {"type": "string",
-                                           "maxLength": 100},
+                                           "maxLength": 80},
                         "relevance_score": {"type": "number",
                                             "minimum": 0,
                                             "maximum": 100},
@@ -163,10 +163,15 @@ class OllamaVisionClient:
                  progress: Optional[Callable[[str], None]] = None):
         self.base_url = str(base_url or "http://localhost:11434").rstrip("/")
         self.model = model or "llava"
-        self.timeout = int(timeout) if timeout else configured_timeout()
+        # Clamp tambem p/ valor explicito (CLI/chamador): timeout
+        # negativo/zero quebrava requests fora do VisionVettingError
+        # e max_side gigante anulava o ganho de performance.
+        self.timeout = (max(1, min(900, int(timeout))) if timeout
+                        else configured_timeout())
         self._http_post = http_post
         self._monotonic = monotonic
-        self.max_side = int(max_side) if max_side else configured_max_side()
+        self.max_side = (max(256, min(896, int(max_side))) if max_side
+                         else configured_max_side())
         self.num_predict = max(64, min(1024, int(num_predict)))
         if cache_dir is None:
             cache_dir = os.getenv("OPP_VETTING_CACHE_DIR",
@@ -214,6 +219,57 @@ class OllamaVisionClient:
     def _cache_path(self, key: str) -> Optional[Path]:
         return Path(self.cache_dir) / f"{key}.json" if self.cache_dir else None
 
+    @staticmethod
+    def _payload_matches_schema(parsed: Any,
+                                schema: Dict[str, Any]) -> bool:
+        """Estrutura minima do schema: cache/resposta fora disso
+        nunca vira aprovacao nem envenena o cache p/ sempre."""
+        if not isinstance(parsed, dict):
+            return False
+        props = schema.get("properties") or {}
+        for key in schema.get("required") or []:
+            if key not in parsed:
+                return False
+            kind = (props.get(key) or {}).get("type")
+            value = parsed[key]
+            if kind == "string" and not isinstance(value, str):
+                return False
+            if kind == "array" and not isinstance(value, list):
+                return False
+            if kind == "number" and (isinstance(value, bool)
+                                     or not isinstance(
+                                         value, (int, float))):
+                return False
+        evaluations = parsed.get("evaluations")
+        if "evaluations" in (schema.get("required") or []):
+            if not isinstance(evaluations, list) or not evaluations:
+                return False
+            for entry in evaluations:
+                if not isinstance(entry, dict):
+                    return False
+                if not isinstance(entry.get("index"), int) \
+                        or isinstance(entry.get("index"), bool) \
+                        or not str(entry.get("description")
+                                   or "").strip() \
+                        or not str(entry.get("correspondence")
+                                   or "").strip() \
+                        or isinstance(entry.get("relevance_score"),
+                                      bool) \
+                        or not isinstance(entry.get("relevance_score"),
+                                          (int, float)) \
+                        or str(entry.get("decision") or "").upper() \
+                        not in ("APPROVE", "REJECT"):
+                    return False
+        return True
+
+    @staticmethod
+    def _payload_sha(parsed: Dict[str, Any]) -> str:
+        body = {k: v for k, v in parsed.items()
+                if k != "_vetting_meta"}
+        return hashlib.sha256(json.dumps(
+            body, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
     def generate(self, prompt: str, image_bytes: bytes,
                  schema: Dict[str, Any],
                  cache_key_parts: str = "") -> Dict[str, Any]:
@@ -226,13 +282,17 @@ class OllamaVisionClient:
                 stage="image_encode", model=self.model,
                 cause=exc) from exc
         image_sha = hashlib.sha256(reduced).hexdigest()
+        prompt_sha = hashlib.sha256(prompt.encode()).hexdigest()
+        schema_sha = hashlib.sha256(json.dumps(
+            schema, sort_keys=True).encode()).hexdigest()
+        parts_sha = hashlib.sha256(
+            cache_key_parts.encode()).hexdigest()
         cache_key = hashlib.sha256(json.dumps({
             "image_sha256": image_sha, "model": self.model,
-            "prompt_sha256": hashlib.sha256(
-                prompt.encode()).hexdigest(),
-            "schema_sha256": hashlib.sha256(json.dumps(
-                schema, sort_keys=True).encode()).hexdigest(),
-            "parts": cache_key_parts}, sort_keys=True).encode()
+            "base_url": self.base_url,
+            "prompt_sha256": prompt_sha,
+            "schema_sha256": schema_sha,
+            "parts_sha256": parts_sha}, sort_keys=True).encode()
             ).hexdigest()
         cache_path = self._cache_path(cache_key)
         if cache_path is not None and cache_path.is_file():
@@ -240,8 +300,20 @@ class OllamaVisionClient:
                 cached = json.loads(cache_path.read_text(
                     encoding="utf-8"))
                 meta = cached.get("_vetting_meta") or {}
+                # Hit so com integridade completa: mesma imagem/
+                # modelo/prompt/schema/intencao, payload integro
+                # (hash confere) e estrutura do schema valida.
+                # Qualquer desvio = cache ignorado e rechama;
+                # cache adulterado/ilegivel nunca aprova.
                 if meta.get("image_sha256_sent") == image_sha \
-                        and meta.get("model") == self.model:
+                        and meta.get("model") == self.model \
+                        and meta.get("prompt_sha256") == prompt_sha \
+                        and meta.get("schema_sha256") == schema_sha \
+                        and meta.get("parts_sha256") == parts_sha \
+                        and meta.get("payload_sha256") \
+                        == self._payload_sha(cached) \
+                        and self._payload_matches_schema(
+                            cached, schema):
                     meta.update(cache_hit=True, http_calls=0,
                                 duration_seconds=0.0)
                     cached["_vetting_meta"] = meta
@@ -266,12 +338,14 @@ class OllamaVisionClient:
         heartbeat.start()
         try:
             return self._generate_uncached(
-                prompt, reduced, schema, started, cache_path)
+                prompt, reduced, schema, started, cache_path,
+                prompt_sha, schema_sha, parts_sha)
         finally:
             stop_heartbeat.set()
 
     def _generate_uncached(self, prompt, reduced, schema, started,
-                           cache_path) -> Dict[str, Any]:
+                           cache_path, prompt_sha="", schema_sha="",
+                           parts_sha="") -> Dict[str, Any]:
         modes = [("schema", schema), ("json", "json"), ("text", None)]
         last_error = ""
         http_calls = 0
@@ -317,18 +391,33 @@ class OllamaVisionClient:
                     # devolvida por candidato (P0.22).
                     "pixels_sent": True, "cache_hit": False,
                     "max_side": self.max_side,
+                    "prompt_sha256": prompt_sha,
+                    "schema_sha256": schema_sha,
+                    "parts_sha256": parts_sha,
+                    "payload_sha256": self._payload_sha(parsed),
                     "semantic_proof": "model_response_only"}
-                if cache_path is not None:
+                # So cacheia resposta estruturalmente valida:
+                # formato antigo/invalido cacheado bloquearia a
+                # vetagem p/ sempre via hit (envenenamento).
+                if cache_path is not None and \
+                        self._payload_matches_schema(parsed, schema):
+                    tmp = None
                     try:
                         cache_path.parent.mkdir(parents=True,
                                                 exist_ok=True)
-                        tmp = cache_path.with_suffix(".tmp")
+                        tmp = cache_path.with_name(
+                            f".{cache_path.stem}.{os.getpid()}."
+                            f"{threading.get_ident()}.tmp")
                         tmp.write_text(json.dumps(
                             parsed, ensure_ascii=False),
                             encoding="utf-8")
                         tmp.replace(cache_path)
                     except Exception:
-                        pass
+                        if tmp is not None:
+                            try:
+                                tmp.unlink(missing_ok=True)
+                            except Exception:
+                                pass
                 self._emit(
                     f"vetagem visual concluida em {duration:.0f}s")
                 return parsed
@@ -417,7 +506,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     client = OllamaVisionClient(
         args.base_url, args.model, args.timeout,
-        max_side=args.max_side, num_predict=256,
+        max_side=args.max_side, num_predict=320,
         cache_dir="" if args.no_cache else None,
         progress=lambda m: print(m, flush=True))
     print(f"teste isolado llava: timeout {client.timeout}s, "

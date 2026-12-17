@@ -169,3 +169,70 @@ def test_timeout_diagnostic_next_step(tmp_path, monkeypatch):
         assert exc.kind == "timeout"
         assert "OPP_VISION_MAX_SIDE" in exc.diagnostic["next_step"]
         assert "NOT_VETTED" in exc.diagnostic["next_step"]
+
+def _ok_single():
+    return {"description": "person", "correspondence": "ok",
+            "incompatible_elements": [], "relevance_score": 80,
+            "decision": "APPROVE", "justification": "ok"}
+
+def test_client_clamps_timeout_and_max_side():
+    c = OllamaVisionClient("http://x", "llava", 99999, max_side=99999)
+    assert c.timeout == 900 and c.max_side == 896
+    c = OllamaVisionClient("http://x", "llava", -5, max_side=10)
+    assert c.timeout == 1 and c.max_side == 256
+
+def test_tampered_cache_rechama(tmp_path):
+    calls = []
+    def post(url, payload, timeout):
+        calls.append(1)
+        return 200, {"response": json.dumps(_ok_single())}
+    cache = tmp_path / "cache"
+    client = OllamaVisionClient("http://x", "llava", 10,
+                                http_post=post, cache_dir=str(cache))
+    vet_single_image(_img(tmp_path), "report", "report", client)
+    # Adultera a decisao/score no arquivo mantendo o meta.
+    for f in cache.glob("*.json"):
+        data = json.loads(f.read_text())
+        data["description"] = "forged approval"
+        f.write_text(json.dumps(data))
+    out = vet_single_image(_img(tmp_path), "report", "report", client)
+    assert len(calls) == 2 and out["meta"]["cache_hit"] is False
+    assert out["description"] == "person"
+
+def test_invalid_response_not_cached(tmp_path):
+    calls = []
+    def post(url, payload, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            return 200, {"response": '{"approved": [1]}'}
+        return 200, {"response": json.dumps(_ok_single())}
+    client = OllamaVisionClient("http://x", "llava", 10,
+                                http_post=post,
+                                cache_dir=str(tmp_path / "cache"))
+    try:
+        vet_single_image(_img(tmp_path), "report", "report", client)
+        assert False
+    except VisionVettingError:
+        pass
+    out = vet_single_image(_img(tmp_path), "report", "report", client)
+    assert len(calls) == 2 and out["decision"] == "APPROVE"
+
+def test_cache_other_intent_misses(tmp_path):
+    calls = []
+    def post(url, payload, timeout):
+        calls.append(1)
+        return 200, {"response": json.dumps(_ok_single())}
+    client = OllamaVisionClient("http://x", "llava", 10,
+                                http_post=post,
+                                cache_dir=str(tmp_path / "cache"))
+    vet_single_image(_img(tmp_path), "report", "report", client)
+    vet_single_image(_img(tmp_path), "other", "other intent", client)
+    assert len(calls) == 2
+
+def test_cache_hit_http_calls_zero_in_report():
+    vet = contact_sheet_vetting(
+        {"hook": [{"source": "p"}]},
+        lambda beat, pool: {"approved_ids": [],
+                            "meta": {"http_calls": 0}},
+        max_calls=6)
+    assert vet["http_calls_used"] == 0
