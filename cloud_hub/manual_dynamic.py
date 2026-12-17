@@ -130,6 +130,48 @@ CHECKLIST = [
 ]
 
 
+# P0.22 (auditoria ChatGPT): prompt da folha era generico de
+# "custos" p/ todas as batidas. Intencao narrativa especifica de
+# cada maneira; a vetagem julga correspondencia com ISTO.
+BEAT_VISUAL_INTENT = {
+    "hook": ("person realizing monthly AI tool subscriptions cost "
+             "money without finished results; invoices, credit "
+             "card statement, calculator, worried review of bills"),
+    "way_1": ("defining one concrete job before buying tools: "
+              "writing the task, planning a weekly report, task "
+              "definition on screen or paper, finished-output "
+              "example"),
+    "way_2": ("smallest working stack: one assistant, organized "
+              "files and notes, minimal workspace, one tool used "
+              "well instead of many overlapping apps"),
+    "way_3": ("pricing real usage: credits, seat limits, renewal "
+              "price, billing page, calculator and budget review"),
+    "way_4": ("automating a process that already works by hand: "
+              "workflow builder, automation flowchart on screen, "
+              "manual steps becoming a pipeline with human review"),
+    "way_5": ("capping an experiment: calendar deadline, spending "
+              "cap, judgment date marked, planning the test period"),
+    "way_6": ("cost per finished result: spreadsheet dividing "
+              "subscriptions plus hours by finished outputs, "
+              "numbers analysis on laptop"),
+    "way_7": ("cancelling subscriptions that did not earn their "
+              "place: reviewing monthly invoice, closing unused "
+              "plans, tidy desk after cancelling"),
+    "checklist": ("applying a checklist today: marking checklist "
+                  "items, whiteboard plan, organized next steps"),
+    "cta_affiliate": ("deciding which way to run first: writing "
+                      "the decision, comparing options on laptop, "
+                      "bringing cost per finished result"),
+}
+
+
+def beat_visual_intent(beat: str) -> str:
+    return BEAT_VISUAL_INTENT.get(
+        str(beat or ""),
+        "practical demonstration matching the narration of this "
+        "beat: real work on screen, documents, planning or results")
+
+
 def manual_title(brief: Dict[str, Any]) -> str:
     """Título manual a partir do tema/dor; nunca copia a referência."""
     theme = str((brief or {}).get("theme") or "")
@@ -393,7 +435,7 @@ def _tokens(text: Any) -> set:
 _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    "subscribing", "subscribed", "unsubscribe",
                    "greenscreen", "chroma", "watermark",
-                   "followers", "subscribenow", "glitch", "matrix"}
+                   "followers", "subscribenow"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -403,7 +445,26 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "facebook icon", "tiktok icon",
                     "programming code", "source code", "computer code",
                     "code screen", "coding screen", "matrix code",
-                    "digital code", "glitch effect", "data stream")
+                    "digital code", "glitch effect", "data stream",
+                    "green characters", "code lines",
+                    "hacker terminal", "terminal hacker",
+                    "hacker code", "matrix rain",
+                    "falling code", "code rain")
+# P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
+# (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
+# negativo lexical nao se resolve com mais palavra solta: veta so
+# com contexto visual inadequado junto.
+_CONTEXTUAL_BLOCK = {
+    "glitch": {"effect", "effects", "artifact", "artifacts",
+               "distortion", "screen", "code", "digital",
+               "static", "corrupted"},
+    "matrix": {"code", "characters", "green", "stream", "rain",
+               "digital", "falling"},
+    "terminal": {"hacker", "code", "command", "screen", "dark",
+                 "green", "programming"},
+    "hacker": {"terminal", "code", "dark", "hoodie", "screen",
+               "programming", "computer"},
+}
 
 
 def blocked_candidate_reason(candidate: Dict[str, Any]):
@@ -423,6 +484,9 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     for phrase in _BLOCKED_PHRASES:
         if f" {phrase} " in flat or phrase in text:
             return f"blocklist:{phrase}"
+    for token, context in _CONTEXTUAL_BLOCK.items():
+        if token in tokens and tokens & context:
+            return f"blocklist:{token}+contexto"
     return None
 
 
@@ -838,15 +902,35 @@ def contact_sheet_vetting(
     aprova em silêncio (batida sem vetagem fica fora do conjunto
     apenas se houve vetagem em alguma batida — chamador decide).
     """
+    beats_with_candidates = [str(b) for b, c in
+                             candidates_by_beat.items() if c]
     if vision_provider is None or max_calls <= 0:
+        # P0.22 fail-closed: desligada/teto 0 NAO e neutro — e
+        # NOT_VETTED em todas as batidas e bloqueia producao
+        # longa (prova curta continua permitida p/ revisao).
+        reason = ("vetagem visual desligada explicitamente"
+                  if vision_provider is None
+                  else "teto de vetagem 0")
         return {"status": "skipped", "calls_used": 0,
+                "http_calls_used": 0, "vetted_beats": 0,
+                "beats": beats_with_candidates,
+                "not_vetted_beats": list(beats_with_candidates),
+                "long_production_auto_approval_blocked": True,
                 "approved_ids": None,
-                "note": "vetagem visual desligada explicitamente "
-                        "ou teto 0; seleção por metadados/licença/"
-                        "dedup, sem validação semântica inventada",
+                "candidate_evidence": [],
+                "diagnostics": [{"beat": b, "status": "NOT_VETTED",
+                                 "kind": "skipped",
+                                 "detail": reason}
+                                for b in beats_with_candidates],
+                "errors": [f"{b}: NOT_VETTED {reason}"
+                           for b in beats_with_candidates],
+                "note": reason + "; seleção por metadados/licença/"
+                        "dedup, sem validação semântica inventada; "
+                        "produção longa bloqueada (fail-closed)",
                 "correspondence": []}
     approved: set = set()
     approved_by_beat: Dict[str, set] = {}
+    candidate_evidence: List[Dict[str, Any]] = []
     calls = 0
     http_calls = 0
     errors: List[str] = []
@@ -897,6 +981,44 @@ def contact_sheet_vetting(
             if isinstance(meta, dict) else 1
         vetted_beats += 1
         beat_ids = {str(i) for i in ids}
+        # P0.22: aprovado sem evidencia individual (descricao do
+        # que foi visto, modelo, SHA256 da imagem enviada, decisao)
+        # nao sustenta producao longa — parcial honesto + bloqueio,
+        # nunca aprovacao semantica inventada.
+        raw_evidence = result.get("evidence") \
+            if isinstance(result, dict) else None
+        evidenced = set()
+        for entry in raw_evidence or []:
+            if not isinstance(entry, dict):
+                continue
+            cid = str(entry.get("candidate_id") or "")
+            sha = str(entry.get("image_sha256_sent") or "")
+            if cid in beat_ids and \
+                    str(entry.get("decision") or "").upper() == \
+                    "APPROVE" and str(
+                        entry.get("description") or "").strip() and \
+                    str(entry.get("model") or "").strip() and \
+                    re.fullmatch(r"[0-9a-f]{64}", sha):
+                evidenced.add(cid)
+                candidate_evidence.append({
+                    "candidate_id": cid, "beat": str(beat),
+                    "intent": entry.get("intent")
+                    or beat_visual_intent(str(beat)),
+                    "model": entry.get("model"),
+                    "decision": "APPROVE",
+                    "description": str(
+                        entry.get("description"))[:300],
+                    "correspondence": str(
+                        entry.get("correspondence") or "")[:300],
+                    "relevance_score": entry.get("relevance_score"),
+                    "image_sha256_sent": sha,
+                    "preview_sha256": entry.get("preview_sha256")})
+        missing_evidence = sorted(beat_ids - evidenced)
+        if missing_evidence:
+            errors.append(
+                f"{beat}: aprovados sem evidência semântica "
+                "individual: " + ", ".join(missing_evidence[:10])
+                + " (produção longa bloqueada)")
         approved_by_beat[str(beat)] = beat_ids
         approved.update(beat_ids)
         if progress is not None:
@@ -905,15 +1027,20 @@ def contact_sheet_vetting(
                 f"{len(beat_ids)} aprovado(s), "
                 f"{max(0, len(candidates) - len(beat_ids))} "
                 "vetado(s)/nao aprovado(s)")
-    return {"status": "ok" if not errors else "partial",
+    status = ("ok" if not errors and not not_vetted_beats
+              and vetted_beats >= len(beats_with_candidates)
+              else "partial")
+    return {"status": status,
             "calls_used": calls, "http_calls_used": http_calls,
             "vetted_beats": vetted_beats,
+            "beats": beats_with_candidates,
             "not_vetted_beats": not_vetted_beats,
             "diagnostics": diagnostics,
-            # Falha de vetagem bloqueia aprovacao automatica da
-            # producao longa; revisao humana continua possivel.
-            "long_production_auto_approval_blocked": bool(
-                not_vetted_beats or errors),
+            "candidate_evidence": candidate_evidence,
+            # P0.22 fail-closed: qualquer coisa diferente de ok
+            # (skipped/parcial/falha/sem evidencia) bloqueia a
+            # producao longa; revisao humana auditavel a parte.
+            "long_production_auto_approval_blocked": status != "ok",
             "approved_ids": approved_by_beat if vetted_beats else None,
             "correspondence": [
                 {"beat": beat,

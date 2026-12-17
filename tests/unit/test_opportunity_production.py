@@ -30,6 +30,25 @@ MANUAL_TITLE = ("7 Ways to Make Money With AI Without Burning "
                 "Money on Tools")
 
 
+def evidenced_vision(beat, pool):
+    """Provider fixture com evidencia individual P0.22."""
+    return {"approved_ids": [
+                f"{c.get('source')}:{c.get('source_asset_id')}"
+                for c in pool],
+            "evidence": [{
+                "candidate_id": f"{c.get('source')}:"
+                                f"{c.get('source_asset_id')}",
+                "beat": beat, "intent": "fixture intent",
+                "model": "llava-fixture", "decision": "APPROVE",
+                "description": "fixture scene matching beat",
+                "correspondence": "matches narration",
+                "relevance_score": 90,
+                "image_sha256_sent": hashlib.sha256(
+                    f"sheet-{beat}".encode()).hexdigest(),
+                "preview_sha256": c.get("sha256")}
+                for c in pool]}
+
+
 @pytest.fixture(autouse=True)
 def _no_env(monkeypatch):
     monkeypatch.delenv("OPP_AFFILIATE_JSON", raising=False)
@@ -165,9 +184,7 @@ def make_producer(store, cfg, *, render_outcome=True, script_cap=0,
             script_llm_max_calls=script_cap,
             dynamic_vision_max_calls=12,
             time_budget_seconds=budget),
-        vision_provider=lambda beat, pool: {"approved_ids": [
-            f"{c.get('source')}:{c.get('source_asset_id')}"
-            for c in pool]},
+        vision_provider=evidenced_vision,
         script_provider=script_provider, download_transport=download,
         render_fn=render, qr_writer=qr_writer,
         monotonic=monotonic or __import__("time").monotonic)
@@ -535,6 +552,12 @@ def test_cli_dry_run_and_job_only_with_output_file(tmp_path, monkeypatch):
             yield f"clip:{self._url}".encode()
     monkeypatch.setattr("requests.get",
                         lambda url, **kw: FakeResp(url))
+    # P0.22 fail-closed: job longo exige vetagem ok com evidencia;
+    # fixture injeta provider evidenciado (sem Ollama real).
+    monkeypatch.setattr(
+        "cloud_hub.opportunity_production.OpportunityProduction"
+        "._ollama_contact_sheet_vetting",
+        lambda self, beat, pool: evidenced_vision(beat, pool))
     store, cfg, package_dir = seed_opportunity(
         tmp_path, download=False, package_assets=True)
     db_url = f"sqlite:///{tmp_path}/opp.db"

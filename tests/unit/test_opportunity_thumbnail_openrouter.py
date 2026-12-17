@@ -29,6 +29,25 @@ from test_opportunity_production import NOW, seed_opportunity
 MAKE_URL = "https://www.make.com/en/register?pc=derikmoretti"
 
 
+def evidenced_vision(beat, pool):
+    """Provider fixture com evidencia individual P0.22."""
+    return {"approved_ids": [
+                f"{c.get('source')}:{c.get('source_asset_id')}"
+                for c in pool],
+            "evidence": [{
+                "candidate_id": f"{c.get('source')}:"
+                                f"{c.get('source_asset_id')}",
+                "beat": beat, "intent": "fixture intent",
+                "model": "llava-fixture", "decision": "APPROVE",
+                "description": "fixture scene matching beat",
+                "correspondence": "matches narration",
+                "relevance_score": 90,
+                "image_sha256_sent": hashlib.sha256(
+                    f"sheet-{beat}".encode()).hexdigest(),
+                "preview_sha256": c.get("sha256")}
+                for c in pool]}
+
+
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
     monkeypatch.delenv("OPP_AFFILIATE_JSON", raising=False)
@@ -85,9 +104,7 @@ def make_producer(store, cfg, *, thumbnail_provider=None,
     return OpportunityProduction(
         store, config=cfg, search_transport=search,
         production_config=pcfg,
-        vision_provider=lambda beat, pool: {"approved_ids": [
-            f"{c.get('source')}:{c.get('source_asset_id')}"
-            for c in pool]},
+        vision_provider=evidenced_vision,
         download_transport=lambda url: f"asset:{url}".encode(),
         render_fn=lambda job_data: True,
         thumbnail_provider=thumbnail_provider)
