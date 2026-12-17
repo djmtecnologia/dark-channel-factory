@@ -134,7 +134,7 @@ def test_registered_override_releases_and_is_audited(tmp_path):
             "authorized_by": "Derik",
             "waived_beats": diag["problem_beats"],
             "reason": "revisao visual manual da contact sheet",
-            "authorized_at": "2026-12-17T13:00:00-03:00",
+            "authorized_at": "2026-12-14T16:00:00-03:00",
             "asset_hashes": diag["asset_hashes"]}, fh)
     producer3, calls3 = make_producer(store, cfg)
     producer3._vision_provider = None
@@ -291,3 +291,111 @@ def test_override_future_expired_or_malformed_blocks(tmp_path):
         with pytest.raises(OpportunityBlocked, match="fail-closed"):
             producer2.produce(rank=1, now=NOW)
         assert calls2["render"] == []
+
+
+def _valid_evidence(**overrides):
+    entry = {"candidate_id": "pexels:abc", "beat": "way_1",
+             "decision": "APPROVE", "description": "scene",
+             "correspondence": "matches way 1 intent",
+             "relevance_score": 88, "model": "llava",
+             "image_sha256_sent": "a" * 64,
+             "preview_sha256": "c" * 64}
+    entry.update(overrides)
+    return entry
+
+
+_BAD_EVIDENCE = [
+    {"correspondence": ""},
+    {"correspondence": "   "},
+    {"correspondence": None},
+    {"relevance_score": None},
+    {"relevance_score": "88"},
+    {"relevance_score": True},
+    {"relevance_score": 49},
+    {"relevance_score": 101},
+    {"relevance_score": float("nan")},
+    {"preview_sha256": None},
+    {"preview_sha256": ""},
+    {"preview_sha256": "xyz"},
+    {"preview_sha256": "C" * 64},
+    {"preview_sha256": "c" * 63},
+]
+
+
+@pytest.mark.parametrize("bad", _BAD_EVIDENCE)
+def test_incomplete_evidence_not_created_in_vetting(bad):
+    # P1 reauditoria: correspondencia vazia, nota invalida ou
+    # preview_sha256 ausente/adulterado nao viram evidencia.
+    candidates = [{"source": "pexels", "source_asset_id": "abc"}]
+    out = contact_sheet_vetting(
+        {"way_1": candidates},
+        lambda beat, pool: {
+            "approved_ids": ["pexels:abc"],
+            "evidence": [_valid_evidence(**bad)]},
+        max_calls=6)
+    assert out["status"] == "partial"
+    assert out["candidate_evidence"] == []
+    assert out["long_production_auto_approval_blocked"] is True
+
+
+@pytest.mark.parametrize("bad", _BAD_EVIDENCE)
+def test_incomplete_evidence_blocks_at_final_gate(tmp_path, bad):
+    # Defesa em profundidade: mesmo com status ok forcado, o
+    # gate final revalida a evidencia completa.
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer._dynamic_info = {"vision_vetting": {
+        "status": "ok", "not_vetted_beats": [],
+        "beats": ["way_1"],
+        "candidate_evidence": [_valid_evidence(**bad)]}}
+    materialized = [{"kind": "licensed", "beat": "way_1",
+                     "downloaded_sha256": "b" * 64,
+                     "selected_asset": {
+                         "source": "pexels",
+                         "source_asset_id": "abc"}}]
+    with pytest.raises(OpportunityBlocked, match="fail-closed"):
+        producer._enforce_long_vetting_gate(
+            tmp_path, materialized, [], now=NOW)
+
+
+def test_complete_evidence_passes_final_gate(tmp_path):
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer._dynamic_info = {"vision_vetting": {
+        "status": "ok", "not_vetted_beats": [],
+        "beats": ["way_1"],
+        "candidate_evidence": [_valid_evidence()]}}
+    materialized = [{"kind": "licensed", "beat": "way_1",
+                     "downloaded_sha256": "b" * 64,
+                     "selected_asset": {
+                         "source": "pexels",
+                         "source_asset_id": "abc"}}]
+    producer._enforce_long_vetting_gate(
+        tmp_path, materialized, [], now=NOW)
+
+
+def test_override_minutes_in_future_blocks(tmp_path):
+    # P1 reauditoria: sem tolerancia de 1h — authorized_at
+    # poucos minutos apos a referencia ja bloqueia.
+    store, cfg, _ = seed_opportunity(tmp_path)
+    producer, _ = make_producer(store, cfg)
+    producer._dynamic_info = {"vision_vetting": {
+        "status": "skipped", "not_vetted_beats": ["hook"],
+        "beats": ["hook"], "candidate_evidence": []}}
+    materialized = [{"kind": "licensed", "beat": "hook",
+                     "downloaded_sha256": "b" * 64,
+                     "selected_asset": {
+                         "source": "pexels",
+                         "source_asset_id": "abc"}}]
+    with open(tmp_path / "vetting-override.json", "w",
+              encoding="utf-8") as fh:
+        json.dump({
+            "authorized_by": "Derik",
+            "waived_beats": ["hook"],
+            "reason": "revisao manual",
+            # NOW = 2026-12-14T19:40Z; +5 minutos.
+            "authorized_at": "2026-12-14T19:45:00+00:00",
+            "asset_hashes": ["b" * 64]}, fh)
+    with pytest.raises(OpportunityBlocked, match="fail-closed"):
+        producer._enforce_long_vetting_gate(
+            tmp_path, materialized, [], now=NOW)

@@ -79,7 +79,7 @@ from cloud_hub.manual_dynamic import (
     blocked_candidate_reason, build_shot_list,
     candidate_relevance, contact_sheet_vetting,
     beat_visual_intent, graphic_fallback_budget, manual_title,
-    proof_slice,
+    proof_slice, valid_vetting_evidence,
     audit_manual_script, graphic_subtitle, render_graphic_card,
     render_graphic_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
@@ -2521,7 +2521,10 @@ class OpportunityProduction:
             decision = str(entry.get("decision") or "").upper()
             score = entry.get("relevance_score")
             description = str(entry.get("description") or "").strip()
+            correspondence = str(
+                entry.get("correspondence") or "").strip()
             if decision != "APPROVE" or not description or \
+                    not correspondence or \
                     isinstance(score, bool) or \
                     not isinstance(score, (int, float)) or \
                     not 50 <= float(score) <= 100:
@@ -2537,8 +2540,7 @@ class OpportunityProduction:
                 or self.pconfig.dynamic_vision_model,
                 "decision": "APPROVE",
                 "description": description[:300],
-                "correspondence": str(
-                    entry.get("correspondence") or "")[:300],
+                "correspondence": correspondence[:300],
                 "relevance_score": float(score),
                 "image_sha256_sent": meta.get("image_sha256_sent"),
                 "preview_sha256": hashlib.sha256(
@@ -3763,12 +3765,7 @@ class OpportunityProduction:
         evidence_keys = {
             (str(e.get("beat")), str(e.get("candidate_id")))
             for e in vetting.get("candidate_evidence") or []
-            if isinstance(e, dict)
-            and str(e.get("decision") or "").upper() == "APPROVE"
-            and str(e.get("description") or "").strip()
-            and str(e.get("model") or "").strip()
-            and re.fullmatch(r"[0-9a-f]{64}", str(
-                e.get("image_sha256_sent") or ""))}
+            if valid_vetting_evidence(e)}
         unevidenced = [m for m in licensed
                        if (str(m.get("beat")),
                            f"{(m.get('selected_asset') or {}).get('source')}"
@@ -3829,7 +3826,11 @@ class OpportunityProduction:
                         tzinfo=timezone.utc)
                 reference = _aware(now) or datetime.now(
                     timezone.utc)
-                if authorized_at > reference + timedelta(hours=1):
+                # Sem tolerância: qualquer authorized_at posterior
+                # ao horário de referência é futuro e bloqueia
+                # (P1 reauditoria; relógio do registro não autoriza
+                # antes de existir).
+                if authorized_at > reference:
                     reasons.append(
                         "override com authorized_at no futuro")
                 elif authorized_at < reference - timedelta(days=30):
@@ -3980,7 +3981,7 @@ class OpportunityProduction:
                 opp, resolved_rank, job, job_id, created, warnings,
                 brief, scenes, title, affiliate, language_code,
                 profile, production_dir, job_only=job_only,
-                proof_seconds=proof_seconds)
+                proof_seconds=proof_seconds, now=now)
         except Exception:
             # Falha/budget não deixa o job preso em PROCESSING:
             # volta p/ QUEUED retomável sem regastar cache.
@@ -3994,7 +3995,7 @@ class OpportunityProduction:
                          created, warnings, brief, scenes, title,
                          affiliate, language_code, profile,
                          production_dir, *, job_only,
-                         proof_seconds=None):
+                         proof_seconds=None, now=None):
         # Job já claimado (PROCESSING) pelo chamador; os retornos
         # job_only/budget devolvem p/ QUEUED explicitamente.
         cached_script = (job.script_data or {}).get("script")
@@ -4113,7 +4114,7 @@ class OpportunityProduction:
             error_message=None)
         if not proof_seconds:
             self._enforce_long_vetting_gate(
-                production_dir, materialized, warnings)
+                production_dir, materialized, warnings, now=now)
         if job_only:
             self._update_job(job_id, status="QUEUED")
             result = self._result(

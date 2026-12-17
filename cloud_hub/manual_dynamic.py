@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import math
 import re
 import unicodedata
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
@@ -888,6 +889,32 @@ def select_shot_candidates(
     return selected, missing
 
 
+def valid_vetting_evidence(entry: Any) -> bool:
+    """Evidência semântica individual completa (P1 reauditoria).
+
+    Aprovado só sustenta produção longa com descrição E
+    correspondência não vazias, relevance_score numérico válido
+    (50–100, mesmo piso do provider), modelo, decisão APPROVE e
+    SHA256 válidos da imagem enviada e do preview. Campo
+    ausente/adulterado = sem evidência, nunca aprovação."""
+    if not isinstance(entry, dict):
+        return False
+    score = entry.get("relevance_score")
+    return (
+        str(entry.get("decision") or "").upper() == "APPROVE"
+        and bool(str(entry.get("description") or "").strip())
+        and bool(str(entry.get("correspondence") or "").strip())
+        and bool(str(entry.get("model") or "").strip())
+        and not isinstance(score, bool)
+        and isinstance(score, (int, float))
+        and math.isfinite(float(score))
+        and 50 <= float(score) <= 100
+        and bool(re.fullmatch(r"[0-9a-f]{64}", str(
+            entry.get("image_sha256_sent") or "")))
+        and bool(re.fullmatch(r"[0-9a-f]{64}", str(
+            entry.get("preview_sha256") or ""))))
+
+
 def contact_sheet_vetting(
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
         vision_provider: Optional[Callable],
@@ -993,12 +1020,7 @@ def contact_sheet_vetting(
                 continue
             cid = str(entry.get("candidate_id") or "")
             sha = str(entry.get("image_sha256_sent") or "")
-            if cid in beat_ids and \
-                    str(entry.get("decision") or "").upper() == \
-                    "APPROVE" and str(
-                        entry.get("description") or "").strip() and \
-                    str(entry.get("model") or "").strip() and \
-                    re.fullmatch(r"[0-9a-f]{64}", sha):
+            if cid in beat_ids and valid_vetting_evidence(entry):
                 evidenced.add(cid)
                 candidate_evidence.append({
                     "candidate_id": cid, "beat": str(beat),
@@ -1009,8 +1031,9 @@ def contact_sheet_vetting(
                     "description": str(
                         entry.get("description"))[:300],
                     "correspondence": str(
-                        entry.get("correspondence") or "")[:300],
-                    "relevance_score": entry.get("relevance_score"),
+                        entry.get("correspondence")).strip()[:300],
+                    "relevance_score": float(
+                        entry.get("relevance_score")),
                     "image_sha256_sent": sha,
                     "preview_sha256": entry.get("preview_sha256")})
         missing_evidence = sorted(beat_ids - evidenced)
