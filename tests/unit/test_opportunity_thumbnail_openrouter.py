@@ -79,10 +79,15 @@ def make_producer(store, cfg, *, thumbnail_provider=None,
             "sha256": hashlib.sha256(
                 f"thumb-dyn-{query}-{i}".encode()).hexdigest(),
             "hash_basis": "bytes"} for i in range(per_page)]
+    pcfg = production_config or ProductionConfig(
+        script_llm_max_calls=0)
+    pcfg.dynamic_vision_max_calls = 12
     return OpportunityProduction(
         store, config=cfg, search_transport=search,
-        production_config=production_config or ProductionConfig(
-            script_llm_max_calls=0),
+        production_config=pcfg,
+        vision_provider=lambda beat, pool: {"approved_ids": [
+            f"{c.get('source')}:{c.get('source_asset_id')}"
+            for c in pool]},
         download_transport=lambda url: f"asset:{url}".encode(),
         render_fn=lambda job_data: True,
         thumbnail_provider=thumbnail_provider)

@@ -64,3 +64,49 @@ def test_code_glitch_blocklisted():
     assert blocked_candidate_reason({"tags_text": "matrix code stream"})
     assert not blocked_candidate_reason(
         {"tags_text": "weekly report dashboard chart"})
+
+def test_fallback_counts_http_calls(tmp_path):
+    calls = []
+    def post(url, payload, timeout):
+        calls.append(1)
+        if len(calls) < 3:
+            return 400, {"error": "format not supported"}
+        return 200, {"response": '{"approved": [2]}'}
+    client = OllamaVisionClient("http://x", "llava", 10, http_post=post)
+    out = client.generate("p", open(_img(tmp_path), "rb").read(),
+                          contact_sheet_schema())
+    assert out["_vetting_meta"]["http_calls"] == 3
+    vet = contact_sheet_vetting(
+        {"hook": [{"source": "pexels"}]},
+        lambda beat, pool: {"approved_ids": ["pexels:1"],
+                            "meta": {"http_calls": 3}},
+        max_calls=6)
+    assert vet["calls_used"] == 1 and vet["http_calls_used"] == 3
+
+def test_approve_with_low_score_is_invalid(tmp_path):
+    def post(url, payload, timeout):
+        return 200, {"response": json.dumps({
+            "description": "code glitch", "correspondence": "none",
+            "incompatible_elements": ["glitch"], "relevance_score": 5,
+            "decision": "APPROVE", "justification": "?"})}
+    client = OllamaVisionClient("http://x", "llava", 10, http_post=post)
+    try:
+        vet_single_image(_img(tmp_path), "report", "report", client)
+        assert False
+    except VisionVettingError as exc:
+        assert exc.kind == "invalid_response"
+
+def test_main_missing_image_not_vetted(tmp_path):
+    from cloud_hub.vision_vetting import main
+    out_file = tmp_path / "vet.json"
+    code = main(["--image", str(tmp_path / "nope.jpg"),
+                 "--narration", "x", "--output-file", str(out_file)])
+    assert code == 2
+    assert json.loads(out_file.read_text())["status"] == "NOT_VETTED"
+
+def test_cap_lists_remaining_not_vetted():
+    out = contact_sheet_vetting(
+        {"hook": [{"source": "p"}], "way_1": [{"source": "p"}]},
+        lambda beat, pool: {"approved_ids": []}, max_calls=1)
+    assert out["not_vetted_beats"] == ["way_1"]
+    assert out["long_production_auto_approval_blocked"] is True

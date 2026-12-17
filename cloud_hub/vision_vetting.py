@@ -23,8 +23,9 @@ from typing import Any, Callable, Dict, Optional
 
 def _sanitize(text: Any, limit: int = 200) -> str:
     clean = re.sub(r"\s+", " ", str(text or "")).strip()
-    clean = re.sub(r"(?i)(api[_-]?key|token|secret|password)\S*",
-                   "[redigido]", clean)
+    clean = re.sub(r"(?i)(api[_-]?key|token|secret|password|bearer)"
+                   r"[\s:=]*\S*", "[redigido]", clean)
+    clean = re.sub(r"(?i)([?&]key=)[^&\s]+", r"\1[redigido]", clean)
     return clean[:limit]
 
 
@@ -145,20 +146,23 @@ class OllamaVisionClient:
                 cause=exc) from exc
         modes = [("schema", schema), ("json", "json"), ("text", None)]
         last_error = ""
+        http_calls = 0
         for mode, fmt in modes:
             payload: Dict[str, Any] = {
                 "model": self.model, "prompt": prompt, "stream": False,
                 "keep_alive": "10m",
-                "options": {"temperature": 0, "num_predict": 320},
+                "options": {"temperature": 0, "num_predict": 512},
                 "images": [base64.b64encode(reduced).decode()]}
             if fmt is not None:
                 payload["format"] = fmt
+            http_calls += 1
             try:
                 status, data = self._post(payload)
             except VisionVettingError as exc:
                 exc.diagnostic["duration_seconds"] = round(
                     self._monotonic() - started, 2)
                 exc.diagnostic["output_mode"] = mode
+                exc.diagnostic["http_calls"] = http_calls
                 raise
             duration = self._monotonic() - started
             if status == 200:
@@ -174,6 +178,7 @@ class OllamaVisionClient:
                     "model": self.model, "output_mode": mode,
                     "duration_seconds": round(duration, 2),
                     "image_bytes_sent": len(reduced),
+                    "http_calls": http_calls,
                     "pixels_analyzed": True}
                 return parsed
             server_error = _sanitize(
@@ -215,7 +220,9 @@ def vet_single_image(image_path: str, narration: str, intent: str,
     score = parsed.get("relevance_score")
     if decision not in ("APPROVE", "REJECT") or isinstance(score, bool) \
             or not isinstance(score, (int, float)) \
-            or not 0 <= float(score) <= 100:
+            or not 0 <= float(score) <= 100 \
+            or not str(parsed.get("description") or "").strip() \
+            or (decision == "APPROVE" and float(score) < 50):
         raise VisionVettingError(
             "invalid_response", "vetagem isolada sem decision/score valido",
             stage="validate", model=client.model,
@@ -251,6 +258,13 @@ def main(argv=None) -> int:
     except VisionVettingError as exc:
         result = {"status": "NOT_VETTED", "error": exc.detail,
                   "diagnostic": exc.diagnostic}
+        code = 2
+    except OSError as exc:
+        result = {"status": "NOT_VETTED",
+                  "error": f"imagem ilegivel: {exc}",
+                  "diagnostic": {"kind": "image_read",
+                                 "stage": "read_image",
+                                 "detail": _sanitize(str(exc), 300)}}
         code = 2
     text = json.dumps(result, ensure_ascii=False, indent=2)
     if args.output_file:

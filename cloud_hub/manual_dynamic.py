@@ -848,6 +848,7 @@ def contact_sheet_vetting(
     approved: set = set()
     approved_by_beat: Dict[str, set] = {}
     calls = 0
+    http_calls = 0
     errors: List[str] = []
     diagnostics: List[Dict[str, Any]] = []
     not_vetted_beats: List[str] = []
@@ -855,6 +856,11 @@ def contact_sheet_vetting(
     for beat, candidates in candidates_by_beat.items():
         if calls >= max_calls:
             errors.append(f"teto de vetagem atingido antes de {beat}")
+            for rest in candidates_by_beat:
+                if rest not in approved_by_beat and \
+                        str(rest) not in not_vetted_beats and \
+                        candidates_by_beat.get(rest):
+                    not_vetted_beats.append(str(rest))
             break
         if not candidates:
             continue
@@ -869,6 +875,10 @@ def contact_sheet_vetting(
             errors.append(f"{beat}: NOT_VETTED vetagem falhou "
                           f"({type(exc).__name__}: {detail[:240]})")
             diag = getattr(exc, "diagnostic", None)
+            if isinstance(diag, dict):
+                http_calls += int(diag.get("http_calls") or 1)
+            else:
+                http_calls += 1
             diagnostics.append({"beat": str(beat), "status": "NOT_VETTED",
                                 **(diag if isinstance(diag, dict)
                                    else {"kind": type(exc).__name__,
@@ -882,6 +892,9 @@ def contact_sheet_vetting(
                           "approved_ids válido")
             not_vetted_beats.append(str(beat))
             continue
+        meta = result.get("meta") if isinstance(result, dict) else None
+        http_calls += int((meta or {}).get("http_calls") or 1) \
+            if isinstance(meta, dict) else 1
         vetted_beats += 1
         beat_ids = {str(i) for i in ids}
         approved_by_beat[str(beat)] = beat_ids
@@ -893,7 +906,8 @@ def contact_sheet_vetting(
                 f"{max(0, len(candidates) - len(beat_ids))} "
                 "vetado(s)/nao aprovado(s)")
     return {"status": "ok" if not errors else "partial",
-            "calls_used": calls, "vetted_beats": vetted_beats,
+            "calls_used": calls, "http_calls_used": http_calls,
+            "vetted_beats": vetted_beats,
             "not_vetted_beats": not_vetted_beats,
             "diagnostics": diagnostics,
             # Falha de vetagem bloqueia aprovacao automatica da

@@ -163,7 +163,11 @@ def make_producer(store, cfg, *, render_outcome=True, script_cap=0,
         store, config=cfg, search_transport=search,
         production_config=ProductionConfig(
             script_llm_max_calls=script_cap,
+            dynamic_vision_max_calls=12,
             time_budget_seconds=budget),
+        vision_provider=lambda beat, pool: {"approved_ids": [
+            f"{c.get('source')}:{c.get('source_asset_id')}"
+            for c in pool]},
         script_provider=script_provider, download_transport=download,
         render_fn=render, qr_writer=qr_writer,
         monotonic=monotonic or __import__("time").monotonic)

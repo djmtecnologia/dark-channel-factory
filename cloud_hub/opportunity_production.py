@@ -175,7 +175,8 @@ class ProductionConfig:
                  thumbnail_max_cost_usd: Optional[float] = None,
                  thumbnail_model: Optional[str] = None,
                  thumbnail_max_attempts_per_variant: Optional[int]
-                 = None):
+                 = None,
+                 dynamic_vision_max_calls: Optional[int] = None):
         self.script_llm_max_calls = _clamp(
             script_llm_max_calls if script_llm_max_calls is not None
             else _env_int("OPP_SCRIPT_LLM_MAX_CALLS_PER_RUN",
@@ -247,7 +248,10 @@ class ProductionConfig:
         self.dynamic_search_max_calls = _clamp(
             _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
         self.dynamic_vision_max_calls = _clamp(
-            _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6), 0, 30, 6)
+            dynamic_vision_max_calls
+            if dynamic_vision_max_calls is not None
+            else _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6),
+            0, 30, 6)
         # Vetagem visual Ollama folha de contato: LIGADA por padrao
         # (P0.20, auditoria 2026-12-16) dentro de teto pequeno e
         # timeout honesto; llava em CPU pode levar minutos/batida
@@ -2415,14 +2419,24 @@ class OpportunityProduction:
             f"{self.pconfig.dynamic_vision_timeout}s "
             "(llava local pode levar minutos)")
         thumbs = []
+        shown = []
         for cand in picks:
             try:
                 data = self._download_asset(
                     str(cand["preview_url"]), "image")
                 with Image.open(io.BytesIO(data)) as im:
                     thumbs.append(im.convert("RGB").resize((256, 144)))
+                shown.append(cand)
             except Exception:
-                thumbs.append(Image.new("RGB", (256, 144), (30, 30, 30)))
+                # Preview que falhou nao entra na folha: placeholder
+                # escuro aprovado aprovaria candidato nunca visto.
+                continue
+        if not shown:
+            raise VisionVettingError(
+                "no_preview", "nenhum preview baixou p/ vetagem",
+                stage="download_previews",
+                model=self.pconfig.dynamic_vision_model)
+        picks = shown
         cols = 4
         rows = (len(thumbs) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * 256, rows * 168), (10, 10, 10))
@@ -2454,7 +2468,10 @@ class OpportunityProduction:
             try:
                 diag_dir = Path("opportunities")
                 diag_dir.mkdir(exist_ok=True)
-                (diag_dir / f"vetting-diagnostic-{beat}.json").write_text(
+                safe_beat = re.sub(r"[^A-Za-z0-9_-]+", "_",
+                                   str(beat))[:40] or "beat"
+                (diag_dir / f"vetting-diagnostic-{safe_beat}.json"
+                 ).write_text(
                     json.dumps(exc.diagnostic, ensure_ascii=False,
                                indent=2, default=str), encoding="utf-8")
             except Exception:
@@ -3910,6 +3927,23 @@ class OpportunityProduction:
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
+        _vetting = (self._dynamic_info or {}).get(
+            "vision_vetting") or {}
+        if not proof_seconds and _vetting.get(
+                "long_production_auto_approval_blocked") and \
+                os.getenv("OPP_ALLOW_NOT_VETTED_LONG", "").strip() \
+                not in ("1", "true", "yes"):
+            raise OpportunityBlocked(
+                "producao longa bloqueada: vetagem visual "
+                "NOT_VETTED nas batidas "
+                + ", ".join(_vetting.get("not_vetted_beats") or [])
+                + "; corrija a vetagem (teste isolado "
+                "cloud_hub.vision_vetting), suba "
+                "OPP_DYNAMIC_VISION_MAX_CALLS se foi teto, ou "
+                "revise as cenas e autorize com "
+                "OPP_ALLOW_NOT_VETTED_LONG=1",
+                diagnostic={"vision_vetting": _vetting,
+                            "dynamic": self._dynamic_info})
         # Render existente (desktop_node.render_video): narração,
         # legendas amarelas, montagem 1080p30, loudnorm true-peak,
         # Quality Gate + ValidatorAgent, metadata p/ revisão.
