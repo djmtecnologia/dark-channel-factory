@@ -112,3 +112,60 @@ def test_cap_lists_remaining_not_vetted():
         lambda beat, pool: {"approved_ids": []}, max_calls=1)
     assert out["not_vetted_beats"] == ["way_1"]
     assert out["long_production_auto_approval_blocked"] is True
+
+import pytest
+
+@pytest.fixture(autouse=True)
+def _no_vetting_cache(monkeypatch):
+    monkeypatch.setenv("OPP_VETTING_CACHE_DIR", "off")
+
+def test_perf_defaults_payload_512_and_num_predict(tmp_path):
+    seen = {}
+    def post(url, payload, timeout):
+        seen.update(payload=payload, timeout=timeout)
+        return 200, {"response": '{"evaluations": []}'}
+    client = OllamaVisionClient("http://x", "llava", http_post=post)
+    assert client.timeout == 420 and client.max_side == 512
+    big = tmp_path / "big.jpg"
+    Image.new("RGB", (1920, 1080), (10, 20, 30)).save(big)
+    out = client.generate("p", big.read_bytes(), contact_sheet_schema())
+    import base64 as _b64
+    sent = Image.open(io.BytesIO(_b64.b64decode(seen["payload"]["images"][0])))
+    assert max(sent.size) == 512
+    assert seen["payload"]["options"]["num_predict"] == 384
+    assert seen["timeout"] == 420
+    assert out["_vetting_meta"]["max_side"] == 512
+
+def test_cache_hit_zero_calls(tmp_path):
+    calls = []
+    def post(url, payload, timeout):
+        calls.append(1)
+        return 200, {"response": json.dumps({
+            "description": "person", "correspondence": "ok",
+            "incompatible_elements": [], "relevance_score": 80,
+            "decision": "APPROVE", "justification": "ok"})}
+    client = OllamaVisionClient(
+        "http://x", "llava", 10, http_post=post,
+        cache_dir=str(tmp_path / "cache"))
+    first = vet_single_image(_img(tmp_path), "report", "report", client)
+    second = vet_single_image(_img(tmp_path), "report", "report", client)
+    assert len(calls) == 1
+    assert first["meta"]["cache_hit"] is False
+    assert second["meta"]["cache_hit"] is True
+    assert second["meta"]["http_calls"] == 0
+
+def test_timeout_diagnostic_next_step(tmp_path, monkeypatch):
+    import requests as _rq
+    from cloud_hub import vision_vetting as vv
+    def boom(*a, **k):
+        raise _rq.Timeout("slow")
+    monkeypatch.setattr(_rq, "post", boom)
+    client = OllamaVisionClient("http://x", "llava", 5)
+    try:
+        client.generate("p", open(_img(tmp_path), "rb").read(),
+                        contact_sheet_schema())
+        assert False
+    except VisionVettingError as exc:
+        assert exc.kind == "timeout"
+        assert "OPP_VISION_MAX_SIDE" in exc.diagnostic["next_step"]
+        assert "NOT_VETTED" in exc.diagnostic["next_step"]

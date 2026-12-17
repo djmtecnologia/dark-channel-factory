@@ -204,7 +204,7 @@ def test_provider_prompt_and_evidence(tmp_path, monkeypatch):
         def __init__(self, *a, **k):
             pass
 
-        def generate(self, prompt, image_bytes, schema):
+        def generate(self, prompt, image_bytes, schema, **kwargs):
             captured["prompt"] = prompt
             captured["schema"] = schema
             return {"evaluations": [{
