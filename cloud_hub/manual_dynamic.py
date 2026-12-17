@@ -986,8 +986,9 @@ def contact_sheet_vetting(
             errors.append(f"{beat}: NOT_VETTED vetagem falhou "
                           f"({type(exc).__name__}: {detail[:240]})")
             diag = getattr(exc, "diagnostic", None)
-            if isinstance(diag, dict):
-                http_calls += int(diag.get("http_calls") or 1)
+            if isinstance(diag, dict) \
+                    and diag.get("http_calls") is not None:
+                http_calls += int(diag["http_calls"])
             else:
                 http_calls += 1
             diagnostics.append({"beat": str(beat), "status": "NOT_VETTED",
@@ -1004,8 +1005,10 @@ def contact_sheet_vetting(
             not_vetted_beats.append(str(beat))
             continue
         meta = result.get("meta") if isinstance(result, dict) else None
-        http_calls += int((meta or {}).get("http_calls") or 1) \
-            if isinstance(meta, dict) else 1
+        # Cache hit = 0 chamadas HTTP de verdade; "or 1" contava 1.
+        http_calls += int(meta["http_calls"]) \
+            if isinstance(meta, dict) \
+            and meta.get("http_calls") is not None else 1
         vetted_beats += 1
         beat_ids = {str(i) for i in ids}
         # P0.22: aprovado sem evidencia individual (descricao do

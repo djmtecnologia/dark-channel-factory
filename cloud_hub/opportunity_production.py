@@ -267,9 +267,11 @@ class ProductionConfig:
         self.dynamic_vision_model = _clean(
             os.getenv("OPP_DYNAMIC_VISION_MODEL")
             or os.getenv("OLLAMA_MODEL_VISION", "llava"), 80) or "llava"
+        # 420s: 180s estourou numa imagem so no teste real
+        # 2026-12-17 (llava CPU); configuravel ate 900s.
         self.dynamic_vision_timeout = _clamp(
-            _env_int("OPP_DYNAMIC_VISION_TIMEOUT_SECONDS", 180),
-            10, 600, 180)
+            _env_int("OPP_DYNAMIC_VISION_TIMEOUT_SECONDS", 420),
+            10, 900, 420)
         self.thumbnail_retry_after_http_error = os.getenv(
             "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR", "").strip() \
             .lower() in ("1", "true", "yes")
@@ -2477,10 +2479,16 @@ class OpportunityProduction:
         client = OllamaVisionClient(
             self.pconfig.ollama_base_url,
             self.pconfig.dynamic_vision_model,
-            self.pconfig.dynamic_vision_timeout)
+            self.pconfig.dynamic_vision_timeout,
+            # 12 avaliacoes x (descricao+correspondencia+chaves)
+            # estouravam 640 tokens e truncavam o JSON (minutos
+            # jogados fora); escala com o nº de candidatos.
+            num_predict=min(1024, 128 + 80 * len(picks)),
+            progress=self._emit)
         try:
             parsed = client.generate(
-                prompt, buf.getvalue(), contact_sheet_schema())
+                prompt, buf.getvalue(), contact_sheet_schema(),
+                cache_key_parts=f"beat|{beat}|{intent}")
         except VisionVettingError as exc:
             # Diagnostico local completo (sem secret) p/ Derik.
             try:

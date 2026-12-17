@@ -15,7 +15,9 @@ import base64
 import hashlib
 import io
 import json
+import os
 import re
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -81,9 +83,9 @@ def contact_sheet_schema() -> Dict[str, Any]:
                     "properties": {
                         "index": {"type": "integer"},
                         "description": {"type": "string",
-                                        "maxLength": 160},
+                                        "maxLength": 80},
                         "correspondence": {"type": "string",
-                                           "maxLength": 160},
+                                           "maxLength": 80},
                         "relevance_score": {"type": "number",
                                             "minimum": 0,
                                             "maximum": 100},
@@ -99,27 +101,51 @@ def contact_sheet_schema() -> Dict[str, Any]:
 
 def single_image_schema() -> Dict[str, Any]:
     return {"type": "object", "properties": {
-        "description": {"type": "string", "maxLength": 300},
-        "correspondence": {"type": "string", "maxLength": 300},
-        "incompatible_elements": {"type": "array",
-                                  "items": {"type": "string"}},
+        "description": {"type": "string", "maxLength": 160},
+        "correspondence": {"type": "string", "maxLength": 160},
+        "incompatible_elements": {"type": "array", "maxItems": 3,
+                                  "items": {"type": "string",
+                                            "maxLength": 60}},
         "relevance_score": {"type": "number", "minimum": 0,
                             "maximum": 100},
         "decision": {"type": "string", "enum": ["APPROVE", "REJECT"]},
-        "justification": {"type": "string", "maxLength": 300}},
+        "justification": {"type": "string", "maxLength": 160}},
         "required": ["description", "correspondence",
                      "incompatible_elements", "relevance_score",
                      "decision", "justification"],
         "additionalProperties": False}
 
 
-def reduce_image(image_bytes: bytes, max_side: int = 896) -> bytes:
+DEFAULT_MAX_SIDE = 512
+DEFAULT_TIMEOUT_SECONDS = 420
+
+
+def _env_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        value = int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+    return max(lo, min(hi, value))
+
+
+def configured_max_side() -> int:
+    """512px: visao antiga aprovou em 188s/353s nesse tamanho;
+    896px estourou 180s numa imagem so (teste real 2026-12-17)."""
+    return _env_int("OPP_VISION_MAX_SIDE", DEFAULT_MAX_SIDE, 256, 896)
+
+
+def configured_timeout() -> int:
+    return _env_int("OPP_DYNAMIC_VISION_TIMEOUT_SECONDS",
+                    DEFAULT_TIMEOUT_SECONDS, 10, 900)
+
+
+def reduce_image(image_bytes: bytes, max_side: int = DEFAULT_MAX_SIDE) -> bytes:
     from PIL import Image
     with Image.open(io.BytesIO(image_bytes)) as im:
         rgb = im.convert("RGB")
         rgb.thumbnail((max_side, max_side))
         buf = io.BytesIO()
-        rgb.save(buf, format="JPEG", quality=82)
+        rgb.save(buf, format="JPEG", quality=70)
         return buf.getvalue()
 
 
@@ -127,14 +153,39 @@ class OllamaVisionClient:
     """POST /api/generate com imagem; http_post injetavel p/ teste:
     http_post(url, payload, timeout) -> (status, dict)."""
 
-    def __init__(self, base_url: str, model: str, timeout: int = 180,
+    def __init__(self, base_url: str, model: str,
+                 timeout: Optional[int] = None,
                  http_post: Optional[Callable] = None,
-                 monotonic: Callable[[], float] = time.monotonic):
+                 monotonic: Callable[[], float] = time.monotonic,
+                 max_side: Optional[int] = None,
+                 num_predict: int = 384,
+                 cache_dir: Optional[str] = None,
+                 progress: Optional[Callable[[str], None]] = None):
         self.base_url = str(base_url or "http://localhost:11434").rstrip("/")
         self.model = model or "llava"
-        self.timeout = int(timeout)
+        # Clamp tambem p/ valor explicito (CLI/chamador): timeout
+        # negativo/zero quebrava requests fora do VisionVettingError
+        # e max_side gigante anulava o ganho de performance.
+        self.timeout = (max(1, min(900, int(timeout))) if timeout
+                        else configured_timeout())
         self._http_post = http_post
         self._monotonic = monotonic
+        self.max_side = (max(256, min(896, int(max_side))) if max_side
+                         else configured_max_side())
+        self.num_predict = max(64, min(1024, int(num_predict)))
+        if cache_dir is None:
+            cache_dir = os.getenv("OPP_VETTING_CACHE_DIR",
+                                  "opportunities/.vetting-cache")
+        self.cache_dir = (None if str(cache_dir).strip().lower()
+                          in ("", "0", "off", "none") else str(cache_dir))
+        self._progress = progress
+
+    def _emit(self, message: str) -> None:
+        if self._progress is not None:
+            try:
+                self._progress(message)
+            except Exception:
+                pass
 
     def _post(self, payload: Dict[str, Any]):
         if self._http_post is not None:
@@ -145,9 +196,16 @@ class OllamaVisionClient:
             resp = requests.post(f"{self.base_url}/api/generate",
                                  json=payload, timeout=self.timeout)
         except requests.Timeout as exc:
-            raise VisionVettingError(
+            err = VisionVettingError(
                 "timeout", f"timeout de vetagem apos {self.timeout}s",
-                stage="http_post", model=self.model, cause=exc) from exc
+                stage="http_post", model=self.model, cause=exc)
+            err.diagnostic["next_step"] = (
+                "llava em CPU e lento: aqueça o modelo "
+                "(ollama run llava), reduza OPP_VISION_MAX_SIDE "
+                "(padrao 512) ou suba "
+                "OPP_DYNAMIC_VISION_TIMEOUT_SECONDS; timeout NAO "
+                "e aprovacao (NOT_VETTED)")
+            raise err from exc
         except requests.ConnectionError as exc:
             raise VisionVettingError(
                 "connection", "Ollama inacessivel (connection error)",
@@ -158,16 +216,136 @@ class OllamaVisionClient:
             data = {}
         return resp.status_code, data
 
+    def _cache_path(self, key: str) -> Optional[Path]:
+        return Path(self.cache_dir) / f"{key}.json" if self.cache_dir else None
+
+    @staticmethod
+    def _payload_matches_schema(parsed: Any,
+                                schema: Dict[str, Any]) -> bool:
+        """Estrutura minima do schema: cache/resposta fora disso
+        nunca vira aprovacao nem envenena o cache p/ sempre."""
+        if not isinstance(parsed, dict):
+            return False
+        props = schema.get("properties") or {}
+        for key in schema.get("required") or []:
+            if key not in parsed:
+                return False
+            kind = (props.get(key) or {}).get("type")
+            value = parsed[key]
+            if kind == "string" and not isinstance(value, str):
+                return False
+            if kind == "array" and not isinstance(value, list):
+                return False
+            if kind == "number" and (isinstance(value, bool)
+                                     or not isinstance(
+                                         value, (int, float))):
+                return False
+        evaluations = parsed.get("evaluations")
+        if "evaluations" in (schema.get("required") or []):
+            if not isinstance(evaluations, list) or not evaluations:
+                return False
+            for entry in evaluations:
+                if not isinstance(entry, dict):
+                    return False
+                if not isinstance(entry.get("index"), int) \
+                        or isinstance(entry.get("index"), bool) \
+                        or not str(entry.get("description")
+                                   or "").strip() \
+                        or not str(entry.get("correspondence")
+                                   or "").strip() \
+                        or isinstance(entry.get("relevance_score"),
+                                      bool) \
+                        or not isinstance(entry.get("relevance_score"),
+                                          (int, float)) \
+                        or str(entry.get("decision") or "").upper() \
+                        not in ("APPROVE", "REJECT"):
+                    return False
+        return True
+
+    @staticmethod
+    def _payload_sha(parsed: Dict[str, Any]) -> str:
+        body = {k: v for k, v in parsed.items()
+                if k != "_vetting_meta"}
+        return hashlib.sha256(json.dumps(
+            body, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
     def generate(self, prompt: str, image_bytes: bytes,
-                 schema: Dict[str, Any]) -> Dict[str, Any]:
+                 schema: Dict[str, Any],
+                 cache_key_parts: str = "") -> Dict[str, Any]:
         started = self._monotonic()
         try:
-            reduced = reduce_image(image_bytes)
+            reduced = reduce_image(image_bytes, self.max_side)
         except Exception as exc:
             raise VisionVettingError(
                 "image_encode", f"imagem invalida p/ vetagem: {exc}",
                 stage="image_encode", model=self.model,
                 cause=exc) from exc
+        image_sha = hashlib.sha256(reduced).hexdigest()
+        prompt_sha = hashlib.sha256(prompt.encode()).hexdigest()
+        schema_sha = hashlib.sha256(json.dumps(
+            schema, sort_keys=True).encode()).hexdigest()
+        parts_sha = hashlib.sha256(
+            cache_key_parts.encode()).hexdigest()
+        cache_key = hashlib.sha256(json.dumps({
+            "image_sha256": image_sha, "model": self.model,
+            "base_url": self.base_url,
+            "prompt_sha256": prompt_sha,
+            "schema_sha256": schema_sha,
+            "parts_sha256": parts_sha}, sort_keys=True).encode()
+            ).hexdigest()
+        cache_path = self._cache_path(cache_key)
+        if cache_path is not None and cache_path.is_file():
+            try:
+                cached = json.loads(cache_path.read_text(
+                    encoding="utf-8"))
+                meta = cached.get("_vetting_meta") or {}
+                # Hit so com integridade completa: mesma imagem/
+                # modelo/prompt/schema/intencao, payload integro
+                # (hash confere) e estrutura do schema valida.
+                # Qualquer desvio = cache ignorado e rechama;
+                # cache adulterado/ilegivel nunca aprova.
+                if meta.get("image_sha256_sent") == image_sha \
+                        and meta.get("model") == self.model \
+                        and meta.get("prompt_sha256") == prompt_sha \
+                        and meta.get("schema_sha256") == schema_sha \
+                        and meta.get("parts_sha256") == parts_sha \
+                        and meta.get("payload_sha256") \
+                        == self._payload_sha(cached) \
+                        and self._payload_matches_schema(
+                            cached, schema):
+                    meta.update(cache_hit=True, http_calls=0,
+                                duration_seconds=0.0)
+                    cached["_vetting_meta"] = meta
+                    self._emit("vetagem visual: cache hit "
+                               "(0 chamadas, 0s)")
+                    return cached
+            except Exception:
+                pass  # cache ilegivel nunca aprova: chama de novo
+        self._emit(
+            f"vetagem visual Ollama ({self.model}, imagem "
+            f"{self.max_side}px, timeout {self.timeout}s): "
+            "llava em CPU pode levar minutos; aguardando...")
+        stop_heartbeat = threading.Event()
+
+        def _heartbeat() -> None:
+            while not stop_heartbeat.wait(30):
+                self._emit("vetagem visual aguardando llava... "
+                           f"{self._monotonic() - started:.0f}s "
+                           f"decorridos (timeout {self.timeout}s)")
+
+        heartbeat = threading.Thread(target=_heartbeat, daemon=True)
+        heartbeat.start()
+        try:
+            return self._generate_uncached(
+                prompt, reduced, schema, started, cache_path,
+                prompt_sha, schema_sha, parts_sha)
+        finally:
+            stop_heartbeat.set()
+
+    def _generate_uncached(self, prompt, reduced, schema, started,
+                           cache_path, prompt_sha="", schema_sha="",
+                           parts_sha="") -> Dict[str, Any]:
         modes = [("schema", schema), ("json", "json"), ("text", None)]
         last_error = ""
         http_calls = 0
@@ -175,7 +353,9 @@ class OllamaVisionClient:
             payload: Dict[str, Any] = {
                 "model": self.model, "prompt": prompt, "stream": False,
                 "keep_alive": "10m",
-                "options": {"temperature": 0, "num_predict": 1024},
+                "options": {"temperature": 0,
+                            "num_predict": self.num_predict,
+                            "num_ctx": 2048},
                 "images": [base64.b64encode(reduced).decode()]}
             if fmt is not None:
                 payload["format"] = fmt
@@ -209,8 +389,37 @@ class OllamaVisionClient:
                     # modelo interpretou os pixels; a prova
                     # semantica e a descricao/correspondencia
                     # devolvida por candidato (P0.22).
-                    "pixels_sent": True,
+                    "pixels_sent": True, "cache_hit": False,
+                    "max_side": self.max_side,
+                    "prompt_sha256": prompt_sha,
+                    "schema_sha256": schema_sha,
+                    "parts_sha256": parts_sha,
+                    "payload_sha256": self._payload_sha(parsed),
                     "semantic_proof": "model_response_only"}
+                # So cacheia resposta estruturalmente valida:
+                # formato antigo/invalido cacheado bloquearia a
+                # vetagem p/ sempre via hit (envenenamento).
+                if cache_path is not None and \
+                        self._payload_matches_schema(parsed, schema):
+                    tmp = None
+                    try:
+                        cache_path.parent.mkdir(parents=True,
+                                                exist_ok=True)
+                        tmp = cache_path.with_name(
+                            f".{cache_path.stem}.{os.getpid()}."
+                            f"{threading.get_ident()}.tmp")
+                        tmp.write_text(json.dumps(
+                            parsed, ensure_ascii=False),
+                            encoding="utf-8")
+                        tmp.replace(cache_path)
+                    except Exception:
+                        if tmp is not None:
+                            try:
+                                tmp.unlink(missing_ok=True)
+                            except Exception:
+                                pass
+                self._emit(
+                    f"vetagem visual concluida em {duration:.0f}s")
                 return parsed
             server_error = _sanitize(
                 (data or {}).get("error") if isinstance(data, dict) else "")
@@ -236,16 +445,15 @@ def vet_single_image(image_path: str, narration: str, intent: str,
     """Teste isolado P0.21: 1 imagem real + narracao -> estruturado."""
     data = Path(image_path).read_bytes()
     prompt = (
-        "You are vetting one stock-video frame for a YouTube video. "
-        f"Narration: {_sanitize(narration, 300)}\n"
-        f"Visual intent: {_sanitize(intent, 300)}\n"
-        "Describe ONLY what is actually visible in the image. Reply "
-        "JSON only with description, correspondence, "
-        "incompatible_elements (list), relevance_score 0-100, "
-        "decision APPROVE or REJECT, justification. Reject unreadable "
-        "code, glitch artifacts, subscribe/social animations, green "
-        "screen, watermarks and scenes unrelated to the narration.")
-    parsed = client.generate(prompt, data, single_image_schema())
+        "Vet one video frame. Describe ONLY what is visible. "
+        f"Narration: {_sanitize(narration, 200)} "
+        f"Intent: {_sanitize(intent, 200)} "
+        "JSON only: description, correspondence, "
+        "incompatible_elements, relevance_score 0-100, decision "
+        "APPROVE/REJECT, justification. REJECT code/glitch/"
+        "subscribe/green-screen/watermark/unrelated.")
+    parsed = client.generate(prompt, data, single_image_schema(),
+                             cache_key_parts=f"single|{intent}")
     meta = parsed.pop("_vetting_meta", {})
     decision = str(parsed.get("decision") or "").upper()
     score = parsed.get("relevance_score")
@@ -289,10 +497,21 @@ def main(argv=None) -> int:
     parser.add_argument("--intent", default="")
     parser.add_argument("--model", default="llava")
     parser.add_argument("--base-url", default="http://localhost:11434")
-    parser.add_argument("--timeout", type=int, default=180)
+    parser.add_argument("--timeout", type=int, default=None,
+                        help="padrao 420s ou "
+                        "OPP_DYNAMIC_VISION_TIMEOUT_SECONDS")
+    parser.add_argument("--max-side", type=int, default=None)
+    parser.add_argument("--no-cache", action="store_true")
     parser.add_argument("--output-file", default=None)
     args = parser.parse_args(argv)
-    client = OllamaVisionClient(args.base_url, args.model, args.timeout)
+    client = OllamaVisionClient(
+        args.base_url, args.model, args.timeout,
+        max_side=args.max_side, num_predict=320,
+        cache_dir="" if args.no_cache else None,
+        progress=lambda m: print(m, flush=True))
+    print(f"teste isolado llava: timeout {client.timeout}s, "
+          f"imagem {client.max_side}px; pode levar minutos em CPU",
+          flush=True)
     try:
         result = vet_single_image(args.image, args.narration,
                                   args.intent, client)
