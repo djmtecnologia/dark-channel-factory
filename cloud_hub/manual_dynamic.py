@@ -355,8 +355,8 @@ _BEAT_QUERIES = {
 }
 _WAY_QUERIES = {
     1: ["person defining task list software screen demonstration",
-        "workflow diagram whiteboard office demonstration",
-        "person reviewing finished report dashboard screen"],
+        "weekly report dashboard chart screen demonstration",
+        "calendar schedule weekly task planning screen"],
     2: ["single ai assistant software screen demonstration",
         "person working one laptop software dashboard",
         "organized digital files folders screen"],
@@ -393,14 +393,17 @@ def _tokens(text: Any) -> set:
 _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    "subscribing", "subscribed", "unsubscribe",
                    "greenscreen", "chroma", "watermark",
-                   "followers", "subscribenow"}
+                   "followers", "subscribenow", "glitch", "matrix"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
                     "follow button", "follow us", "social media",
                     "green screen", "click subscribe",
                     "youtube channel", "instagram icon",
-                    "facebook icon", "tiktok icon")
+                    "facebook icon", "tiktok icon",
+                    "programming code", "source code", "computer code",
+                    "code screen", "coding screen", "matrix code",
+                    "digital code", "glitch effect", "data stream")
 
 
 def blocked_candidate_reason(candidate: Dict[str, Any]):
@@ -846,6 +849,8 @@ def contact_sheet_vetting(
     approved_by_beat: Dict[str, set] = {}
     calls = 0
     errors: List[str] = []
+    diagnostics: List[Dict[str, Any]] = []
+    not_vetted_beats: List[str] = []
     vetted_beats = 0
     for beat, candidates in candidates_by_beat.items():
         if calls >= max_calls:
@@ -857,13 +862,25 @@ def contact_sheet_vetting(
         try:
             result = vision_provider(beat, candidates)
         except Exception as exc:
-            errors.append(f"{beat}: vetagem falhou "
-                          f"({type(exc).__name__})")
+            # P0.21: nunca "(RuntimeError)" generico — causa,
+            # etapa/HTTP/modelo/duracao vao p/ o relatorio e a
+            # batida fica NOT_VETTED (falha nao e aprovacao).
+            detail = str(exc) or type(exc).__name__
+            errors.append(f"{beat}: NOT_VETTED vetagem falhou "
+                          f"({type(exc).__name__}: {detail[:240]})")
+            diag = getattr(exc, "diagnostic", None)
+            diagnostics.append({"beat": str(beat), "status": "NOT_VETTED",
+                                **(diag if isinstance(diag, dict)
+                                   else {"kind": type(exc).__name__,
+                                         "detail": detail[:300]})})
+            not_vetted_beats.append(str(beat))
             continue
         ids = result.get("approved_ids") if isinstance(result, dict) \
             else result
         if not isinstance(ids, (list, tuple, set)):
-            errors.append(f"{beat}: vetagem sem approved_ids válido")
+            errors.append(f"{beat}: NOT_VETTED vetagem sem "
+                          "approved_ids válido")
+            not_vetted_beats.append(str(beat))
             continue
         vetted_beats += 1
         beat_ids = {str(i) for i in ids}
@@ -877,6 +894,12 @@ def contact_sheet_vetting(
                 "vetado(s)/nao aprovado(s)")
     return {"status": "ok" if not errors else "partial",
             "calls_used": calls, "vetted_beats": vetted_beats,
+            "not_vetted_beats": not_vetted_beats,
+            "diagnostics": diagnostics,
+            # Falha de vetagem bloqueia aprovacao automatica da
+            # producao longa; revisao humana continua possivel.
+            "long_production_auto_approval_blocked": bool(
+                not_vetted_beats or errors),
             "approved_ids": approved_by_beat if vetted_beats else None,
             "correspondence": [
                 {"beat": beat,

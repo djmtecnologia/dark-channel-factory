@@ -2392,19 +2392,23 @@ class OpportunityProduction:
 
 
     def _ollama_contact_sheet_vetting(self, beat, candidates):
-        """Vetagem visual Ollama (opt-in): folha de contato dos
-        previews licenciados da batida, 1 chamada/batida, teto e
-        timeout da config. Falha = excecao -> parcial honesto no
-        contact_sheet_vetting, nunca aprovacao silenciosa."""
-        import base64 as _b64
+        """Vetagem visual Ollama via cliente P0.21: folha reduzida,
+        schema estrito c/ fallback, erro por causa c/ diagnostico.
+        Falha = VisionVettingError -> NOT_VETTED parcial honesto,
+        nunca aprovacao silenciosa nem RuntimeError generico."""
         from PIL import Image, ImageDraw
+        from cloud_hub.vision_vetting import (
+            OllamaVisionClient, VisionVettingError, contact_sheet_schema)
         picks = [c for c in candidates
                  if c.get("preview_url")
                  and not blocked_candidate_reason(c)
                  and self._asset_url_allowed(
                      str(c.get("preview_url")))][:12]
         if not picks:
-            raise RuntimeError("sem preview licenciado p/ vetagem")
+            raise VisionVettingError(
+                "no_preview", "sem preview licenciado p/ vetagem",
+                stage="select_previews",
+                model=self.pconfig.dynamic_vision_model)
         self._emit(
             f"vetagem visual Ollama batida {beat}: "
             f"{len(picks)} previews, timeout "
@@ -2416,17 +2420,17 @@ class OpportunityProduction:
                 data = self._download_asset(
                     str(cand["preview_url"]), "image")
                 with Image.open(io.BytesIO(data)) as im:
-                    thumbs.append(im.convert("RGB").resize((320, 180)))
+                    thumbs.append(im.convert("RGB").resize((256, 144)))
             except Exception:
-                thumbs.append(Image.new("RGB", (320, 180), (30, 30, 30)))
+                thumbs.append(Image.new("RGB", (256, 144), (30, 30, 30)))
         cols = 4
         rows = (len(thumbs) + cols - 1) // cols
-        sheet = Image.new("RGB", (cols * 320, rows * 210), (10, 10, 10))
+        sheet = Image.new("RGB", (cols * 256, rows * 168), (10, 10, 10))
         draw = ImageDraw.Draw(sheet)
         for i, thumb in enumerate(thumbs):
-            x, y = (i % cols) * 320, (i // cols) * 210
-            sheet.paste(thumb, (x, y + 30))
-            draw.text((x + 8, y + 6), str(i + 1), fill=(255, 255, 0))
+            x, y = (i % cols) * 256, (i // cols) * 168
+            sheet.paste(thumb, (x, y + 24))
+            draw.text((x + 8, y + 5), str(i + 1), fill=(255, 255, 0))
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=80)
         prompt = (
@@ -2436,26 +2440,33 @@ class OpportunityProduction:
             "clearly show practical work, software screens, invoices, "
             "receipts, calculators or planning. Reject generic "
             "people on phones, subscribe/like/social animations, "
-            "green screen, watermarks and unrelated scenes.")
-        payload = {"model": self.pconfig.dynamic_vision_model,
-                   "prompt": prompt, "stream": False,
-                   "keep_alive": "10m", "format": "json",
-                   "images": [_b64.b64encode(buf.getvalue()).decode()],
-                   "options": {"temperature": 0, "num_predict": 200}}
-        import requests
-        resp = requests.post(
-            f"{self.pconfig.ollama_base_url}/api/generate",
-            json=payload,
-            timeout=self.pconfig.dynamic_vision_timeout)
-        if resp.status_code != 200:
-            raise RuntimeError(
-                f"Ollama vetagem HTTP {resp.status_code}")
-        text = str((resp.json() or {}).get("response") or "")
-        parsed = _loads(text, {})
-        approved = parsed.get("approved") if isinstance(parsed, dict) \
-            else None
+            "green screen, watermarks, unreadable programming code, "
+            "glitch/matrix artifacts and unrelated scenes.")
+        client = OllamaVisionClient(
+            self.pconfig.ollama_base_url,
+            self.pconfig.dynamic_vision_model,
+            self.pconfig.dynamic_vision_timeout)
+        try:
+            parsed = client.generate(
+                prompt, buf.getvalue(), contact_sheet_schema())
+        except VisionVettingError as exc:
+            # Diagnostico local completo (sem secret) p/ Derik.
+            try:
+                diag_dir = Path("opportunities")
+                diag_dir.mkdir(exist_ok=True)
+                (diag_dir / f"vetting-diagnostic-{beat}.json").write_text(
+                    json.dumps(exc.diagnostic, ensure_ascii=False,
+                               indent=2, default=str), encoding="utf-8")
+            except Exception:
+                pass
+            raise
+        approved = parsed.get("approved")
         if not isinstance(approved, list):
-            raise RuntimeError("vetagem sem approved valido")
+            raise VisionVettingError(
+                "invalid_response", "vetagem sem approved valido",
+                stage="validate",
+                model=self.pconfig.dynamic_vision_model,
+                snippet=json.dumps(parsed)[:200])
         ids = []
         for n in approved:
             if isinstance(n, int) and not isinstance(n, bool) \
@@ -2463,7 +2474,8 @@ class OpportunityProduction:
                 cand = picks[n - 1]
                 ids.append(f"{cand.get('source')}:"
                            f"{cand.get('source_asset_id')}")
-        return {"approved_ids": ids}
+        return {"approved_ids": ids,
+                "meta": parsed.get("_vetting_meta") or {}}
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
     def _materialize_dynamic_shots(self, opp, shots, production_dir,
@@ -3209,8 +3221,6 @@ class OpportunityProduction:
         # ficticios, sem notas decorativas, sem badge/
         # seta disputando atencao e sem cobrir o rosto (texto na
         # esquerda, still focal a direita).
-        draw.rounded_rectangle([36, 648, 760, 676], radius=14,
-                               fill=(230, 30, 30))
         # Texto gigante inclinado em camada própria (sem sobrepor
         # badge; caixa esquerda x<=860).
         words = hook_text.split()
@@ -3235,8 +3245,11 @@ class OpportunityProduction:
             fill = _v3[i % 3] if letter == "A" and len(lines) == 3 \
                 else (accent if i == len(lines) - 1
                       else (255, 255, 255))
+            # P0.21: $$$ menor que a mensagem principal.
+            line_font = font(int(size * 0.72)) \
+                if set(line) == {"$"} else f
             layer_draw.text(
-                (36, y), line, font=f, fill=fill + (255,),
+                (36, y), line, font=line_font, fill=fill + (255,),
                 stroke_width=max(6, size // 16),
                 stroke_fill=(0, 0, 0, 255))
             y += line_h
