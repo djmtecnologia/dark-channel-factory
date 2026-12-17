@@ -19,7 +19,9 @@ def test_single_image_structured(tmp_path):
             "decision": "APPROVE", "justification": "matches"})}
     client = OllamaVisionClient("http://x", "llava", 10, http_post=post)
     out = vet_single_image(_img(tmp_path), "weekly report", "report", client)
-    assert out["decision"] == "APPROVE" and out["meta"]["pixels_analyzed"]
+    assert out["decision"] == "APPROVE"
+    assert out["meta"]["pixels_sent"] is True
+    assert len(out["evidence"]["image_sha256_sent"]) == 64
 
 def test_schema_refused_falls_back(tmp_path):
     calls = []

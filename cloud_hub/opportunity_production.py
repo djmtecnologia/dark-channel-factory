@@ -78,7 +78,8 @@ from cloud_hub.manual_dynamic import (
     MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS, build_manual_script,
     blocked_candidate_reason, build_shot_list,
     candidate_relevance, contact_sheet_vetting,
-    graphic_fallback_budget, manual_title, proof_slice,
+    beat_visual_intent, graphic_fallback_budget, manual_title,
+    proof_slice, valid_vetting_evidence,
     audit_manual_script, graphic_subtitle, render_graphic_card,
     render_graphic_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
@@ -247,11 +248,14 @@ class ProductionConfig:
         # vetagem Ollama em folha de contato, tetos próprios.
         self.dynamic_search_max_calls = _clamp(
             _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
+        # P0.22: teto padrao cobre as 10 batidas do video longo
+        # (hook + 7 maneiras + checklist + CTA); teto 6 bloqueava
+        # o longo por desenho mesmo com vetagem funcionando.
         self.dynamic_vision_max_calls = _clamp(
             dynamic_vision_max_calls
             if dynamic_vision_max_calls is not None
-            else _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 6),
-            0, 30, 6)
+            else _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 12),
+            0, 30, 12)
         # Vetagem visual Ollama folha de contato: LIGADA por padrao
         # (P0.20, auditoria 2026-12-16) dentro de teto pequeno e
         # timeout honesto; llava em CPU pode levar minutos/batida
@@ -2419,13 +2423,18 @@ class OpportunityProduction:
             f"{self.pconfig.dynamic_vision_timeout}s "
             "(llava local pode levar minutos)")
         thumbs = []
+        thumb_bytes = []
         shown = []
         for cand in picks:
             try:
                 data = self._download_asset(
                     str(cand["preview_url"]), "image")
                 with Image.open(io.BytesIO(data)) as im:
-                    thumbs.append(im.convert("RGB").resize((256, 144)))
+                    thumb = im.convert("RGB").resize((256, 144))
+                tbuf = io.BytesIO()
+                thumb.save(tbuf, format="JPEG", quality=80)
+                thumbs.append(thumb)
+                thumb_bytes.append(tbuf.getvalue())
                 shown.append(cand)
             except Exception:
                 # Preview que falhou nao entra na folha: placeholder
@@ -2447,15 +2456,24 @@ class OpportunityProduction:
             draw.text((x + 8, y + 5), str(i + 1), fill=(255, 255, 0))
         buf = io.BytesIO()
         sheet.save(buf, format="JPEG", quality=80)
+        intent = beat_visual_intent(str(beat))
         prompt = (
-            "Contact sheet for a YouTube video beat about AI tool "
-            f"costs ({beat}). Reply JSON only: "
-            '{"approved": [numbers]} listing ONLY thumbnails that '
-            "clearly show practical work, software screens, invoices, "
-            "receipts, calculators or planning. Reject generic "
-            "people on phones, subscribe/like/social animations, "
-            "green screen, watermarks, unreadable programming code, "
-            "glitch/matrix artifacts and unrelated scenes.")
+            "Contact sheet with numbered thumbnails for ONE beat "
+            f"of a YouTube manual video. Beat: {beat}. "
+            f"Narrative intent of this beat: {intent}. "
+            "For EVERY numbered thumbnail, reply one evaluation: "
+            "index, description of ONLY what is actually visible, "
+            "correspondence with the narrative intent above, "
+            "relevance_score 0-100 and decision APPROVE or REJECT. "
+            "APPROVE only thumbnails that clearly demonstrate this "
+            "beat's intent. REJECT generic people on phones, "
+            "subscribe/like/social animations, green screen, "
+            "watermarks, unreadable programming code, terminal/"
+            "hacker scenes, glitch/matrix artifacts and scenes "
+            "unrelated to the intent. Reply JSON only: "
+            '{"evaluations": [{"index": 1, "description": "...", '
+            '"correspondence": "...", "relevance_score": 80, '
+            '"decision": "APPROVE"}]}')
         client = OllamaVisionClient(
             self.pconfig.ollama_base_url,
             self.pconfig.dynamic_vision_model,
@@ -2477,22 +2495,58 @@ class OpportunityProduction:
             except Exception:
                 pass
             raise
-        approved = parsed.get("approved")
-        if not isinstance(approved, list):
+        evaluations = parsed.get("evaluations")
+        if not isinstance(evaluations, list) or not evaluations:
+            # Formato antigo (so numeros aprovados) nao e evidencia
+            # semantica: NOT_VETTED, nunca aprovacao (P0.22).
             raise VisionVettingError(
-                "invalid_response", "vetagem sem approved valido",
+                "invalid_response",
+                "vetagem sem evaluations por candidato "
+                "(descricao/correspondencia/decisao)",
                 stage="validate",
                 model=self.pconfig.dynamic_vision_model,
                 snippet=json.dumps(parsed)[:200])
+        meta = parsed.get("_vetting_meta") or {}
         ids = []
-        for n in approved:
-            if isinstance(n, int) and not isinstance(n, bool) \
-                    and 1 <= n <= len(picks):
-                cand = picks[n - 1]
-                ids.append(f"{cand.get('source')}:"
-                           f"{cand.get('source_asset_id')}")
-        return {"approved_ids": ids,
-                "meta": parsed.get("_vetting_meta") or {}}
+        evidence = []
+        seen_idx = set()
+        for entry in evaluations:
+            if not isinstance(entry, dict):
+                continue
+            n = entry.get("index")
+            if not isinstance(n, int) or isinstance(n, bool) \
+                    or not 1 <= n <= len(picks) or n in seen_idx:
+                continue
+            seen_idx.add(n)
+            decision = str(entry.get("decision") or "").upper()
+            score = entry.get("relevance_score")
+            description = str(entry.get("description") or "").strip()
+            correspondence = str(
+                entry.get("correspondence") or "").strip()
+            if decision != "APPROVE" or not description or \
+                    not correspondence or \
+                    isinstance(score, bool) or \
+                    not isinstance(score, (int, float)) or \
+                    not 50 <= float(score) <= 100:
+                continue
+            cand = picks[n - 1]
+            cid = (f"{cand.get('source')}:"
+                   f"{cand.get('source_asset_id')}")
+            ids.append(cid)
+            evidence.append({
+                "candidate_id": cid, "beat": str(beat),
+                "intent": intent,
+                "model": meta.get("model")
+                or self.pconfig.dynamic_vision_model,
+                "decision": "APPROVE",
+                "description": description[:300],
+                "correspondence": correspondence[:300],
+                "relevance_score": float(score),
+                "image_sha256_sent": meta.get("image_sha256_sent"),
+                "preview_sha256": hashlib.sha256(
+                    thumb_bytes[n - 1]).hexdigest()})
+        return {"approved_ids": ids, "evidence": evidence,
+                "meta": meta}
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
     def _materialize_dynamic_shots(self, opp, shots, production_dir,
@@ -3683,6 +3737,163 @@ class OpportunityProduction:
                       "comments."]
         return "\n".join(lines)
 
+
+    def _enforce_long_vetting_gate(self, production_dir,
+                                   materialized, warnings,
+                                   now=None):
+        """P0.22 fail-closed: producao longa so com vetagem ok.
+
+        skipped/desligada/teto 0/parcial/falha/sem evidencia
+        individual bloqueia. Override so por registro auditavel
+        completo (quem, batidas dispensadas, motivo, data, hashes
+        dos ativos selecionados) em vetting-override.json na pasta
+        de producao ou OPP_VETTING_OVERRIDE_FILE; env generico
+        OPP_ALLOW_NOT_VETTED_LONG nao libera mais nada.
+        """
+        vetting = (self._dynamic_info or {}).get(
+            "vision_vetting") or {}
+        licensed = [m for m in materialized
+                    if m.get("kind") == "licensed"]
+        asset_hashes = sorted({
+            str(m.get("downloaded_sha256") or
+                (m.get("selected_asset") or {}).get("sha256") or "")
+            for m in licensed} - {""})
+        # Evidencia vale p/ a batida em que foi vetada: aprovado
+        # p/ way_1 nao prova correspondencia em way_3. Decisao,
+        # descricao, modelo e SHA256 sao revalidados no gate
+        # (defesa em profundidade contra cache/registro adulterado).
+        evidence_keys = {
+            (str(e.get("beat")), str(e.get("candidate_id")))
+            for e in vetting.get("candidate_evidence") or []
+            if valid_vetting_evidence(e)}
+        unevidenced = [m for m in licensed
+                       if (str(m.get("beat")),
+                           f"{(m.get('selected_asset') or {}).get('source')}"
+                           f":{(m.get('selected_asset') or {}).get('source_asset_id')}")
+                       not in evidence_keys]
+        problems = []
+        if vetting.get("status") != "ok":
+            problems.append(
+                f"vision_vetting.status={vetting.get('status')!r} "
+                "(exigido 'ok')")
+        if vetting.get("not_vetted_beats"):
+            problems.append("batidas NOT_VETTED: " + ", ".join(
+                vetting["not_vetted_beats"]))
+        if unevidenced:
+            problems.append(
+                f"{len(unevidenced)} plano(s) licenciado(s) sem "
+                "evidência semântica individual")
+        if not problems:
+            return
+        problem_beats = sorted(
+            set(vetting.get("not_vetted_beats") or [])
+            | {str(m.get("beat")) for m in unevidenced}
+            | (set(vetting.get("beats") or [])
+               if vetting.get("status") == "skipped" else set()))
+        if vetting.get("status") != "ok" and not problem_beats:
+            # Parcial sem batida nomeada (ex.: aprovado nao
+            # selecionado sem evidencia) nao dispensa com
+            # waived_beats vazio: override cobre todas.
+            problem_beats = sorted(
+                set(vetting.get("beats") or [])
+                | {str(m.get("beat")) for m in licensed})
+        override_path = Path(os.getenv(
+            "OPP_VETTING_OVERRIDE_FILE", "").strip()
+            or production_dir / "vetting-override.json")
+        record, reasons = None, []
+        if override_path.is_symlink():
+            reasons.append("arquivo de override é symlink")
+        elif override_path.is_file():
+            try:
+                record = json.loads(override_path.read_text(
+                    encoding="utf-8"))
+            except Exception as exc:
+                reasons.append(f"override ilegível: {exc}")
+        else:
+            reasons.append(f"sem registro de override em "
+                           f"{override_path}")
+        if isinstance(record, dict):
+            if not str(record.get("authorized_by") or "").strip():
+                reasons.append("override sem authorized_by")
+            if not str(record.get("reason") or "").strip():
+                reasons.append("override sem reason")
+            try:
+                authorized_at = datetime.fromisoformat(str(
+                    record.get("authorized_at") or "").replace(
+                        "Z", "+00:00"))
+                if authorized_at.tzinfo is None:
+                    authorized_at = authorized_at.replace(
+                        tzinfo=timezone.utc)
+                reference = _aware(now) or datetime.now(
+                    timezone.utc)
+                # Sem tolerância: qualquer authorized_at posterior
+                # ao horário de referência é futuro e bloqueia
+                # (P1 reauditoria; relógio do registro não autoriza
+                # antes de existir).
+                if authorized_at > reference:
+                    reasons.append(
+                        "override com authorized_at no futuro")
+                elif authorized_at < reference - timedelta(days=30):
+                    reasons.append(
+                        "override expirado (authorized_at há mais "
+                        "de 30 dias; revise de novo)")
+            except ValueError:
+                reasons.append("override sem authorized_at ISO válido")
+            if not isinstance(record.get("waived_beats"), list):
+                reasons.append("override waived_beats não é lista")
+            waived = {str(b) for b in
+                      record.get("waived_beats") or []
+                      if isinstance(b, str)}
+            if not set(problem_beats) <= waived:
+                reasons.append(
+                    "override não cobre as batidas: " + ", ".join(
+                        sorted(set(problem_beats) - waived)))
+            if not isinstance(record.get("asset_hashes"), list):
+                reasons.append("override asset_hashes não é lista")
+            hashes = {str(h) for h in
+                      record.get("asset_hashes") or []
+                      if isinstance(h, str)}
+            if licensed and not asset_hashes:
+                reasons.append(
+                    "ativos licenciados sem hash p/ o override "
+                    "cobrir; recusa honesta")
+            if not set(asset_hashes) <= hashes:
+                reasons.append(
+                    "override não cobre os hashes dos ativos "
+                    "selecionados")
+        elif record is not None:
+            reasons.append("override não é objeto JSON")
+        if reasons:
+            raise OpportunityBlocked(
+                "produção longa bloqueada (fail-closed P0.22): "
+                + "; ".join(problems)
+                + ". Corrija a vetagem (teste isolado "
+                "cloud_hub.vision_vetting; suba "
+                "OPP_DYNAMIC_VISION_MAX_CALLS se foi teto) ou "
+                "registre override auditável completo em "
+                f"{override_path} (authorized_by, waived_beats, "
+                "reason, authorized_at, asset_hashes). "
+                "OPP_ALLOW_NOT_VETTED_LONG não libera mais. "
+                "Override: " + "; ".join(reasons),
+                diagnostic={"vision_vetting": vetting,
+                            "problem_beats": problem_beats,
+                            "asset_hashes": asset_hashes,
+                            "override_path": str(override_path),
+                            "override_reasons": reasons,
+                            "dynamic": self._dynamic_info})
+        self._dynamic_info["vetting_override"] = {
+            "authorized_by": record.get("authorized_by"),
+            "waived_beats": record.get("waived_beats"),
+            "reason": record.get("reason"),
+            "authorized_at": record.get("authorized_at"),
+            "asset_hashes": record.get("asset_hashes"),
+            "problems_waived": problems,
+            "path": str(override_path)}
+        warnings.append(
+            "produção longa liberada por override auditável de "
+            f"vetagem ({record.get('authorized_by')}: "
+            f"{record.get('reason')})")
+
     # -- fluxo principal ----------------------------------------------------
     def produce(self, profile_key: str = "us_aibusinessus", *,
                 rank: Optional[int] = None,
@@ -3770,7 +3981,7 @@ class OpportunityProduction:
                 opp, resolved_rank, job, job_id, created, warnings,
                 brief, scenes, title, affiliate, language_code,
                 profile, production_dir, job_only=job_only,
-                proof_seconds=proof_seconds)
+                proof_seconds=proof_seconds, now=now)
         except Exception:
             # Falha/budget não deixa o job preso em PROCESSING:
             # volta p/ QUEUED retomável sem regastar cache.
@@ -3784,7 +3995,7 @@ class OpportunityProduction:
                          created, warnings, brief, scenes, title,
                          affiliate, language_code, profile,
                          production_dir, *, job_only,
-                         proof_seconds=None):
+                         proof_seconds=None, now=None):
         # Job já claimado (PROCESSING) pelo chamador; os retornos
         # job_only/budget devolvem p/ QUEUED explicitamente.
         cached_script = (job.script_data or {}).get("script")
@@ -3901,6 +4112,9 @@ class OpportunityProduction:
             thumbnail_data={k: v for k, v in thumbnail.items()},
             injected_affiliate_url=affiliate.get("url"),
             error_message=None)
+        if not proof_seconds:
+            self._enforce_long_vetting_gate(
+                production_dir, materialized, warnings, now=now)
         if job_only:
             self._update_job(job_id, status="QUEUED")
             result = self._result(
@@ -3927,23 +4141,6 @@ class OpportunityProduction:
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
-        _vetting = (self._dynamic_info or {}).get(
-            "vision_vetting") or {}
-        if not proof_seconds and _vetting.get(
-                "long_production_auto_approval_blocked") and \
-                os.getenv("OPP_ALLOW_NOT_VETTED_LONG", "").strip() \
-                not in ("1", "true", "yes"):
-            raise OpportunityBlocked(
-                "producao longa bloqueada: vetagem visual "
-                "NOT_VETTED nas batidas "
-                + ", ".join(_vetting.get("not_vetted_beats") or [])
-                + "; corrija a vetagem (teste isolado "
-                "cloud_hub.vision_vetting), suba "
-                "OPP_DYNAMIC_VISION_MAX_CALLS se foi teto, ou "
-                "revise as cenas e autorize com "
-                "OPP_ALLOW_NOT_VETTED_LONG=1",
-                diagnostic={"vision_vetting": _vetting,
-                            "dynamic": self._dynamic_info})
         # Render existente (desktop_node.render_video): narração,
         # legendas amarelas, montagem 1080p30, loudnorm true-peak,
         # Quality Gate + ValidatorAgent, metadata p/ revisão.

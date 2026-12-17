@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import io
 import json
 import re
@@ -67,10 +68,33 @@ def parse_json_object(text: Any) -> Dict[str, Any]:
 
 
 def contact_sheet_schema() -> Dict[str, Any]:
+    """P0.22: avaliacao individual por candidato da folha.
+
+    Lista so de numeros aprovados nao e evidencia semantica: cada
+    thumbnail julgada volta com descricao do que foi visto,
+    correspondencia com a intencao da batida e decisao.
+    """
     return {"type": "object",
-            "properties": {"approved": {
-                "type": "array", "items": {"type": "integer"}}},
-            "required": ["approved"], "additionalProperties": False}
+            "properties": {"evaluations": {
+                "type": "array", "items": {
+                    "type": "object",
+                    "properties": {
+                        "index": {"type": "integer"},
+                        "description": {"type": "string",
+                                        "maxLength": 160},
+                        "correspondence": {"type": "string",
+                                           "maxLength": 160},
+                        "relevance_score": {"type": "number",
+                                            "minimum": 0,
+                                            "maximum": 100},
+                        "decision": {"type": "string",
+                                     "enum": ["APPROVE", "REJECT"]}},
+                    "required": ["index", "description",
+                                 "correspondence",
+                                 "relevance_score", "decision"],
+                    "additionalProperties": False}}},
+            "required": ["evaluations"],
+            "additionalProperties": False}
 
 
 def single_image_schema() -> Dict[str, Any]:
@@ -151,7 +175,7 @@ class OllamaVisionClient:
             payload: Dict[str, Any] = {
                 "model": self.model, "prompt": prompt, "stream": False,
                 "keep_alive": "10m",
-                "options": {"temperature": 0, "num_predict": 512},
+                "options": {"temperature": 0, "num_predict": 1024},
                 "images": [base64.b64encode(reduced).decode()]}
             if fmt is not None:
                 payload["format"] = fmt
@@ -178,8 +202,15 @@ class OllamaVisionClient:
                     "model": self.model, "output_mode": mode,
                     "duration_seconds": round(duration, 2),
                     "image_bytes_sent": len(reduced),
+                    "image_sha256_sent": hashlib.sha256(
+                        reduced).hexdigest(),
                     "http_calls": http_calls,
-                    "pixels_analyzed": True}
+                    # Metadado de ENVIO apenas: nao prova que o
+                    # modelo interpretou os pixels; a prova
+                    # semantica e a descricao/correspondencia
+                    # devolvida por candidato (P0.22).
+                    "pixels_sent": True,
+                    "semantic_proof": "model_response_only"}
                 return parsed
             server_error = _sanitize(
                 (data or {}).get("error") if isinstance(data, dict) else "")
@@ -236,6 +267,17 @@ def vet_single_image(image_path: str, narration: str, intent: str,
                 (parsed.get("incompatible_elements") or [])
                 if isinstance(x, str)],
             "justification": _sanitize(parsed.get("justification"), 300),
+            "evidence": {
+                "model": meta.get("model") or client.model,
+                "decision": decision,
+                "description": _sanitize(
+                    parsed.get("description"), 300),
+                "correspondence": _sanitize(
+                    parsed.get("correspondence"), 300),
+                "relevance_score": float(score),
+                "image_sha256_sent": meta.get("image_sha256_sent"),
+                "intent": _sanitize(intent, 300),
+                "narration": _sanitize(narration, 300)},
             "meta": meta}
 
 
