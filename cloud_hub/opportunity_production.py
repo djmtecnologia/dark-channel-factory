@@ -75,7 +75,8 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS, build_manual_script,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS,
+    build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
     candidate_relevance, contact_sheet_vetting,
     beat_visual_intent, graphic_fallback_budget, manual_title,
@@ -2494,8 +2495,12 @@ class OpportunityProduction:
             "APPROVE only thumbnails that clearly demonstrate this "
             "beat's intent. REJECT generic people on phones, "
             "subscribe/like/social animations, green screen, "
-            "watermarks, visible brand/website logos, CAD or 3D "
+            "watermarks, visible brand/website logos (including "
+            "real-estate site logos on a laptop), CAD or 3D "
             "modeling screens, library reading, animated icons, "
+            "blue/colored smoke or abstract clouds, candlestick/"
+            "trading/forex/crypto charts, blurred or unreadable "
+            "inbox/email screens, "
             "unreadable programming code, terminal/"
             "hacker scenes, glitch/matrix artifacts and scenes "
             "unrelated to the intent. Reply JSON only: "
@@ -2542,6 +2547,7 @@ class OpportunityProduction:
                 snippet=json.dumps(parsed)[:200])
         meta = parsed.get("_vetting_meta") or {}
         ids = []
+        rejected_ids = []
         evidence = []
         seen_idx = set()
         for entry in evaluations:
@@ -2557,11 +2563,18 @@ class OpportunityProduction:
             description = str(entry.get("description") or "").strip()
             correspondence = str(
                 entry.get("correspondence") or "").strip()
+            cand0 = picks[n - 1]
+            cid0 = (f"{cand0.get('source')}:"
+                    f"{cand0.get('source_asset_id')}")
             if decision != "APPROVE" or not description or \
                     not correspondence or \
                     isinstance(score, bool) or \
                     not isinstance(score, (int, float)) or \
-                    not 50 <= float(score) <= 100:
+                    not 50 <= float(score) <= 100 or \
+                    vetting_description_blocked(
+                        description, correspondence):
+                # Rejeitado explicito: nunca volta no relaxamento.
+                rejected_ids.append(cid0)
                 continue
             cand = picks[n - 1]
             cid = (f"{cand.get('source')}:"
@@ -2579,8 +2592,8 @@ class OpportunityProduction:
                 "image_sha256_sent": meta.get("image_sha256_sent"),
                 "preview_sha256": hashlib.sha256(
                     thumb_bytes[n - 1]).hexdigest()})
-        return {"approved_ids": ids, "evidence": evidence,
-                "meta": meta}
+        return {"approved_ids": ids, "rejected_ids": rejected_ids,
+                "evidence": evidence, "meta": meta}
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
     def _materialize_dynamic_shots(self, opp, shots, production_dir,
@@ -2627,17 +2640,28 @@ class OpportunityProduction:
 
         cache_rejected_irrelevant = 0
         cache_rejected_blocked = 0
+        cache_invalidated_version = 0
         search_vetoed_blocked = 0
         if manifest_path.is_file() and not manifest_path.is_symlink():
             cached = _loads(manifest_path.read_text(
                 encoding="utf-8"), {})
+            # Manifest de blocklist antiga/sem versao: invalida
+            # inteiro e rebusca (asset sob regra antiga, ex. logo
+            # realtor, nunca reaproveita).
+            if isinstance(cached, dict) and \
+                    cached.get("_blocklist_version") != \
+                    BLOCKLIST_VERSION:
+                cache_invalidated_version = sum(
+                    len(v) for v in cached.values()
+                    if isinstance(v, list))
+                cached = {}
             if isinstance(cached, dict):
                 # Cache não é confiável: revalida licença/URL como
                 # candidato novo (manifest editado não injeta asset)
                 # e relevância: cache com relevance 0 (hook da prova
                 # 60s) nunca reusa — força rebusca dentro do teto.
                 for k, v in cached.items():
-                    if not isinstance(v, list):
+                    if k.startswith("_") or not isinstance(v, list):
                         continue
                     kept = []
                     for c in v:
@@ -2719,8 +2743,9 @@ class OpportunityProduction:
             # genérica; pool em memória mantém os demais p/ o
             # seletor declarar fallback gráfico quando faltar.
             manifest_path.write_text(json.dumps(
-                {beat: [c for c in pool if _relevant(c, beat)]
-                 for beat, pool in candidates_by_beat.items()},
+                {"_blocklist_version": BLOCKLIST_VERSION,
+                 **{beat: [c for c in pool if _relevant(c, beat)]
+                    for beat, pool in candidates_by_beat.items()}},
                 ensure_ascii=False, indent=2, default=str),
                 encoding="utf-8")
         if self._vision_provider is not None and \
@@ -2742,7 +2767,8 @@ class OpportunityProduction:
 
         def _select(vetted):
             return select_shot_candidates(
-                shots, candidates_by_beat, vetted_ids=vetted)
+                shots, candidates_by_beat, vetted_ids=vetted,
+                excluded_ids=vetting.get("rejected_ids"))
 
         def _fallbacks(sel):
             return [x for x in sel
@@ -2764,6 +2790,8 @@ class OpportunityProduction:
                 "cache_rejected_irrelevant":
                     cache_rejected_irrelevant,
                 "cache_rejected_blocked": cache_rejected_blocked,
+            "cache_invalidated_version":
+                    cache_invalidated_version,
                 "search_vetoed_blocked": search_vetoed_blocked,
                 "vision_vetting": {
                     k: v for k, v in vetting.items()
@@ -2856,6 +2884,10 @@ class OpportunityProduction:
                                    f"{candidate.get('source_asset_id')}")
                             if key in seen or validate_candidate(
                                     candidate):
+                                continue
+                            if any(key in (v or set()) for v in
+                                   (vetting.get("rejected_ids")
+                                    or {}).values()):
                                 continue
                             if blocked_candidate_reason(candidate):
                                 search_vetoed_blocked += 1
@@ -3236,7 +3268,9 @@ class OpportunityProduction:
         from PIL import Image, ImageDraw, ImageEnhance, ImageFont
         hook_text = thumbnail_variant_texts(
             text, title, language_code).get(letter, text)
-        emotion_words = ("person", "shocked", "card", "invoice",
+        emotion_words = ("person", "shocked", "frustrated",
+                         "worried", "surprised", "looking",
+                         "camera", "card", "invoice",
                          "receipt", "money", "wallet", "bill")
 
         def rank(m):
@@ -3336,38 +3370,62 @@ class OpportunityProduction:
         # esquerda, still focal a direita).
         # Texto gigante inclinado em camada própria (sem sobrepor
         # badge; caixa esquerda x<=860).
+        # Chamativa (Derik 2026-12-19): texto GIGANTE ocupando o
+        # painel inteiro, cada linha auto-ajustada p/ encher a
+        # largura, sem metade vazia. Seta/badge no rodape do
+        # painel de texto, nunca sobre o rosto.
         words = hook_text.split()
         lines = words if len(words) <= 3 else [
             " ".join(words[:-1]), words[-1]]
-        box_w, box_h = THUMB_TEXT_ZONE_W - 80, 500
-        size = 250
-        while size > 70:
-            f = font(size)
-            if all(draw.textlength(ln, font=f) <= box_w
-                   for ln in lines) and \
-                    len(lines) * int(size * 1.05) <= box_h:
-                break
-            size -= 10
-        layer = Image.new("RGBA", (THUMB_TEXT_ZONE_W, 560), (0, 0, 0, 0))
+        box_w = THUMB_TEXT_ZONE_W - 56
+        box_h = THUMBNAIL_H - 150
+        line_sizes = []
+        for line in lines:
+            size = 300
+            while size > 60 and draw.textlength(
+                    line, font=font(size)) > box_w:
+                size -= 6
+            if set(line) == {"$"}:
+                size = min(size, 150)  # $$$ nao domina a mensagem
+            line_sizes.append(size)
+        total_h = sum(int(sz * 1.02) for sz in line_sizes)
+        if total_h > box_h:
+            scale = box_h / total_h
+            line_sizes = [max(60, int(sz * scale))
+                          for sz in line_sizes]
+            total_h = sum(int(sz * 1.02) for sz in line_sizes)
+        # Margem p/ rotacao nao invadir o painel do still.
+        layer = Image.new(
+            "RGBA", (THUMB_TEXT_ZONE_W - 28, THUMBNAIL_H),
+            (0, 0, 0, 0))
         layer_draw = ImageDraw.Draw(layer)
-        f = font(size)
-        line_h = int(size * 1.05)
-        y = (560 - len(lines) * line_h) // 2
+        y = max(18, (box_h - total_h) // 2 + 10)
+        text_top = y
         for i, line in enumerate(lines):
+            size = line_sizes[i]
             _v3 = [(255, 40, 40), (255, 255, 255), (0, 220, 80)]
             fill = _v3[i % 3] if letter == "A" and len(lines) == 3 \
                 else (accent if i == len(lines) - 1
                       else (255, 255, 255))
-            # P0.21: $$$ menor que a mensagem principal.
-            line_font = font(int(size * 0.72)) \
-                if set(line) == {"$"} else f
             layer_draw.text(
-                (36, y), line, font=line_font, fill=fill + (255,),
-                stroke_width=max(6, size // 16),
+                (28, y), line, font=font(size), fill=fill + (255,),
+                stroke_width=max(7, size // 14),
                 stroke_fill=(0, 0, 0, 255))
-            y += line_h
-        layer = layer.rotate(3, resample=Image.BICUBIC, expand=False)
-        image.paste(layer, (0, 70), layer)
+            y += int(size * 1.02)
+        # Seta apontando p/ o sujeito + badge, dentro do painel.
+        arrow_y = THUMBNAIL_H - 92
+        layer_draw.polygon(
+            [(40, arrow_y), (THUMB_TEXT_ZONE_W - 158, arrow_y),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y - 26),
+             (THUMB_TEXT_ZONE_W - 72, arrow_y + 22),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y + 70),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y + 44),
+             (40, arrow_y + 44)],
+            fill=(245, 197, 66, 255), outline=(0, 0, 0, 255))
+        layer = layer.rotate(2, resample=Image.BICUBIC, expand=False)
+        image.paste(layer, (0, 0), layer)
+        text_occupancy = round(
+            min(1.0, total_h / float(THUMBNAIL_H)), 3)
         path = thumb_dir / f"variante_{letter}.jpg"
         if path.is_symlink():
             raise OpportunityBlocked(
@@ -3389,7 +3447,9 @@ class OpportunityProduction:
                                             THUMBNAIL_W,
                                             THUMBNAIL_H],
                            "layout_verified": True,
-                           "text_overlaps_subject": False},
+                           "text_overlaps_subject": False,
+                           "text_occupancy": text_occupancy,
+                           "line_font_sizes": line_sizes},
                 "sha256": _sha256_file(path),
                 "legibility": thumbnail_legibility(path.read_bytes())}
 

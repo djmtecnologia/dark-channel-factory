@@ -55,7 +55,13 @@ def test_shot_list_80_100_unique_cuts_and_rhythm_gate():
         title="t", brief={}, affiliate_configured=True)
     shots = build_shot_list(script)
     assert 80 <= len(shots) <= 100
-    assert all(5 <= s["duration_seconds"] <= 8.5 for s in shots)
+    # Abertura do hook: 3 cortes curtos 0-7s (Derik 2026-12-19);
+    # resto 5-8.5s.
+    assert all(5 <= s["duration_seconds"] <= 8.5 for s in shots
+               if not (s["beat"] == "hook"
+                       and s["start_seconds"] < 7.0))
+    assert sum(1 for s in shots if s["beat"] == "hook"
+               and s["start_seconds"] < 7.0) >= 3
     beats = {s["beat"] for s in shots if s["kind"] == "licensed"}
     candidates = {beat: [_candidate(beat, i) for i in range(30)]
                   for beat in beats}
@@ -330,9 +336,11 @@ def test_proof_researches_when_cache_relevance_zero(tmp_path):
                         "page_url": "https://www.pexels.com/video/"
                                     "woman-smartphone-selfie-1/"}
                        for c in pool]
-                for beat, pool in manifest.items()}
+                for beat, pool in manifest.items()
+                if not beat.startswith('_')}
     (dyn / "candidates.json").write_text(
-        _json.dumps(poisoned), encoding="utf-8")
+        _json.dumps({"_blocklist_version": 2, **poisoned}),
+        encoding="utf-8")
     calls["search"].clear()
     second = producer.produce(rank=1, now=NOW, proof_seconds=60)
     assert second["status"] == "proof_ready_for_derik"
@@ -414,9 +422,11 @@ def test_subscribe_trap_blocked_invoice_passes_and_cache_researches(
                         "page_url": "https://www.pexels.com/"
                                     "video/subscribe-button-1/"}
                        for c in pool]
-                for beat, pool in manifest.items()}
+                for beat, pool in manifest.items()
+                if not beat.startswith('_')}
     (dyn / "candidates.json").write_text(
-        _json.dumps(poisoned), encoding="utf-8")
+        _json.dumps({"_blocklist_version": 2, **poisoned}),
+        encoding="utf-8")
     calls["search"].clear()
     second = producer.produce(rank=1, now=NOW, proof_seconds=60)
     assert second["status"] == "proof_ready_for_derik"

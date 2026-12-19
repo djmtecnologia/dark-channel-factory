@@ -51,6 +51,13 @@ GRAPHIC_MAX_RATIO = 0.25
 # Faixa WAY no topo (x0,y0,x1,y1) em 1920x1080: fora da zona da
 # legenda inferior, sem sobrepor o texto queimado.
 OVERLAY_BAND = (64, 56, 1180, 292)
+# Versao da blocklist: manifest de candidatos de versao antiga
+# (ou sem versao) e invalidado inteiro e rebuscado — asset
+# selecionado sob regra antiga (logo realtor visivel) nunca
+# reaproveita silencioso.
+BLOCKLIST_VERSION = 2
+HOOK_OPENING_SECONDS = 7.0
+HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
 
 
@@ -472,7 +479,7 @@ def _tokens(text: Any) -> set:
 _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    "subscribing", "subscribed", "unsubscribe",
                    "greenscreen", "chroma", "watermark",
-                   "followers", "subscribenow"}
+                   "followers", "subscribenow", "candlestick", "candlesticks"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -499,7 +506,20 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "reading in library", "library reading",
                     "student reading book", "young man reading",
                     "animated icon", "cartoon icon",
-                    "shopping cart icon", "laptop icon animation")
+                    "shopping cart icon", "laptop icon animation",
+                    # Prova 2026-12-19 pos-#41: fumaca azul abstrata,
+                    # grafico candlestick/trading e inbox borrado
+                    # nao demonstram nada do manual.
+                    "blue smoke", "colored smoke", "abstract smoke",
+                    "smoke abstract", "smoke cloud", "cloud smoke",
+                    "smoke background", "abstract cloud",
+                    "trading chart", "stock trading chart",
+                    "forex chart", "crypto chart", "bitcoin chart",
+                    "candlestick chart", "blurred inbox",
+                    "blurry inbox", "blurred email", "blurry email",
+                    "blurred screen", "blurry screen",
+                    "out of focus screen", "website logo",
+                    "brand logo screen", "company logo laptop")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -517,6 +537,15 @@ _CONTEXTUAL_BLOCK = {
     "realtor": {"logo", "website", "com", "screen", "laptop"},
     "cad": {"software", "screen", "design", "engineering", "3d"},
     "library": {"reading", "book", "student", "studying"},
+    "smoke": {"blue", "abstract", "cloud", "colored", "background",
+              "dark", "purple", "pink"},
+    "forex": {"chart", "trading", "graph", "screen"},
+    "crypto": {"chart", "trading", "graph", "candlestick"},
+    "trading": {"chart", "candlestick", "forex", "screen",
+                "graph"},
+    "inbox": {"blurred", "blurry", "unreadable"},
+    "logo": {"website", "brand", "company", "screen", "laptop",
+             "visible"},
 }
 
 
@@ -541,6 +570,39 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
         if token in tokens and tokens & context:
             return f"blocklist:{token}+contexto"
     return None
+
+
+_VETTING_BLOCKED_PHRASES = (
+    "realtor", "website logo", "brand logo", "company logo",
+    "visible logo", "logo visible", "blue smoke", "smoke",
+    "candlestick", "trading chart", "forex", "crypto chart",
+    "blurred screen", "blurry screen", "blurred inbox",
+    "blurry inbox", "blurred email", "blurry email",
+    "blurred text", "unreadable screen", "cad software",
+    "3d modeling", "3d modelling", "library reading",
+    "reading in a library", "animated icon", "cartoon icon",
+    "green screen", "subscribe button", "watermark")
+
+
+def vetting_description_blocked(description: Any,
+                                correspondence: Any = "") -> bool:
+    """Descricao da vetagem denuncia visual incompativel.
+
+    Logo so aparece nos pixels (metadado limpo): se o llava
+    descreve logo/fumaca/candlestick/tela borrada, APPROVE dele
+    nao vale. Negacao explicita ("no logo visible") nao veta."""
+    text = f"{description or ''} {correspondence or ''}".lower()
+    for phrase in _VETTING_BLOCKED_PHRASES:
+        for m in re.finditer(r"\b" + re.escape(phrase) + r"\b",
+                             text):
+            before = text[max(0, m.start() - 24):m.start()]
+            # Negacao so vale na mesma clausula: "no logo, but
+            # blue smoke" continua vetando a fumaca.
+            if re.search(r"\b(no|not|without|never)\b"
+                         r"[^.,;]*$", before):
+                continue
+            return True
+    return False
 
 
 def candidate_relevance(candidate: Dict[str, Any],
@@ -736,6 +798,25 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 section, ["person working laptop modern office"])
         sentences = re.split(r"(?<=[.!?])\s+",
                              str(scene.get("narration") or ""))
+        # Hook chamativo (Derik 2026-12-19): abertura 0-7s em 3
+        # planos curtos problema/promessa/custo, nunca um rosto
+        # estatico por 7s. Resto da secao em cortes 5-8s.
+        durations = [duration] * count
+        hook_texts = [None] * count
+        if section == "hook" and section_seconds > 3.0:
+            opening_total = min(HOOK_OPENING_SECONDS,
+                                  section_seconds)
+            third = opening_total / 3.0
+            opening = [third, third, opening_total - 2 * third]
+            rest = section_seconds - opening_total
+            rest_count = (max(1, int(round(
+                rest / SHOT_TARGET_SECONDS))) if rest > 0.5 else 0)
+            durations = opening + ([rest / rest_count] * rest_count
+                                   if rest_count else [])
+            count = len(durations)
+            hook_texts = (["STOP WASTING $$$", "7 WAYS",
+                           "REAL COST. REAL STEPS."]
+                          + [None] * rest_count)
         for n in range(count):
             excerpt = sentences[min(n, len(sentences) - 1)] \
                 if sentences else ""
@@ -746,10 +827,13 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "section": section,
                 "way_number": way_number,
                 "start_seconds": round(cursor, 2),
-                "duration_seconds": round(duration, 2),
+                "duration_seconds": round(durations[n], 2),
                 "narration_excerpt": excerpt[:200],
                 "query": variants[n % len(variants)],
-                "on_screen_text": scene.get("on_screen_text"),
+                "on_screen_text": hook_texts[n]
+                or scene.get("on_screen_text"),
+                "motion": ("zoom_in" if section == "hook" and n < 3
+                           else "cut"),
                 "kind": "graphic" if graphic else "licensed",
                 "graphic_style": ("overlay_lower_third" if graphic
                                   else None),
@@ -757,8 +841,9 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "preferred_type": "video",
             }
             shots.append(shot)
-            cursor += duration
-            since_graphic = 0.0 if graphic else since_graphic + duration
+            cursor += durations[n]
+            since_graphic = 0.0 if graphic else \
+                since_graphic + durations[n]
     return shots
 
 
@@ -806,6 +891,16 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
         reasons.append(
             f"fotos paradas {photos}/{licensed} acima do teto de "
             f"{int(PHOTO_MAX_RATIO * 100)}% dos planos licenciados")
+    hook_opening = [x for x in shots
+                    if str(x.get("beat") or "") == "hook"
+                    and float(x.get("start_seconds") or 0)
+                    < HOOK_OPENING_SECONDS]
+    if total >= 30 and hook_opening and \
+            len(hook_opening) < HOOK_OPENING_SHOTS:
+        reasons.append(
+            f"hook estatico: {len(hook_opening)} plano(s) nos "
+            f"primeiros {HOOK_OPENING_SECONDS:.0f}s "
+            f"(minimo {HOOK_OPENING_SHOTS} cortes curtos)")
     expected_min = int(total / (SHOT_MAX_SECONDS + 0.5))
     if len(shots) < expected_min:
         reasons.append(
@@ -822,7 +917,8 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
 def select_shot_candidates(
         shots: Sequence[Dict[str, Any]],
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
-        *, vetted_ids: Optional[set] = None
+        *, vetted_ids: Optional[set] = None,
+        excluded_ids: Optional[Any] = None
         ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Escolhe asset único por plano: vídeo primeiro, foto com teto.
 
@@ -887,6 +983,16 @@ def select_shot_candidates(
                 continue
             key = (f"{candidate.get('source')}:"
                    f"{candidate.get('source_asset_id')}")
+            # Rejeitado explicitamente pela vetagem visual nunca
+            # volta pelo relaxamento (logo realtor pos-#41).
+            if isinstance(excluded_ids, dict):
+                # Rejeitado numa batida (logo nos pixels) nao
+                # volta em outra batida/resgate.
+                if any(key in (v or set())
+                       for v in excluded_ids.values()):
+                    continue
+            elif excluded_ids is not None and key in excluded_ids:
+                continue
             sha = candidate.get("sha256")
             if key in used_ids or (sha and sha in used_sha):
                 continue
@@ -996,6 +1102,7 @@ def contact_sheet_vetting(
                 "not_vetted_beats": list(beats_with_candidates),
                 "long_production_auto_approval_blocked": True,
                 "approved_ids": None,
+                "rejected_ids": {},
                 "candidate_evidence": [],
                 "diagnostics": [{"beat": b, "status": "NOT_VETTED",
                                  "kind": "skipped",
@@ -1009,6 +1116,7 @@ def contact_sheet_vetting(
                 "correspondence": []}
     approved: set = set()
     approved_by_beat: Dict[str, set] = {}
+    rejected_by_beat: Dict[str, set] = {}
     candidate_evidence: List[Dict[str, Any]] = []
     calls = 0
     http_calls = 0
@@ -1091,6 +1199,25 @@ def contact_sheet_vetting(
                         entry.get("relevance_score")),
                     "image_sha256_sent": sha,
                     "preview_sha256": entry.get("preview_sha256")})
+        raw_rejected = result.get("rejected_ids") \
+            if isinstance(result, dict) else None
+        rejected_by_beat[str(beat)] = {
+            str(i) for i in (raw_rejected or [])}
+        # Descricao denuncia logo/fumaca/trading/borrado: APPROVE
+        # do modelo nao sustenta; vira rejeitado explicito.
+        for entry in list(candidate_evidence):
+            if entry.get("beat") == str(beat) and \
+                    vetting_description_blocked(
+                        entry.get("description"),
+                        entry.get("correspondence")):
+                candidate_evidence.remove(entry)
+                evidenced.discard(entry["candidate_id"])
+                beat_ids.discard(entry["candidate_id"])
+                rejected_by_beat[str(beat)].add(
+                    entry["candidate_id"])
+                errors.append(
+                    f"{beat}: aprovado com descricao incompativel "
+                    f"rejeitado ({entry['candidate_id']})")
         missing_evidence = sorted(beat_ids - evidenced)
         if missing_evidence:
             errors.append(
@@ -1120,6 +1247,8 @@ def contact_sheet_vetting(
             # producao longa; revisao humana auditavel a parte.
             "long_production_auto_approval_blocked": status != "ok",
             "approved_ids": approved_by_beat if vetted_beats else None,
+            "rejected_ids": {b: sorted(v) for b, v in
+                             rejected_by_beat.items()},
             "correspondence": [
                 {"beat": beat,
                  "approved_ids": sorted(ids),
@@ -1220,13 +1349,31 @@ def render_graphic_overlay(base_image, text: str,
                 continue
         return ImageFont.load_default()
 
+    # Auto-fit dentro da faixa com margem segura: fonte fixa
+    # estourava a direita do card (WAY 1/7 pos-#41).
+    band_x0, band_y0, band_x1, band_y1 = OVERLAY_BAND
+    text_x = band_x0 + 76
+    max_w = band_x1 - text_x - 36
+
+    def fit(value, start, min_size=24):
+        size = start
+        while size > min_size:
+            f = font(size)
+            if draw.textlength(value, font=f) <= max_w:
+                return f, size
+            size -= 4
+        return font(min_size), min_size
+
     main = (text or "7 WAYS")[:40].upper()
-    draw.text((140, 106), main, fill=(255, 255, 255, 255),
-              font=font(92), stroke_width=3,
-              stroke_fill=(0, 0, 0, 255))
+    main_font, main_size = fit(main, 92)
+    draw.text((text_x, band_y0 + 34), main,
+              fill=(255, 255, 255, 255), font=main_font,
+              stroke_width=3, stroke_fill=(0, 0, 0, 255))
     if subtitle:
-        draw.text((144, 226), subtitle[:64].upper(),
-                  fill=(245, 197, 66, 255), font=font(40))
+        sub = subtitle[:64].upper()
+        sub_font, _ = fit(sub, 40)
+        draw.text((text_x + 4, band_y1 - 66), sub,
+                  fill=(245, 197, 66, 255), font=sub_font)
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()
