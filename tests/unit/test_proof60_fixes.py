@@ -91,4 +91,4 @@ def test_layout_claim_only_for_local_split_variant():
     # cache/OpenRouter declaram layout nao verificado.
     assert src.count('"text_overlaps_subject": False') == 1
     assert src.count('"text_overlaps_subject": None') == 2
-    assert "image.paste(layer, (0, 70), layer)" in src
+    assert "image.paste(layer, (0, 0), layer)" in src
