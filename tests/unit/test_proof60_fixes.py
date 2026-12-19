@@ -67,3 +67,28 @@ def test_thumbnail_text_never_overlaps_subject(tmp_path):
         # Painel direito mantem o still (vermelho), sem texto por cima.
         r, g, b = img.getpixel((1100, 360))
         assert r > 150 and g < 90
+
+
+def test_vetting_picks_orders_by_computed_relevance():
+    # Pool nao carrega relevance_score: ordenar pelo campo ausente
+    # mantinha os 6 primeiros da busca, nao os mais relevantes.
+    from cloud_hub.opportunity_production import vetting_picks
+    generic = [{"preview_url": f"https://x/{i}.jpg",
+                "tags_text": "person phone street city"}
+               for i in range(6)]
+    relevant = {"preview_url": "https://x/r.jpg",
+                "tags_text": "weekly report dashboard chart screen"}
+    picks = vetting_picks(generic + [relevant], "way_1",
+                          lambda url: True, limit=6)
+    assert picks[0] is relevant
+    assert len(picks) == 6
+
+
+def test_layout_claim_only_for_local_split_variant():
+    src = open("cloud_hub/opportunity_production.py",
+               encoding="utf-8").read()
+    # So a variante local dividida declara sem sobreposicao;
+    # cache/OpenRouter declaram layout nao verificado.
+    assert src.count('"text_overlaps_subject": False') == 1
+    assert src.count('"text_overlaps_subject": None') == 2
+    assert "image.paste(layer, (0, 70), layer)" in src

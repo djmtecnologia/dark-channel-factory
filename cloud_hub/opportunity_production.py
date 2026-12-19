@@ -135,6 +135,29 @@ THUMBNAIL_KNOWN_COST_USD_PER_CALL = {
 THUMBNAIL_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/images"
 THUMBNAIL_W, THUMBNAIL_H = 1280, 720
 THUMB_TEXT_ZONE_W = 620  # zona livre do texto; still a direita
+
+def vetting_picks(candidates, beat, allowed, limit=6):
+    """6 previews mais relevantes p/ folha de vetagem.
+
+    Candidatos do pool NAO carregam relevance_score (a relevancia e
+    calculada na selecao contra o plano); ordenar pelo campo ausente
+    mantinha os 6 primeiros da busca. Calcula candidate_relevance
+    contra a batida (way_N -> way_number)."""
+    way = None
+    text = str(beat or "")
+    if text.startswith("way_"):
+        try:
+            way = int(text.split("_", 1)[1])
+        except ValueError:
+            way = None
+    shot = {"beat": text, "way_number": way, "query": ""}
+    pool = [c for c in candidates
+            if c.get("preview_url")
+            and not blocked_candidate_reason(c)
+            and allowed(str(c.get("preview_url")))]
+    return sorted(
+        pool,
+        key=lambda c: -candidate_relevance(c, shot))[:limit]
 THUMBNAIL_MAX_IMAGE_BYTES = 15 * 1024 * 1024
 THUMBNAIL_MAX_PIXELS = 3840 * 2160
 _MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/"
@@ -2413,13 +2436,8 @@ class OpportunityProduction:
         # 12 previews estouraram 420s na batida way_1 (2026-12-19):
         # folha enxuta com os 6 mais relevantes; falha continua
         # NOT_VETTED, nunca aprovacao.
-        picks = sorted(
-            [c for c in candidates
-             if c.get("preview_url")
-             and not blocked_candidate_reason(c)
-             and self._asset_url_allowed(
-                 str(c.get("preview_url")))],
-            key=lambda c: -float(c.get("relevance_score") or 0))[:6]
+        picks = vetting_picks(
+            candidates, beat, self._asset_url_allowed, limit=6)
         if not picks:
             raise VisionVettingError(
                 "no_preview", "sem preview licenciado p/ vetagem",
@@ -3349,7 +3367,7 @@ class OpportunityProduction:
                 stroke_fill=(0, 0, 0, 255))
             y += line_h
         layer = layer.rotate(3, resample=Image.BICUBIC, expand=False)
-        image.paste(layer, (8, 70), layer)
+        image.paste(layer, (0, 70), layer)
         path = thumb_dir / f"variante_{letter}.jpg"
         if path.is_symlink():
             raise OpportunityBlocked(
@@ -3370,6 +3388,7 @@ class OpportunityProduction:
                            "subject_zone": [THUMB_TEXT_ZONE_W, 0,
                                             THUMBNAIL_W,
                                             THUMBNAIL_H],
+                           "layout_verified": True,
                            "text_overlaps_subject": False},
                 "sha256": _sha256_file(path),
                 "legibility": thumbnail_legibility(path.read_bytes())}
@@ -3437,12 +3456,10 @@ class OpportunityProduction:
                 "cost_source": cached.get("cost_source"),
                 "prompt": cached.get("prompt") or prompts[letter],
                 "width": THUMBNAIL_W, "height": THUMBNAIL_H,
-                "layout": {"text_zone": [0, 0, THUMB_TEXT_ZONE_W,
-                                         THUMBNAIL_H],
-                           "subject_zone": [THUMB_TEXT_ZONE_W, 0,
-                                            THUMBNAIL_W,
-                                            THUMBNAIL_H],
-                           "text_overlaps_subject": False},
+                # Cache/OpenRouter nao tem layout dividido
+                # garantido: nao declarar sem sobreposicao.
+                "layout": {"layout_verified": False,
+                           "text_overlaps_subject": None},
                 "sha256": cached["sha256"],
                 "legibility": legibility}
         blocker = self.pconfig.thumbnail_openrouter_blocker()
@@ -3581,12 +3598,10 @@ class OpportunityProduction:
                         "reserved_usd": record["reserved_usd"],
                         "prompt": prompt_used,
                         "width": THUMBNAIL_W, "height": THUMBNAIL_H,
-                "layout": {"text_zone": [0, 0, THUMB_TEXT_ZONE_W,
-                                         THUMBNAIL_H],
-                           "subject_zone": [THUMB_TEXT_ZONE_W, 0,
-                                            THUMBNAIL_W,
-                                            THUMBNAIL_H],
-                           "text_overlaps_subject": False},
+                # Cache/OpenRouter nao tem layout dividido
+                # garantido: nao declarar sem sobreposicao.
+                "layout": {"layout_verified": False,
+                           "text_overlaps_subject": None},
                         "sha256": _sha256_bytes(normalized),
                         "legibility": legibility}
                     break
