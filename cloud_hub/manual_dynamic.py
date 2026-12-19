@@ -32,6 +32,7 @@ import io
 import math
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 MANUAL_FORMAT = "manual_7_ways_v1"
@@ -47,6 +48,41 @@ WORDS_PER_SECOND = 3.15
 # nunca entra silencioso — rebusca ou gráfico local/recusa.
 MIN_RELEVANCE_SCORE = 1.0
 GRAPHIC_MAX_RATIO = 0.25
+# Faixa WAY no topo (x0,y0,x1,y1) em 1920x1080: fora da zona da
+# legenda inferior, sem sobrepor o texto queimado.
+OVERLAY_BAND = (64, 56, 1180, 292)
+SUBTITLE_ZONE_TOP = 820
+
+
+OUTPUT_TIMEZONE = "America/Sao_Paulo"
+
+
+def output_date_folder(job_data=None, is_pilot=False, now=None):
+    """Pasta videos_finais/DD-MM-YYYY na data local de Sao Paulo.
+
+    Piloto/prova (upload desligado) usa HOJE local, nunca amanha nem
+    UTC. scheduled_at explicito converte p/ America/Sao_Paulo.
+    Legado sem agendamento mantem amanha (fluxo de publicacao)."""
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(OUTPUT_TIMEZONE)
+    job_data = job_data or {}
+    if job_data.get("scheduled_at"):
+        try:
+            iso = str(job_data["scheduled_at"]).replace("Z", "+00:00")
+            parsed = datetime.fromisoformat(iso)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=tz)
+            return parsed.astimezone(tz).strftime("%d-%m-%Y")
+        except Exception:
+            pass
+    base = now or datetime.now(tz)
+    if base.tzinfo is None:
+        base = base.replace(tzinfo=timezone.utc)
+    local = base.astimezone(tz)
+    if is_pilot or job_data.get("proof_seconds"):
+        return local.strftime("%d-%m-%Y")
+    return (local + timedelta(days=1)).strftime("%d-%m-%Y")
+
 
 
 def graphic_fallback_budget(total_shots: int,
@@ -397,9 +433,9 @@ _BEAT_QUERIES = {
                       "person planning budget spreadsheet screen"],
 }
 _WAY_QUERIES = {
-    1: ["person defining task list software screen demonstration",
-        "weekly report dashboard chart screen demonstration",
-        "calendar schedule weekly task planning screen"],
+    1: ["weekly report dashboard chart screen demonstration",
+        "person reviewing report dashboard automation screen",
+        "task list software dashboard screen demonstration"],
     2: ["single ai assistant software screen demonstration",
         "person working one laptop software dashboard",
         "organized digital files folders screen"],
@@ -450,7 +486,20 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "green characters", "code lines",
                     "hacker terminal", "terminal hacker",
                     "hacker code", "matrix rain",
-                    "falling code", "code rain")
+                    "falling code", "code rain",
+                    # Auditoria prova60 2026-12-19: logo de site
+                    # imobiliario visivel, tela CAD 3D no disclosure,
+                    # jovem lendo em biblioteca e icone animado fraco
+                    # nao demonstram relatorio/dashboard/automacao.
+                    "real estate website", "real estate logo",
+                    "realtor logo", "property listing website",
+                    "house hunting website", "cad software",
+                    "cad design", "3d modeling", "3d modelling",
+                    "3d model screen", "engineering cad",
+                    "reading in library", "library reading",
+                    "student reading book", "young man reading",
+                    "animated icon", "cartoon icon",
+                    "shopping cart icon", "laptop icon animation")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -465,6 +514,9 @@ _CONTEXTUAL_BLOCK = {
                  "green", "programming"},
     "hacker": {"terminal", "code", "dark", "hoodie", "screen",
                "programming", "computer"},
+    "realtor": {"logo", "website", "com", "screen", "laptop"},
+    "cad": {"software", "screen", "design", "engineering", "3d"},
+    "library": {"reading", "book", "student", "studying"},
 }
 
 
@@ -1152,10 +1204,12 @@ def render_graphic_overlay(base_image, text: str,
     top = (image.height - 1080) // 2
     image = image.crop((left, top, left + 1920, top + 1080))
     draw = ImageDraw.Draw(image, "RGBA")
-    draw.rounded_rectangle([64, 780, 1180, 1016], radius=28,
+    # Faixa no topo: lower-third em y780-1016 sobrepunha a legenda
+    # amarela queimada (auditoria prova60 2026-12-19).
+    draw.rounded_rectangle([64, 56, 1180, 292], radius=28,
                            fill=(10, 14, 28, 225),
                            outline=(245, 197, 66, 255), width=6)
-    draw.rectangle([64, 780, 92, 1016], fill=(245, 197, 66, 255))
+    draw.rectangle([64, 56, 92, 292], fill=(245, 197, 66, 255))
 
     def font(size: int):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
@@ -1167,11 +1221,11 @@ def render_graphic_overlay(base_image, text: str,
         return ImageFont.load_default()
 
     main = (text or "7 WAYS")[:40].upper()
-    draw.text((140, 830), main, fill=(255, 255, 255, 255),
+    draw.text((140, 106), main, fill=(255, 255, 255, 255),
               font=font(92), stroke_width=3,
               stroke_fill=(0, 0, 0, 255))
     if subtitle:
-        draw.text((144, 950), subtitle[:64].upper(),
+        draw.text((144, 226), subtitle[:64].upper(),
                   fill=(245, 197, 66, 255), font=font(40))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)

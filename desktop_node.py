@@ -746,6 +746,9 @@ def detect_best_encoder():
 CLOUD_HUB_URL = os.getenv("CLOUD_HUB_URL", "https://dark-channel-factory.vercel.app")
 WORKER_REGION = "North America"
 ASSETS_CACHE = get_resource_path("assets_cache")
+# Legenda longa um pouco mais abaixo (Derik 2026-12-19): MarginV
+# menor = mais perto da borda inferior; 30 nao corta (outline/shadow).
+LONG_SUBTITLE_MARGIN_V = 30
 OUTPUT_DIR = get_resource_path("videos_finais")
 os.makedirs(ASSETS_CACHE, exist_ok=True)
 os.makedirs(OUTPUT_DIR, exist_ok=True)
@@ -2575,7 +2578,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         best_enc = detect_best_encoder()
         args_burn = [
             ffmpeg_exe, "-i", output_long_clean,
-            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
             "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
             "-pix_fmt", best_enc["pix_fmt"]
         ]
@@ -2586,7 +2589,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         if res_burn.returncode != 0:
             args_burn_cpu = [
                 ffmpeg_exe, "-i", output_long_clean,
-                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-c:a", "copy", output_long, "-y"
             ]
@@ -2717,7 +2720,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         best_enc = detect_best_encoder()
         args_burn = [
             ffmpeg_exe, "-i", output_long_clean,
-            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
             "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
             "-pix_fmt", best_enc["pix_fmt"]
         ]
@@ -2730,7 +2733,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             print("⚠️ Falha na gravação de legendas por hardware. Usando fallback CPU...")
             args_burn_cpu = [
                 ffmpeg_exe, "-i", output_long_clean,
-                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV=50,PrimaryColour=&H00FFFF&'",
+                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
                 "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
                 "-c:a", "copy", output_long, "-y"
             ]
@@ -3291,14 +3294,14 @@ def render_video(job_data):
         # Pega a data do agendamento ou por padrão: AMANHÃ
         # (O usuário solicitou para gerar os errados hoje e deixar o agendamento pra amanhã)
         pub_date = datetime.now() + timedelta(days=1)
-        
         if job_data.get("scheduled_at"):
             try:
                 iso_str = job_data.get("scheduled_at").replace('Z', '+00:00')
                 pub_date = datetime.fromisoformat(iso_str)
             except: pass
-        
-        date_folder = pub_date.strftime("%d-%m-%Y")
+        # Piloto/prova: hoje America/Sao_Paulo (nao amanha/UTC).
+        from cloud_hub.manual_dynamic import output_date_folder
+        date_folder = output_date_folder(job_data, is_pilot=is_pilot)
         
         # Mapeia idioma para pasta de país
         LANG_TO_COUNTRY = {"en-US": "US", "pt-BR": "BR", "es-ES": "ES", "fr-FR": "FR", "de-DE": "DE"}
