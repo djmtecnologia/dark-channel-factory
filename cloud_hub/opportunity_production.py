@@ -134,6 +134,7 @@ THUMBNAIL_KNOWN_COST_USD_PER_CALL = {
 }
 THUMBNAIL_OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/images"
 THUMBNAIL_W, THUMBNAIL_H = 1280, 720
+THUMB_TEXT_ZONE_W = 620  # zona livre do texto; still a direita
 THUMBNAIL_MAX_IMAGE_BYTES = 15 * 1024 * 1024
 THUMBNAIL_MAX_PIXELS = 3840 * 2160
 _MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/"
@@ -2409,11 +2410,16 @@ class OpportunityProduction:
         from PIL import Image, ImageDraw
         from cloud_hub.vision_vetting import (
             OllamaVisionClient, VisionVettingError, contact_sheet_schema)
-        picks = [c for c in candidates
-                 if c.get("preview_url")
-                 and not blocked_candidate_reason(c)
-                 and self._asset_url_allowed(
-                     str(c.get("preview_url")))][:12]
+        # 12 previews estouraram 420s na batida way_1 (2026-12-19):
+        # folha enxuta com os 6 mais relevantes; falha continua
+        # NOT_VETTED, nunca aprovacao.
+        picks = sorted(
+            [c for c in candidates
+             if c.get("preview_url")
+             and not blocked_candidate_reason(c)
+             and self._asset_url_allowed(
+                 str(c.get("preview_url")))],
+            key=lambda c: -float(c.get("relevance_score") or 0))[:6]
         if not picks:
             raise VisionVettingError(
                 "no_preview", "sem preview licenciado p/ vetagem",
@@ -2448,7 +2454,7 @@ class OpportunityProduction:
                 stage="download_previews",
                 model=self.pconfig.dynamic_vision_model)
         picks = shown
-        cols = 4
+        cols = 3
         rows = (len(thumbs) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * 256, rows * 168), (10, 10, 10))
         draw = ImageDraw.Draw(sheet)
@@ -2470,7 +2476,9 @@ class OpportunityProduction:
             "APPROVE only thumbnails that clearly demonstrate this "
             "beat's intent. REJECT generic people on phones, "
             "subscribe/like/social animations, green screen, "
-            "watermarks, unreadable programming code, terminal/"
+            "watermarks, visible brand/website logos, CAD or 3D "
+            "modeling screens, library reading, animated icons, "
+            "unreadable programming code, terminal/"
             "hacker scenes, glitch/matrix artifacts and scenes "
             "unrelated to the intent. Reply JSON only: "
             '{"evaluations": [{"index": 1, "description": "...", '
@@ -2480,7 +2488,7 @@ class OpportunityProduction:
             self.pconfig.ollama_base_url,
             self.pconfig.dynamic_vision_model,
             self.pconfig.dynamic_vision_timeout,
-            # 12 avaliacoes x (descricao+correspondencia+chaves)
+            # 6 avaliacoes x (descricao+correspondencia+chaves)
             # estouravam 640 tokens e truncavam o JSON (minutos
             # jogados fora); escala com o nº de candidatos.
             num_predict=min(1024, 128 + 80 * len(picks)),
@@ -3119,7 +3127,7 @@ class OpportunityProduction:
                 "note": "nenhum still extraivel dos assets "
                         "materializados; contact sheet nao inventada"}
             return self._contact_sheet
-        cols = 4
+        cols = 3
         rows = (len(thumbs) + cols - 1) // cols
         sheet = Image.new("RGB", (cols * 320, rows * 210),
                           (10, 10, 10))
@@ -3243,18 +3251,22 @@ class OpportunityProduction:
             still = self._thumbnail_still(
                 str(cand["local_asset_path"]))
             if still is not None and min(still.size) >= 200:
-                # Crop-fill 16:9 focal à direita (pessoa/cartão),
-                # sem esticar; texto ocupa a esquerda.
-                scale = max(THUMBNAIL_W / still.width,
+                # Layout dividido (Derik 2026-12-19: texto na frente
+                # da imagem): still so no painel direito, texto so
+                # na zona livre esquerda; nunca sobre o sujeito.
+                panel_w = THUMBNAIL_W - THUMB_TEXT_ZONE_W
+                scale = max(panel_w / still.width,
                             THUMBNAIL_H / still.height)
                 resized = still.resize(
-                    (max(THUMBNAIL_W, int(still.width * scale)),
+                    (max(panel_w, int(still.width * scale)),
                      max(THUMBNAIL_H, int(still.height * scale))))
-                left = max(0, resized.width - THUMBNAIL_W)
+                left = max(0, (resized.width - panel_w) // 2)
                 top = max(0, (resized.height - THUMBNAIL_H) // 2)
-                image = resized.crop(
-                    (left, top, left + THUMBNAIL_W,
-                     top + THUMBNAIL_H))
+                panel = resized.crop(
+                    (left, top, left + panel_w, top + THUMBNAIL_H))
+                image = Image.new(
+                    "RGB", (THUMBNAIL_W, THUMBNAIL_H), (10, 12, 34))
+                image.paste(panel, (THUMB_TEXT_ZONE_W, 0))
                 base_asset = cand
                 break
         if image is None:
@@ -3265,23 +3277,27 @@ class OpportunityProduction:
                 shade = int(60 * x / THUMBNAIL_W)
                 grad.line([(x, 0), (x, THUMBNAIL_H)],
                           fill=(12 + shade, 10, 40 + shade))
+            # Sem still: disco de acento no painel direito mantem
+            # contraste/bordas do gate de legibilidade.
+            grad.ellipse([760, 110, 1160, 510], fill=accent,
+                         outline=(255, 255, 255), width=14)
+            grad.ellipse([830, 180, 1090, 440],
+                         fill=(10, 12, 34))
         else:
             image = ImageEnhance.Color(image).enhance(1.35)
             image = ImageEnhance.Contrast(image).enhance(1.15)
             image = ImageEnhance.Sharpness(image).enhance(1.4)
-        # Gradiente escuro só atrás do texto (esquerda) e rodapé:
-        # o still/emotion continua visível à direita.
+        # Painel de texto solido na zona livre esquerda; nenhum
+        # gradiente/texto sobre o still do painel direito.
         shade = Image.new("RGBA", (THUMBNAIL_W, THUMBNAIL_H),
                           (0, 0, 0, 0))
         shade_draw = ImageDraw.Draw(shade)
-        for x in range(820):
-            alpha = int(215 * (1 - x / 820) ** 1.4)
-            shade_draw.line([(x, 0), (x, THUMBNAIL_H)],
-                            fill=(0, 0, 0, alpha))
-        for y in range(THUMBNAIL_H - 180, THUMBNAIL_H):
-            alpha = int(120 * (y - (THUMBNAIL_H - 180)) / 180)
-            shade_draw.line([(0, y), (THUMBNAIL_W, y)],
-                            fill=(0, 0, 0, alpha))
+        shade_draw.rectangle(
+            [0, 0, THUMB_TEXT_ZONE_W, THUMBNAIL_H],
+            fill=(10, 12, 34, 255))
+        shade_draw.rectangle(
+            [THUMB_TEXT_ZONE_W - 8, 0, THUMB_TEXT_ZONE_W,
+             THUMBNAIL_H], fill=(245, 197, 66, 255))
         image = Image.alpha_composite(
             image.convert("RGBA"), shade).convert("RGB")
         draw = ImageDraw.Draw(image)
@@ -3305,7 +3321,7 @@ class OpportunityProduction:
         words = hook_text.split()
         lines = words if len(words) <= 3 else [
             " ".join(words[:-1]), words[-1]]
-        box_w, box_h = 800, 500
+        box_w, box_h = THUMB_TEXT_ZONE_W - 80, 500
         size = 250
         while size > 70:
             f = font(size)
@@ -3314,7 +3330,7 @@ class OpportunityProduction:
                     len(lines) * int(size * 1.05) <= box_h:
                 break
             size -= 10
-        layer = Image.new("RGBA", (900, 560), (0, 0, 0, 0))
+        layer = Image.new("RGBA", (THUMB_TEXT_ZONE_W, 560), (0, 0, 0, 0))
         layer_draw = ImageDraw.Draw(layer)
         f = font(size)
         line_h = int(size * 1.05)
@@ -3349,6 +3365,12 @@ class OpportunityProduction:
                     (base_asset.get("selected_asset") or {}).get(
                         "source_asset_id") if base_asset else None),
                 "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                "layout": {"text_zone": [0, 0, THUMB_TEXT_ZONE_W,
+                                         THUMBNAIL_H],
+                           "subject_zone": [THUMB_TEXT_ZONE_W, 0,
+                                            THUMBNAIL_W,
+                                            THUMBNAIL_H],
+                           "text_overlaps_subject": False},
                 "sha256": _sha256_file(path),
                 "legibility": thumbnail_legibility(path.read_bytes())}
 
@@ -3415,6 +3437,12 @@ class OpportunityProduction:
                 "cost_source": cached.get("cost_source"),
                 "prompt": cached.get("prompt") or prompts[letter],
                 "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                "layout": {"text_zone": [0, 0, THUMB_TEXT_ZONE_W,
+                                         THUMBNAIL_H],
+                           "subject_zone": [THUMB_TEXT_ZONE_W, 0,
+                                            THUMBNAIL_W,
+                                            THUMBNAIL_H],
+                           "text_overlaps_subject": False},
                 "sha256": cached["sha256"],
                 "legibility": legibility}
         blocker = self.pconfig.thumbnail_openrouter_blocker()
@@ -3553,6 +3581,12 @@ class OpportunityProduction:
                         "reserved_usd": record["reserved_usd"],
                         "prompt": prompt_used,
                         "width": THUMBNAIL_W, "height": THUMBNAIL_H,
+                "layout": {"text_zone": [0, 0, THUMB_TEXT_ZONE_W,
+                                         THUMBNAIL_H],
+                           "subject_zone": [THUMB_TEXT_ZONE_W, 0,
+                                            THUMBNAIL_W,
+                                            THUMBNAIL_H],
+                           "text_overlaps_subject": False},
                         "sha256": _sha256_bytes(normalized),
                         "legibility": legibility}
                     break
