@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 
 from cloud_hub.manual_dynamic import (
-    build_manual_script, build_shot_list, contact_sheet_vetting,
+    BLOCKLIST_VERSION, build_manual_script, build_shot_list, contact_sheet_vetting,
     manual_title, proof_slice, render_graphic_card, rhythm_gate,
     select_shot_candidates, validate_manual_script,
 )
@@ -339,7 +339,7 @@ def test_proof_researches_when_cache_relevance_zero(tmp_path):
                 for beat, pool in manifest.items()
                 if not beat.startswith('_')}
     (dyn / "candidates.json").write_text(
-        _json.dumps({"_blocklist_version": 2, **poisoned}),
+        _json.dumps({"_blocklist_version": BLOCKLIST_VERSION, **poisoned}),
         encoding="utf-8")
     calls["search"].clear()
     second = producer.produce(rank=1, now=NOW, proof_seconds=60)
@@ -425,7 +425,7 @@ def test_subscribe_trap_blocked_invoice_passes_and_cache_researches(
                 for beat, pool in manifest.items()
                 if not beat.startswith('_')}
     (dyn / "candidates.json").write_text(
-        _json.dumps({"_blocklist_version": 2, **poisoned}),
+        _json.dumps({"_blocklist_version": BLOCKLIST_VERSION, **poisoned}),
         encoding="utf-8")
     calls["search"].clear()
     second = producer.produce(rank=1, now=NOW, proof_seconds=60)

@@ -1077,7 +1077,9 @@ def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
                f"Dark uncluttered background with "
                f"{_THUMBNAIL_ACCENTS[letter]} accent. ")
             + f"Composition: {_THUMBNAIL_COMPOSITIONS[letter]}. "
-            "Strong emotion and curiosity, cinematic rim light, "
+            "Photorealistic close-up of a fictional person with "
+            "strong shocked/frustrated emotion looking at the "
+            "camera, cinematic rim light, "
             "bold saturated colors, safe "
             "margins on all edges, nothing cropped at the border. "
             f"The ONLY text in the image is exactly "
@@ -1090,7 +1092,8 @@ def build_thumbnail_prompts(*, title: str, brief: Dict[str, Any],
             "person or creator, no face likeness, no logos, no brand "
             "marks, no watermark, no other words, letters or numbers "
             "anywhere, no blurry or misspelled text, no clutter, no "
-            "distorted hands or faces.")
+            "distorted hands or faces, no icon, no cartoon, no "
+            "line art, no flat illustration, no vector art.")
     return prompts
 
 
@@ -3281,6 +3284,12 @@ class OpportunityProduction:
 
         candidates = [m for m in materialized
                       if m.get("kind") != "graphic"
+                      and not blocked_candidate_reason({
+                          **(m.get("selected_asset") or {}),
+                          "tags_text": " ".join(str(x or "") for x in (
+                              m.get("query"),
+                              (m.get("selected_asset") or {})
+                              .get("tags_text")))})
                       and (m.get("selected_asset") or {}).get(
                           "source") != "local_graphic"
                       and "_graphic" not in str(
@@ -3501,6 +3510,11 @@ class OpportunityProduction:
                         text, title, language_code).get(letter)) or path.is_symlink() \
                     or not path.is_file():
                 continue
+            # Prompt mudou (ex.: fotorealista pos-icone): variante
+            # antiga nao reaproveita; gasto previo segue no teto.
+            if cached.get("prompt") and \
+                    cached.get("prompt") != prompts[letter]:
+                continue
             if cached.get("sha256") != _sha256_file(path):
                 continue
             legibility = thumbnail_legibility(path.read_bytes())
@@ -3524,8 +3538,8 @@ class OpportunityProduction:
                 "legibility": legibility}
         blocker = self.pconfig.thumbnail_openrouter_blocker()
         if not allow_paid and not blocker:
-            blocker = ("prova de ritmo não gasta thumbnail paga; "
-                       "variante local provisória até o render cheio")
+            blocker = ("thumbnail paga desligada nesta chamada; "
+                       "variante local provisória")
         if (cache["corrupt"] or cache["prior_spend_unknown"]) \
                 and not blocker:
             blocker = ("manifest de thumbnail anterior ilegível/"
@@ -4176,7 +4190,7 @@ class OpportunityProduction:
             production_dir, materialized, proof=bool(proof_seconds))
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
-            allow_paid=not proof_seconds,
+            allow_paid=True,
             language_code=language_code)
         qr = self._qr(affiliate, production_dir)
         description = self._description(
