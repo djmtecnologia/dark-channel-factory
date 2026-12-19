@@ -44,3 +44,12 @@ def test_thumbnail_prompt_photorealistic_no_icon():
         assert "looking at the camera" in low
         assert "no icon" in low and "no cartoon" in low
         assert "no line art" in low
+
+
+def test_blocklist_no_false_positive_qr_app_icon_dashboard():
+    assert blocked_candidate_reason(
+        {"tags_text": "person laptop qr code screen dashboard"}) is None
+    assert blocked_candidate_reason(
+        {"tags_text": "woman laptop app icon dashboard report"}) is None
+    assert blocked_candidate_reason(
+        {"tags_text": "animated icon shopping cart"})

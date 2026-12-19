@@ -3285,11 +3285,11 @@ class OpportunityProduction:
         candidates = [m for m in materialized
                       if m.get("kind") != "graphic"
                       and not blocked_candidate_reason({
-                          "tags_text": m.get("query") or "",
-                          "title": (m.get("selected_asset") or {})
-                          .get("title") or "",
-                          "page_url": (m.get("selected_asset") or {})
-                          .get("page_url") or ""})
+                          **(m.get("selected_asset") or {}),
+                          "tags_text": " ".join(str(x or "") for x in (
+                              m.get("query"),
+                              (m.get("selected_asset") or {})
+                              .get("tags_text")))})
                       and (m.get("selected_asset") or {}).get(
                           "source") != "local_graphic"
                       and "_graphic" not in str(
@@ -3509,6 +3509,11 @@ class OpportunityProduction:
                     text, thumbnail_variant_texts(
                         text, title, language_code).get(letter)) or path.is_symlink() \
                     or not path.is_file():
+                continue
+            # Prompt mudou (ex.: fotorealista pos-icone): variante
+            # antiga nao reaproveita; gasto previo segue no teto.
+            if cached.get("prompt") and \
+                    cached.get("prompt") != prompts[letter]:
                 continue
             if cached.get("sha256") != _sha256_file(path):
                 continue
