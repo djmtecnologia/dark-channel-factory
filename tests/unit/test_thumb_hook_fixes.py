@@ -139,3 +139,32 @@ def test_thumbnail_text_fills_panel_legible_168(tmp_path):
     with Image.open(variant["path"]) as img:
         r, g, b = img.getpixel((1100, 200))
         assert r > 150 and g < 90  # still intacto, sem texto
+
+
+def test_review_negation_clause_and_blurred_background():
+    # Negacao nao atravessa clausula; fundo desfocado (bokeh) de
+    # pessoa legitima nao veta; palavra inteira (smokeless).
+    assert vetting_description_blocked(
+        "no visible logo, but blue smoke fills the frame")
+    assert not vetting_description_blocked(
+        "person at laptop, blurred background, no logo visible")
+    assert not vetting_description_blocked(
+        "smokeless office, dashboard on screen")
+    assert vetting_description_blocked("blurred screen unreadable")
+
+
+def test_review_rejected_global_across_beats():
+    script = build_manual_script(
+        title="t", brief={}, affiliate_configured=True)
+    shots = build_shot_list(script)
+    cand = {"source": "pexels", "source_asset_id": "logo1",
+            "asset_type": "video", "tags_text": "weekly report "
+            "dashboard screen", "license": "pexels",
+            "download_url": "https://example.com/v.mp4",
+            "width": 1920, "height": 1080}
+    pool = {b: [dict(cand)] for b in
+            {s["beat"] for s in shots}}
+    selected, _ = select_shot_candidates(
+        shots, pool, excluded_ids={"hook": {"pexels:logo1"}})
+    assert all((s.get("selected_asset") or {}).get(
+        "source_asset_id") != "logo1" for s in selected)

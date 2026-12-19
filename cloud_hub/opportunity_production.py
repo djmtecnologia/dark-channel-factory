@@ -2790,8 +2790,7 @@ class OpportunityProduction:
                 "cache_rejected_irrelevant":
                     cache_rejected_irrelevant,
                 "cache_rejected_blocked": cache_rejected_blocked,
-            "cache_invalidated_version": cache_invalidated_version,
-                "cache_invalidated_version":
+            "cache_invalidated_version":
                     cache_invalidated_version,
                 "search_vetoed_blocked": search_vetoed_blocked,
                 "vision_vetting": {
@@ -2886,8 +2885,9 @@ class OpportunityProduction:
                             if key in seen or validate_candidate(
                                     candidate):
                                 continue
-                            if key in ((vetting.get("rejected_ids")
-                                        or {}).get(beat) or set()):
+                            if any(key in (v or set()) for v in
+                                   (vetting.get("rejected_ids")
+                                    or {}).values()):
                                 continue
                             if blocked_candidate_reason(candidate):
                                 search_vetoed_blocked += 1
@@ -3394,8 +3394,10 @@ class OpportunityProduction:
             line_sizes = [max(60, int(sz * scale))
                           for sz in line_sizes]
             total_h = sum(int(sz * 1.02) for sz in line_sizes)
+        # Margem p/ rotacao nao invadir o painel do still.
         layer = Image.new(
-            "RGBA", (THUMB_TEXT_ZONE_W, THUMBNAIL_H), (0, 0, 0, 0))
+            "RGBA", (THUMB_TEXT_ZONE_W - 28, THUMBNAIL_H),
+            (0, 0, 0, 0))
         layer_draw = ImageDraw.Draw(layer)
         y = max(18, (box_h - total_h) // 2 + 10)
         text_top = y
@@ -3413,11 +3415,11 @@ class OpportunityProduction:
         # Seta apontando p/ o sujeito + badge, dentro do painel.
         arrow_y = THUMBNAIL_H - 92
         layer_draw.polygon(
-            [(40, arrow_y), (THUMB_TEXT_ZONE_W - 130, arrow_y),
-             (THUMB_TEXT_ZONE_W - 130, arrow_y - 26),
-             (THUMB_TEXT_ZONE_W - 44, arrow_y + 22),
-             (THUMB_TEXT_ZONE_W - 130, arrow_y + 70),
-             (THUMB_TEXT_ZONE_W - 130, arrow_y + 44),
+            [(40, arrow_y), (THUMB_TEXT_ZONE_W - 158, arrow_y),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y - 26),
+             (THUMB_TEXT_ZONE_W - 72, arrow_y + 22),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y + 70),
+             (THUMB_TEXT_ZONE_W - 158, arrow_y + 44),
              (40, arrow_y + 44)],
             fill=(245, 197, 66, 255), outline=(0, 0, 0, 255))
         layer = layer.rotate(2, resample=Image.BICUBIC, expand=False)

@@ -576,7 +576,9 @@ _VETTING_BLOCKED_PHRASES = (
     "realtor", "website logo", "brand logo", "company logo",
     "visible logo", "logo visible", "blue smoke", "smoke",
     "candlestick", "trading chart", "forex", "crypto chart",
-    "blurred", "blurry", "out of focus", "cad software",
+    "blurred screen", "blurry screen", "blurred inbox",
+    "blurry inbox", "blurred email", "blurry email",
+    "blurred text", "unreadable screen", "cad software",
     "3d modeling", "3d modelling", "library reading",
     "reading in a library", "animated icon", "cartoon icon",
     "green screen", "subscribe button", "watermark")
@@ -591,10 +593,13 @@ def vetting_description_blocked(description: Any,
     nao vale. Negacao explicita ("no logo visible") nao veta."""
     text = f"{description or ''} {correspondence or ''}".lower()
     for phrase in _VETTING_BLOCKED_PHRASES:
-        for m in re.finditer(re.escape(phrase), text):
+        for m in re.finditer(r"\b" + re.escape(phrase) + r"\b",
+                             text):
             before = text[max(0, m.start() - 24):m.start()]
-            if re.search(r"\b(no|not|without|never)\b[^.]*$",
-                         before):
+            # Negacao so vale na mesma clausula: "no logo, but
+            # blue smoke" continua vetando a fumaca.
+            if re.search(r"\b(no|not|without|never)\b"
+                         r"[^.,;]*$", before):
                 continue
             return True
     return False
@@ -798,11 +803,16 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
         # estatico por 7s. Resto da secao em cortes 5-8s.
         durations = [duration] * count
         hook_texts = [None] * count
-        if section == "hook" and section_seconds > HOOK_OPENING_SECONDS:
-            opening = [2.3, 2.3, HOOK_OPENING_SECONDS - 4.6]
-            rest = section_seconds - HOOK_OPENING_SECONDS
-            rest_count = max(1, int(round(rest / SHOT_TARGET_SECONDS)))
-            durations = opening + [rest / rest_count] * rest_count
+        if section == "hook" and section_seconds > 3.0:
+            opening_total = min(HOOK_OPENING_SECONDS,
+                                  section_seconds)
+            third = opening_total / 3.0
+            opening = [third, third, opening_total - 2 * third]
+            rest = section_seconds - opening_total
+            rest_count = (max(1, int(round(
+                rest / SHOT_TARGET_SECONDS))) if rest > 0.5 else 0)
+            durations = opening + ([rest / rest_count] * rest_count
+                                   if rest_count else [])
             count = len(durations)
             hook_texts = (["STOP WASTING $$$", "7 WAYS",
                            "REAL COST. REAL STEPS."]
@@ -976,8 +986,10 @@ def select_shot_candidates(
             # Rejeitado explicitamente pela vetagem visual nunca
             # volta pelo relaxamento (logo realtor pos-#41).
             if isinstance(excluded_ids, dict):
-                if key in (excluded_ids.get(str(shot.get("beat")))
-                           or set()):
+                # Rejeitado numa batida (logo nos pixels) nao
+                # volta em outra batida/resgate.
+                if any(key in (v or set())
+                       for v in excluded_ids.values()):
                     continue
             elif excluded_ids is not None and key in excluded_ids:
                 continue
