@@ -55,7 +55,7 @@ OVERLAY_BAND = (64, 56, 1180, 292)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 2
+BLOCKLIST_VERSION = 3
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -519,7 +519,16 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "blurry inbox", "blurred email", "blurry email",
                     "blurred screen", "blurry screen",
                     "out of focus screen", "website logo",
-                    "brand logo screen", "company logo laptop")
+                    "brand logo screen", "company logo laptop",
+                    # Pos-#42: icone laptop/carrinho, tela CAD e
+                    # codigo no laptop passaram (metadado limpo).
+                    "line art", "cartoon laptop", "icon animation",
+                    "flat icon", "vector illustration",
+                    "animated illustration", "cartoon illustration",
+                    "cad screen", "3d model", "lines of code",
+                    "programming screen", "terminal screen",
+                    "code editor", "software code", "coding laptop",
+                    "person coding", "developer coding")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -546,6 +555,12 @@ _CONTEXTUAL_BLOCK = {
     "inbox": {"blurred", "blurry", "unreadable"},
     "logo": {"website", "brand", "company", "screen", "laptop",
              "visible"},
+    "icon": {"animated", "cartoon", "flat", "laptop", "shopping",
+             "animation", "vector"},
+    "cartoon": {"laptop", "icon", "illustration", "animation"},
+    "illustration": {"vector", "flat", "cartoon", "animated"},
+    "code": {"screen", "editor", "lines", "laptop", "programming",
+             "terminal"},
 }
 
 
@@ -581,7 +596,11 @@ _VETTING_BLOCKED_PHRASES = (
     "blurred text", "unreadable screen", "cad software",
     "3d modeling", "3d modelling", "library reading",
     "reading in a library", "animated icon", "cartoon icon",
-    "green screen", "subscribe button", "watermark")
+    "green screen", "subscribe button", "watermark",
+    "cad", "3d model", "lines of code", "code editor",
+    "programming code", "terminal screen", "line art",
+    "cartoon", "flat icon", "vector illustration",
+    "icon of a laptop", "animated icon")
 
 
 def vetting_description_blocked(description: Any,
