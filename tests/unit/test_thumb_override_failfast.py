@@ -68,3 +68,50 @@ def test_no_override_passes_fail_fast(monkeypatch):
         "OPP_THUMBNAIL_APPROVED_FILE", raising=False)
     with pytest.raises(AssertionError):
         _producer().produce(rank=1, proof_seconds=60)
+
+
+def test_dry_run_does_not_block_on_invalid_override(
+        tmp_path, monkeypatch):
+    # Review #46: dry-run e diagnostico; plano reporta o motivo.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(
+        "OPP_THUMBNAIL_APPROVED_FILE", "thumb-aprovada.jpg")
+    with pytest.raises(AssertionError):
+        _producer().produce(rank=1, proof_seconds=60,
+                            dry_run=True)
+
+
+def test_job_only_still_blocks_on_invalid_override(
+        tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(
+        "OPP_THUMBNAIL_APPROVED_FILE", "thumb-aprovada.jpg")
+    with pytest.raises(OpportunityBlocked):
+        _producer().produce(rank=1, job_only=True)
+
+
+def test_huge_pixels_block_before_any_work(
+        tmp_path, monkeypatch):
+    # Review #46: teto de pixels no fail-fast, nao so no
+    # normalize tardio apos a vetagem.
+    import cloud_hub.opportunity_production as prod
+    thumb = tmp_path / "thumb-aprovada.jpg"
+    Image.new("RGB", (1280, 720), (20, 20, 60)).save(thumb)
+    monkeypatch.setattr(prod, "THUMBNAIL_MAX_PIXELS", 1000)
+    monkeypatch.setenv("OPP_THUMBNAIL_APPROVED_FILE", str(thumb))
+    with pytest.raises(OpportunityBlocked) as exc:
+        _producer().produce(rank=1, proof_seconds=60)
+    assert "pixels" in str(exc.value)
+
+
+def test_relative_symlink_blocks(tmp_path, monkeypatch):
+    real = tmp_path / "real.jpg"
+    Image.new("RGB", (1280, 720), (20, 20, 60)).save(real)
+    link = tmp_path / "thumb-aprovada.jpg"
+    link.symlink_to(real)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(
+        "OPP_THUMBNAIL_APPROVED_FILE", "thumb-aprovada.jpg")
+    with pytest.raises(OpportunityBlocked) as exc:
+        _producer().produce(rank=1, proof_seconds=60)
+    assert "symlink" in str(exc.value)

@@ -1826,8 +1826,14 @@ class OpportunityProduction:
         if not override:
             return None
         ofile = Path(override).expanduser()
-        expected = ofile if ofile.is_absolute() else \
-            Path.cwd() / ofile
+        # Review #46: caminho absoluto normalizado p/ todas as
+        # checagens e p/ o plano — relativo mudaria de alvo se o
+        # cwd mudasse entre plano e _thumbnail(), e o check de
+        # symlink dos parents relativos nao cobre o cwd.
+        expected = Path(os.path.normpath(
+            ofile if ofile.is_absolute()
+            else Path.cwd() / ofile))
+        ofile = expected
         state: Dict[str, Any] = {
             "override": override, "path": ofile,
             "expected_path": str(expected), "valid": False,
@@ -1845,19 +1851,24 @@ class OpportunityProduction:
                     f"{THUMBNAIL_MAX_IMAGE_BYTES} bytes")
             else:
                 from PIL import Image as _Img
+                # Review #46: teto de pixels ANTES do verify() —
+                # sem ele, imagem gigante (bomba) passava no
+                # fail-fast, gastava a vetagem e so falhava no
+                # normalize_thumbnail_image() tardio.
                 with _Img.open(ofile) as _im:
-                    _im.verify()
-                with _Img.open(ofile) as _im:
-                    if _im.format in ("JPEG", "PNG", "WEBP") \
-                            and _im.width >= 320 \
-                            and _im.height >= 180:
-                        state["valid"] = True
-                    else:
-                        state["reason"] = (
-                            "formato/dimensoes invalidos "
-                            f"({_im.format} {_im.width}x"
-                            f"{_im.height}; exige JPEG/PNG/WEBP "
-                            ">= 320x180)")
+                    _fmt, _w, _h = _im.format, _im.width, _im.height
+                if _fmt not in ("JPEG", "PNG", "WEBP") \
+                        or _w < 320 or _h < 180 \
+                        or _w * _h > THUMBNAIL_MAX_PIXELS:
+                    state["reason"] = (
+                        "formato/dimensoes invalidos "
+                        f"({_fmt} {_w}x{_h}; exige JPEG/PNG/WEBP "
+                        f">= 320x180 e <= {THUMBNAIL_MAX_PIXELS} "
+                        "pixels)")
+                else:
+                    with _Img.open(ofile) as _im:
+                        _im.verify()
+                    state["valid"] = True
         except Exception as exc:
             state["reason"] = f"imagem ilegivel ({exc})"
         return state
@@ -4335,8 +4346,12 @@ class OpportunityProduction:
         self._started = self._monotonic()
         # Fail-fast: override de thumb invalido bloqueia em
         # segundos, antes de carregar oportunidade, buscar,
-        # vetar (minutos de llava) ou renderizar.
-        self._validate_thumbnail_override_fail_fast()
+        # vetar (minutos de llava) ou renderizar. Dry-run nao
+        # bloqueia: e diagnostico somente-leitura e o plano ja
+        # reporta invalid_reason/expected_path (review #46).
+        # Job-only mantem o bloqueio: materializa cenas/vetagem.
+        if not dry_run:
+            self._validate_thumbnail_override_fail_fast()
         now = _aware(now) or datetime.now(timezone.utc)
         if proof_seconds is not None and not (
                 15.0 <= float(proof_seconds) <= 120.0):
