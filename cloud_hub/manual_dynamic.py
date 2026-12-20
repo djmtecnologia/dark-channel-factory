@@ -905,6 +905,8 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     seen_sha: Dict[str, int] = {}
     seen_id: Dict[str, int] = {}
     photos = 0
+    videos = 0
+    hook_motion_stills = 0
     licensed = 0
     for shot in shots:
         asset = shot.get("selected_asset") or {}
@@ -925,8 +927,19 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             seen_id[key] = int(shot.get("index") or 0)
         if shot.get("kind") == "licensed":
             licensed += 1
-            if asset.get("asset_type") == "image":
-                photos += 1
+            if asset.get("asset_type") == "video":
+                videos += 1
+            elif asset.get("asset_type") == "image":
+                # Still do hook com texto queimado recebe Ken
+                # Burns forte no render (zoom ate 1.6x): nao e
+                # foto parada. Foto real continua no teto.
+                if shot.get("beat") == "hook" and \
+                        shot.get("hook_overlay_burned") and \
+                        shot.get("motion") in (
+                            "zoom_in", "ken_burns_strong"):
+                    hook_motion_stills += 1
+                else:
+                    photos += 1
     if licensed and photos / licensed > PHOTO_MAX_RATIO:
         reasons.append(
             f"fotos paradas {photos}/{licensed} acima do teto de "
@@ -949,7 +962,9 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     return {"ok": not reasons, "reasons": reasons,
             "shots": len(shots), "total_seconds": round(total, 1),
             "longest_shot_seconds": round(longest, 2),
-            "photos": photos, "licensed": licensed,
+            "photos": photos, "videos": videos,
+            "hook_motion_stills": hook_motion_stills,
+            "licensed": licensed,
             "graphics": sum(1 for s in shots
                             if s.get("kind") == "graphic")}
 
@@ -958,7 +973,8 @@ def select_shot_candidates(
         shots: Sequence[Dict[str, Any]],
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
         *, vetted_ids: Optional[set] = None,
-        excluded_ids: Optional[Any] = None
+        excluded_ids: Optional[Any] = None,
+        photo_cap_override: Optional[int] = None
         ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Escolhe asset único por plano: vídeo primeiro, foto com teto.
 
@@ -972,6 +988,9 @@ def select_shot_candidates(
     last_subtheme = frozenset()
     licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
     photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
+    if photo_cap_override is not None:
+        photo_cap = max(0, min(photo_cap,
+                               int(photo_cap_override)))
     photos = 0
     missing: List[str] = []
     selected: List[Dict[str, Any]] = []
