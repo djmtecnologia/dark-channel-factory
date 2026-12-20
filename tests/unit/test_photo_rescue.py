@@ -68,3 +68,15 @@ def test_photo_cap_override_forca_video_no_resgate():
     assert missing == []
     assert all((s.get("selected_asset") or {}).get("asset_type")
                == "video" for s in selected)
+
+
+def test_still_fora_do_hook_nao_isenta_gate():
+    # hook_overlay_burned fora da batida hook nao vira isencao:
+    # foto real continua contando no teto (review #45).
+    shots = [_shot(i, "image", hook_overlay_burned=True,
+                   motion="ken_burns_strong") for i in range(4, 9)]
+    shots += [_shot(i, "video") for i in range(9, 14)]
+    gate = rhythm_gate(shots)
+    assert gate["hook_motion_stills"] == 0
+    assert gate["photos"] == 5
+    assert gate["ok"] is False

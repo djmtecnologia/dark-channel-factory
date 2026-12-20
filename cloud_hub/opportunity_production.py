@@ -75,7 +75,8 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE, WAYS,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE,
+    PHOTO_MAX_RATIO, WAYS,
     build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
     candidate_relevance, contact_sheet_vetting,
@@ -2905,6 +2906,8 @@ class OpportunityProduction:
                                 self.config)
                         search_calls += 1
                         rescue["research_calls"] += 1
+                        if query not in queries.setdefault(beat, []):
+                            queries[beat].append(query)
                         if beat not in rescue["research_beats"]:
                             rescue["research_beats"].append(beat)
                         self._emit(
@@ -3003,7 +3006,13 @@ class OpportunityProduction:
                 and (x.get("selected_asset") or {}).get(
                     "asset_type") == "image")
         rescue["photos_before_rescue"] = _photo_count(selected)
-        if _photo_count(selected) and sources and \
+        _licensed_sel = sum(1 for x in selected
+                            if x.get("kind") == "licensed")
+        # So resgata acima do teto do gate: foto dentro do teto
+        # nao gasta busca nem marca vetagem parcial (bloquearia
+        # o render longo sem necessidade).
+        if _licensed_sel and _photo_count(selected) / \
+                _licensed_sel > PHOTO_MAX_RATIO and sources and \
                 search_calls < \
                 self.pconfig.dynamic_search_max_calls:
             photo_beats = sorted({
@@ -3037,6 +3046,8 @@ class OpportunityProduction:
                                 self.config)
                         search_calls += 1
                         rescue["research_calls"] += 1
+                        if query not in queries.setdefault(beat, []):
+                            queries[beat].append(query)
                         rescue.setdefault(
                             "photo_research_beats", [])
                         if beat not in rescue["photo_research_beats"]:
@@ -3102,12 +3113,30 @@ class OpportunityProduction:
                         and len(trial_missing) <= len(missing):
                     selected, missing = trial, trial_missing
                     break
-            if rescue.get("research_unvetted_ids"):
+            _unvetted = set(rescue.get(
+                "research_unvetted_ids") or [])
+            _used_unvetted = sorted(
+                f"{(x.get('selected_asset') or {}).get('source')}:"
+                f"{(x.get('selected_asset') or {}).get('source_asset_id')}"
+                for x in selected
+                if f"{(x.get('selected_asset') or {}).get('source')}:"
+                f"{(x.get('selected_asset') or {}).get('source_asset_id')}"
+                in _unvetted)
+            rescue["research_unvetted_used_ids"] = _used_unvetted
+            if _used_unvetted:
                 vetting["status"] = "partial"
                 vetting.setdefault("errors", []).append(
                     "candidatos de resgate video sem vetagem "
-                    "visual registrados (selecao por "
-                    "relevancia/licenca)")
+                    "visual selecionados: "
+                    + ", ".join(_used_unvetted[:10])
+                    + " (selecao por relevancia/licenca)")
+            elif _unvetted and isinstance(
+                    vetting.get("approved_ids"), dict):
+                # Nao selecionado nao consta como aprovado.
+                for _beat in vetting["approved_ids"]:
+                    vetting["approved_ids"][_beat] = {
+                        k for k in vetting["approved_ids"][_beat]
+                        if k not in _unvetted}
         rescue["photos_after_rescue"] = _photo_count(selected)
         rescue["theme_relaxed_shots"] = sum(
             1 for x in selected if x.get("theme_relaxed"))
