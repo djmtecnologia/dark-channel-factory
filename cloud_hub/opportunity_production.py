@@ -82,7 +82,7 @@ from cloud_hub.manual_dynamic import (
     beat_visual_intent, graphic_fallback_budget, manual_title,
     proof_slice, valid_vetting_evidence,
     audit_manual_script, graphic_subtitle, render_graphic_card,
-    render_graphic_overlay,
+    render_graphic_overlay, render_hook_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
 from cloud_hub.opportunity_engine import (
@@ -1843,6 +1843,39 @@ class OpportunityProduction:
             base = {"status": "pending_derik",
                     "approved_variant": None,
                     "source": "vci_package_not_approved"}
+        override = os.getenv(
+            "OPP_THUMBNAIL_APPROVED_FILE", "").strip()
+        if override:
+            ofile = Path(override)
+            # Review #44: symlink em qualquer componente, arquivo
+            # gigante ou nao-imagem nao vira "approved" no plano
+            # (dry-run mentia e read_bytes carregava tudo antes
+            # do teto). Operador local escolhe o caminho, mas o
+            # conteudo precisa ser imagem valida dentro do teto.
+            valid = False
+            try:
+                parts = [ofile, *ofile.parents]
+                if ofile.is_file() and not any(
+                        q.is_symlink() for q in parts) and \
+                        0 < ofile.stat().st_size <= \
+                        THUMBNAIL_MAX_IMAGE_BYTES:
+                    from PIL import Image as _Img
+                    with _Img.open(ofile) as _im:
+                        valid = _im.format in (
+                            "JPEG", "PNG", "WEBP") and \
+                            _im.width >= 320 and _im.height >= 180
+            except Exception:
+                valid = False
+            if valid:
+                base = {"status": "approved",
+                        "approved_variant": "manual",
+                        "source": "manual_ai_approved",
+                        "variant_file": str(ofile)}
+            else:
+                base = {"status": "pending_derik",
+                        "approved_variant": None,
+                        "source": "manual_ai_approved_file_missing",
+                        "variant_file": override}
         base["text"] = text
         base["strategy_source"] = self._thumbnail_strategy(
             opp)["source"]
@@ -2504,7 +2537,9 @@ class OpportunityProduction:
             "blue/colored smoke or abstract clouds, candlestick/"
             "trading/forex/crypto charts, blurred or unreadable "
             "inbox/email screens, "
-            "unreadable programming code, terminal/"
+            "unreadable programming code, code on a laptop screen, "
+            "CAD/3D rendering or architectural models, blurred "
+            "hands, terminal/"
             "hacker scenes, glitch/matrix artifacts and scenes "
             "unrelated to the intent. Reply JSON only: "
             '{"evaluations": [{"index": 1, "description": "...", '
@@ -2522,7 +2557,8 @@ class OpportunityProduction:
         try:
             parsed = client.generate(
                 prompt, buf.getvalue(), contact_sheet_schema(),
-                cache_key_parts=f"beat|{beat}|{intent}")
+                cache_key_parts=(f"beat|{beat}|{intent}|"
+                             f"blocklist-v{BLOCKLIST_VERSION}"))
         except VisionVettingError as exc:
             # Diagnostico local completo (sem secret) p/ Derik.
             try:
@@ -3064,6 +3100,24 @@ class OpportunityProduction:
                     origin = "download_url"
                 asset = {**asset, "sha256": asset.get("sha256")
                          or sha}
+            if str(shot.get("beat") or "") == "hook" and \
+                    shot.get("on_screen_text"):
+                still = self._thumbnail_still(str(path))
+                if still is not None:
+                    hook_path = dyn_dir / \
+                        f"shot_{index:03d}_hook.jpg"
+                    if hook_path.is_symlink():
+                        raise OpportunityBlocked(
+                            f"plano {index}: hook overlay e "
+                            "symlink; recusado")
+                    hook_path.write_bytes(render_hook_overlay(
+                        still, str(shot["on_screen_text"])))
+                    path = hook_path
+                    sha = _sha256_file(path)
+                    asset = {**asset, "asset_type": "image",
+                             "sha256": sha}
+                    shot["hook_overlay_burned"] = True
+                    origin = "hook_overlay"
             if sha in downloaded_hashes:
                 raise OpportunityBlocked(
                     f"plano {index}: arquivo idêntico ao plano "
@@ -3481,6 +3535,39 @@ class OpportunityProduction:
             if selected.is_symlink():
                 raise OpportunityBlocked(
                     "destino da thumbnail aprovada é symlink; recusado")
+            if plan.get("source") == "manual_ai_approved":
+                # Thumb aprovada por Derik (IA manual): normaliza
+                # 1280x720, proveniencia registrada, zero gasto.
+                try:
+                    _ofile = Path(plan["variant_file"])
+                    if _ofile.stat().st_size > \
+                            THUMBNAIL_MAX_IMAGE_BYTES:
+                        raise OpportunityBlocked(
+                            "OPP_THUMBNAIL_APPROVED_FILE acima "
+                            "do teto de bytes")
+                    normalized = normalize_thumbnail_image(
+                        _ofile.read_bytes())
+                except Exception as exc:
+                    raise OpportunityBlocked(
+                        "OPP_THUMBNAIL_APPROVED_FILE ilegivel: "
+                        f"{exc}") from exc
+                selected.write_bytes(normalized)
+                return {"status": "approved",
+                        "approved_variant": "manual",
+                        "source": "manual_ai_approved",
+                        "selected_path": str(selected),
+                        "variants": [],
+                        "sha256": _sha256_bytes(normalized),
+                        "legibility": thumbnail_legibility(
+                            normalized),
+                        "openrouter": {
+                            "calls_made": 0,
+                            "cost_committed_usd": 0.0,
+                            "cost_actual_usd": None,
+                            "reason": "thumb manual aprovada por "
+                                      "Derik via "
+                                      "OPP_THUMBNAIL_APPROVED_FILE; "
+                                      "nenhuma chamada paga"}}
             shutil.copy2(plan["variant_file"], selected)
             return {"status": "approved",
                     "approved_variant": plan["approved_variant"],
@@ -3492,6 +3579,11 @@ class OpportunityProduction:
                         "cost_actual_usd": None,
                         "reason": "variante VCI já aprovada por "
                                   "Derik; nenhuma chamada paga"}}
+        if plan.get("source") == \
+                "manual_ai_approved_file_missing":
+            raise OpportunityBlocked(
+                "OPP_THUMBNAIL_APPROVED_FILE definido mas arquivo "
+                f"nao encontrado: {plan.get('variant_file')}")
         # Pendente: OpenRouter primeiro (exigência de Derik), local
         # só como fallback declarado. Aprovação segue pending_derik.
         text = thumbnail_exact_text(brief)
