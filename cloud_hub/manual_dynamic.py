@@ -55,7 +55,7 @@ OVERLAY_BAND = (64, 56, 1180, 292)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 3
+BLOCKLIST_VERSION = 4
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -528,7 +528,16 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "cad screen", "3d model", "lines of code",
                     "programming screen", "terminal screen",
                     "code editor", "software code", "coding laptop",
-                    "person coding", "developer coding")
+                    "person coding", "developer coding",
+                    # Pos-#43: CAD/3D e codigo voltaram via cache
+                    # de vetagem antigo; maos borradas 51-57s.
+                    "3d rendering", "3d render", "architectural rendering",
+                    "engineering drawing", "blueprint screen",
+                    "code on screen", "programming on laptop",
+                    "software development screen", "developer working code",
+                    "blurred hands", "blurry hands",
+                    "out of focus hands", "hands blurred",
+                    "blurred hand", "blurry hand")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -560,6 +569,9 @@ _CONTEXTUAL_BLOCK = {
     "cartoon": {"laptop", "icon", "illustration", "animation"},
     "illustration": {"vector", "flat", "cartoon", "animated"},
     "code": {"editor", "lines", "programming", "terminal"},
+    "hands": {"blurred", "blurry", "focus"},
+    "coding": {"laptop", "screen", "computer", "person",
+               "developer"},
 }
 
 
@@ -599,7 +611,15 @@ _VETTING_BLOCKED_PHRASES = (
     "cad", "3d model", "lines of code", "code editor",
     "programming code", "terminal screen", "line art",
     "cartoon", "flat icon", "vector illustration",
-    "icon of a laptop", "animated icon")
+    "icon of a laptop", "animated icon",
+    "blurred hands", "blurry hands", "out of focus hands",
+    "hands are blurred", "hands blurred", "blurred hand",
+    "3d rendering", "3d render", "architectural rendering",
+    "engineering drawing", "blueprint", "code on screen",
+    "code on the screen", "programming code on",
+    "software development", "coding on a laptop",
+    "person coding", "developer coding", "computer code",
+    "source code")
 
 
 def vetting_description_blocked(description: Any,
@@ -1392,6 +1412,49 @@ def render_graphic_overlay(base_image, text: str,
         sub_font, _ = fit(sub, 40)
         draw.text((text_x + 4, band_y1 - 66), sub,
                   fill=(245, 197, 66, 255), font=sub_font)
+    buffer = io.BytesIO()
+    image.save(buffer, format="JPEG", quality=90)
+    return buffer.getvalue()
+
+
+def render_hook_overlay(base_image, text: str) -> bytes:
+    """Texto gigante do hook queimado sobre still da cena.
+
+    Pos-#43: on_screen_text so ia nos metadados e o render nao
+    mostrava nada nos primeiros 7s. Faixa alta, fonte gigante,
+    fora da zona da legenda; Ken Burns do render da movimento."""
+    from PIL import Image, ImageDraw, ImageFont
+    if isinstance(base_image, (bytes, bytearray)):
+        with Image.open(io.BytesIO(bytes(base_image))) as src:
+            image = src.convert("RGB").copy()
+    else:
+        image = base_image.convert("RGB").copy()
+    scale = max(1920 / image.width, 1080 / image.height)
+    image = image.resize((max(1920, int(image.width * scale)),
+                          max(1080, int(image.height * scale))))
+    left = (image.width - 1920) // 2
+    top = (image.height - 1080) // 2
+    image = image.crop((left, top, left + 1920, top + 1080))
+    draw = ImageDraw.Draw(image, "RGBA")
+    draw.rectangle([0, 0, 1920, 330], fill=(8, 10, 24, 205))
+    draw.rectangle([0, 330, 1920, 348], fill=(245, 197, 66, 255))
+    def font(size):
+        for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
+                     "arialbd.ttf"):
+            try:
+                return ImageFont.truetype(name, size)
+            except Exception:
+                continue
+        return ImageFont.load_default()
+    value = (text or "STOP WASTING $$$")[:32].upper()
+    size = 190
+    while size > 60 and draw.textlength(
+            value, font=font(size)) > 1780:
+        size -= 8
+    f = font(size)
+    x = (1920 - draw.textlength(value, font=f)) / 2
+    draw.text((x, 70), value, fill=(255, 255, 255, 255), font=f,
+              stroke_width=6, stroke_fill=(0, 0, 0, 255))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()

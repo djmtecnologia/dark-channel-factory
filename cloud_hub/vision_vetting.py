@@ -118,6 +118,10 @@ def single_image_schema() -> Dict[str, Any]:
 
 DEFAULT_MAX_SIDE = 512
 DEFAULT_TIMEOUT_SECONDS = 420
+# Pos-#43: cache hit reaproveitou aprovacoes anteriores a
+# blocklist v3/v4 (CAD/codigo voltaram). Versao entra na chave
+# e no meta: bump invalida todo cache antigo e re-veta.
+VETTING_CACHE_VERSION = 2
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -291,6 +295,7 @@ class OllamaVisionClient:
             "image_sha256": image_sha, "model": self.model,
             "base_url": self.base_url,
             "prompt_sha256": prompt_sha,
+            "cache_version": VETTING_CACHE_VERSION,
             "schema_sha256": schema_sha,
             "parts_sha256": parts_sha}, sort_keys=True).encode()
             ).hexdigest()
@@ -308,6 +313,8 @@ class OllamaVisionClient:
                 if meta.get("image_sha256_sent") == image_sha \
                         and meta.get("model") == self.model \
                         and meta.get("prompt_sha256") == prompt_sha \
+                        and meta.get("cache_version") \
+                        == VETTING_CACHE_VERSION \
                         and meta.get("schema_sha256") == schema_sha \
                         and meta.get("parts_sha256") == parts_sha \
                         and meta.get("payload_sha256") \
@@ -392,6 +399,7 @@ class OllamaVisionClient:
                     "pixels_sent": True, "cache_hit": False,
                     "max_side": self.max_side,
                     "prompt_sha256": prompt_sha,
+                    "cache_version": VETTING_CACHE_VERSION,
                     "schema_sha256": schema_sha,
                     "parts_sha256": parts_sha,
                     "payload_sha256": self._payload_sha(parsed),
