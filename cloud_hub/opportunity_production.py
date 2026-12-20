@@ -1812,6 +1812,83 @@ class OpportunityProduction:
             "dry_run_cost_usd": 0.0,
         }
 
+    @staticmethod
+    def _thumbnail_override_state() -> Optional[Dict[str, Any]]:
+        """Estado do override OPP_THUMBNAIL_APPROVED_FILE.
+
+        None = nao definido. Definido: valida existencia, symlink
+        em qualquer componente, tamanho e formato/dimensoes da
+        imagem. Review #44 + fail-fast: symlink, gigante ou
+        nao-imagem nunca vira "approved".
+        """
+        override = os.getenv(
+            "OPP_THUMBNAIL_APPROVED_FILE", "").strip()
+        if not override:
+            return None
+        ofile = Path(override).expanduser()
+        # Review #46: caminho absoluto normalizado p/ todas as
+        # checagens e p/ o plano — relativo mudaria de alvo se o
+        # cwd mudasse entre plano e _thumbnail(), e o check de
+        # symlink dos parents relativos nao cobre o cwd.
+        expected = Path(os.path.normpath(
+            ofile if ofile.is_absolute()
+            else Path.cwd() / ofile))
+        ofile = expected
+        state: Dict[str, Any] = {
+            "override": override, "path": ofile,
+            "expected_path": str(expected), "valid": False,
+            "reason": None}
+        try:
+            if not ofile.is_file():
+                state["reason"] = "arquivo nao encontrado"
+            elif any(q.is_symlink()
+                     for q in [ofile, *ofile.parents]):
+                state["reason"] = "caminho contem symlink"
+            elif not (0 < ofile.stat().st_size <=
+                      THUMBNAIL_MAX_IMAGE_BYTES):
+                state["reason"] = (
+                    "arquivo vazio ou acima do teto de "
+                    f"{THUMBNAIL_MAX_IMAGE_BYTES} bytes")
+            else:
+                from PIL import Image as _Img
+                # Review #46: teto de pixels ANTES do verify() —
+                # sem ele, imagem gigante (bomba) passava no
+                # fail-fast, gastava a vetagem e so falhava no
+                # normalize_thumbnail_image() tardio.
+                with _Img.open(ofile) as _im:
+                    _fmt, _w, _h = _im.format, _im.width, _im.height
+                if _fmt not in ("JPEG", "PNG", "WEBP") \
+                        or _w < 320 or _h < 180 \
+                        or _w * _h > THUMBNAIL_MAX_PIXELS:
+                    state["reason"] = (
+                        "formato/dimensoes invalidos "
+                        f"({_fmt} {_w}x{_h}; exige JPEG/PNG/WEBP "
+                        f">= 320x180 e <= {THUMBNAIL_MAX_PIXELS} "
+                        "pixels)")
+                else:
+                    with _Img.open(ofile) as _im:
+                        _im.verify()
+                    state["valid"] = True
+        except Exception as exc:
+            state["reason"] = f"imagem ilegivel ({exc})"
+        return state
+
+    def _validate_thumbnail_override_fail_fast(self) -> None:
+        """Bloqueia ANTES de busca/vetagem/render se o override
+        estiver definido mas invalido. Duas provas gastaram
+        11-14min de vetagem e so entao descobriram que
+        thumb-aprovada.jpg nao existia na pasta do app."""
+        state = self._thumbnail_override_state()
+        if state is None or state["valid"]:
+            return
+        raise OpportunityBlocked(
+            "OPP_THUMBNAIL_APPROVED_FILE definido mas invalido: "
+            f"{state['reason']}. Caminho esperado: "
+            f"{state['expected_path']} — salve a thumbnail "
+            "aprovada nesse caminho (ou ajuste a variavel) e "
+            "rode de novo; nada foi buscado, vetado ou "
+            "renderizado")
+
     def _thumbnail_plan(self, opp: Dict[str, Any],
                         production_dir: Optional[Path] = None,
                         brief: Optional[Dict[str, Any]] = None
@@ -1844,39 +1921,20 @@ class OpportunityProduction:
             base = {"status": "pending_derik",
                     "approved_variant": None,
                     "source": "vci_package_not_approved"}
-        override = os.getenv(
-            "OPP_THUMBNAIL_APPROVED_FILE", "").strip()
-        if override:
-            ofile = Path(override)
-            # Review #44: symlink em qualquer componente, arquivo
-            # gigante ou nao-imagem nao vira "approved" no plano
-            # (dry-run mentia e read_bytes carregava tudo antes
-            # do teto). Operador local escolhe o caminho, mas o
-            # conteudo precisa ser imagem valida dentro do teto.
-            valid = False
-            try:
-                parts = [ofile, *ofile.parents]
-                if ofile.is_file() and not any(
-                        q.is_symlink() for q in parts) and \
-                        0 < ofile.stat().st_size <= \
-                        THUMBNAIL_MAX_IMAGE_BYTES:
-                    from PIL import Image as _Img
-                    with _Img.open(ofile) as _im:
-                        valid = _im.format in (
-                            "JPEG", "PNG", "WEBP") and \
-                            _im.width >= 320 and _im.height >= 180
-            except Exception:
-                valid = False
-            if valid:
+        state = self._thumbnail_override_state()
+        if state is not None:
+            if state["valid"]:
                 base = {"status": "approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
-                        "variant_file": str(ofile)}
+                        "variant_file": str(state["path"])}
             else:
                 base = {"status": "pending_derik",
                         "approved_variant": None,
                         "source": "manual_ai_approved_file_missing",
-                        "variant_file": override}
+                        "variant_file": state["override"],
+                        "expected_path": state["expected_path"],
+                        "invalid_reason": state["reason"]}
         base["text"] = text
         base["strategy_source"] = self._thumbnail_strategy(
             opp)["source"]
@@ -3740,8 +3798,10 @@ class OpportunityProduction:
         if plan.get("source") == \
                 "manual_ai_approved_file_missing":
             raise OpportunityBlocked(
-                "OPP_THUMBNAIL_APPROVED_FILE definido mas arquivo "
-                f"nao encontrado: {plan.get('variant_file')}")
+                "OPP_THUMBNAIL_APPROVED_FILE definido mas "
+                f"invalido: {plan.get('invalid_reason')}. "
+                "Caminho esperado: "
+                f"{plan.get('expected_path') or plan.get('variant_file')}")
         # Pendente: OpenRouter primeiro (exigência de Derik), local
         # só como fallback declarado. Aprovação segue pending_derik.
         text = thumbnail_exact_text(brief)
@@ -4284,6 +4344,14 @@ class OpportunityProduction:
                 proof_seconds: Optional[float] = None,
                 now: Optional[datetime] = None) -> Dict[str, Any]:
         self._started = self._monotonic()
+        # Fail-fast: override de thumb invalido bloqueia em
+        # segundos, antes de carregar oportunidade, buscar,
+        # vetar (minutos de llava) ou renderizar. Dry-run nao
+        # bloqueia: e diagnostico somente-leitura e o plano ja
+        # reporta invalid_reason/expected_path (review #46).
+        # Job-only mantem o bloqueio: materializa cenas/vetagem.
+        if not dry_run:
+            self._validate_thumbnail_override_fail_fast()
         now = _aware(now) or datetime.now(timezone.utc)
         if proof_seconds is not None and not (
                 15.0 <= float(proof_seconds) <= 120.0):
