@@ -1847,7 +1847,26 @@ class OpportunityProduction:
             "OPP_THUMBNAIL_APPROVED_FILE", "").strip()
         if override:
             ofile = Path(override)
-            if ofile.is_file() and not ofile.is_symlink():
+            # Review #44: symlink em qualquer componente, arquivo
+            # gigante ou nao-imagem nao vira "approved" no plano
+            # (dry-run mentia e read_bytes carregava tudo antes
+            # do teto). Operador local escolhe o caminho, mas o
+            # conteudo precisa ser imagem valida dentro do teto.
+            valid = False
+            try:
+                parts = [ofile, *ofile.parents]
+                if ofile.is_file() and not any(
+                        q.is_symlink() for q in parts) and \
+                        0 < ofile.stat().st_size <= \
+                        THUMBNAIL_MAX_IMAGE_BYTES:
+                    from PIL import Image as _Img
+                    with _Img.open(ofile) as _im:
+                        valid = _im.format in (
+                            "JPEG", "PNG", "WEBP") and \
+                            _im.width >= 320 and _im.height >= 180
+            except Exception:
+                valid = False
+            if valid:
                 base = {"status": "approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
@@ -3520,8 +3539,14 @@ class OpportunityProduction:
                 # Thumb aprovada por Derik (IA manual): normaliza
                 # 1280x720, proveniencia registrada, zero gasto.
                 try:
+                    _ofile = Path(plan["variant_file"])
+                    if _ofile.stat().st_size > \
+                            THUMBNAIL_MAX_IMAGE_BYTES:
+                        raise OpportunityBlocked(
+                            "OPP_THUMBNAIL_APPROVED_FILE acima "
+                            "do teto de bytes")
                     normalized = normalize_thumbnail_image(
-                        Path(plan["variant_file"]).read_bytes())
+                        _ofile.read_bytes())
                 except Exception as exc:
                     raise OpportunityBlocked(
                         "OPP_THUMBNAIL_APPROVED_FILE ilegivel: "

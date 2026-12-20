@@ -615,9 +615,11 @@ _VETTING_BLOCKED_PHRASES = (
     "blurred hands", "blurry hands", "out of focus hands",
     "hands are blurred", "hands blurred", "blurred hand",
     "3d rendering", "3d render", "architectural rendering",
-    "engineering drawing", "blueprint", "code on screen",
+    "engineering drawing", "blueprint screen",
+    "architectural blueprint", "code on screen",
     "code on the screen", "programming code on",
-    "software development", "coding on a laptop",
+    "software development screen",
+    "coding on a laptop",
     "person coding", "developer coding", "computer code",
     "source code")
 
@@ -1421,7 +1423,8 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     """Texto gigante do hook queimado sobre still da cena.
 
     Pos-#43: on_screen_text so ia nos metadados e o render nao
-    mostrava nada nos primeiros 7s. Faixa alta, fonte gigante,
+    mostrava nada nos primeiros 7s. Faixa sobre o torso (acima da legenda,
+    sem cobrir rosto no topo), fonte gigante,
     fora da zona da legenda; Ken Burns do render da movimento."""
     from PIL import Image, ImageDraw, ImageFont
     if isinstance(base_image, (bytes, bytearray)):
@@ -1436,8 +1439,8 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     top = (image.height - 1080) // 2
     image = image.crop((left, top, left + 1920, top + 1080))
     draw = ImageDraw.Draw(image, "RGBA")
-    draw.rectangle([0, 0, 1920, 330], fill=(8, 10, 24, 205))
-    draw.rectangle([0, 330, 1920, 348], fill=(245, 197, 66, 255))
+    draw.rectangle([0, 560, 1920, 790], fill=(8, 10, 24, 205))
+    draw.rectangle([0, 790, 1920, 808], fill=(245, 197, 66, 255))
     def font(size):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
                      "arialbd.ttf"):
@@ -1453,7 +1456,7 @@ def render_hook_overlay(base_image, text: str) -> bytes:
         size -= 8
     f = font(size)
     x = (1920 - draw.textlength(value, font=f)) / 2
-    draw.text((x, 70), value, fill=(255, 255, 255, 255), font=f,
+    draw.text((x, 610), value, fill=(255, 255, 255, 255), font=f,
               stroke_width=6, stroke_fill=(0, 0, 0, 255))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
