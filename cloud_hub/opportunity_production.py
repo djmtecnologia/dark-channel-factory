@@ -2804,10 +2804,11 @@ class OpportunityProduction:
                   "vetting_relaxed_beats": [],
                   "theme_relaxed_shots": 0}
 
-        def _select(vetted):
+        def _select(vetted, photo_cap_override=None):
             return select_shot_candidates(
                 shots, candidates_by_beat, vetted_ids=vetted,
-                excluded_ids=vetting.get("rejected_ids"))
+                excluded_ids=vetting.get("rejected_ids"),
+                photo_cap_override=photo_cap_override)
 
         def _fallbacks(sel):
             return [x for x in sel
@@ -2843,6 +2844,11 @@ class OpportunityProduction:
                     "index": x.get("index"), "beat": x.get("beat"),
                     "query": x.get("query"), "kind": x.get("kind"),
                     "relevance_score": x.get("relevance_score"),
+                    "asset_type": (x.get("selected_asset")
+                                   or {}).get("asset_type"),
+                    "motion": x.get("motion"),
+                    "hook_overlay_burned": bool(
+                        x.get("hook_overlay_burned")),
                     "visual_theme": x.get("visual_theme"),
                     "theme_relaxed": bool(x.get("theme_relaxed")),
                     "relevance_fallback_graphic": bool(
@@ -2984,6 +2990,125 @@ class OpportunityProduction:
                     "relevancia/licenca (parcial honesto)")
                 selected, missing = _select(relaxed)
                 vetting["approved_ids"] = relaxed
+        # 3) Resgate video-primeiro (bloqueio 2026-12-19 fotos
+        #    5/10): foto real selecionada dispara rebusca de
+        #    VIDEO nas batidas afetadas dentro do teto de busca
+        #    e re-selecao com teto de foto menor. Rejeitado/
+        #    bloqueado nunca volta; candidato novo entra nao
+        #    vetado registrado (parcial honesto). Sem video,
+        #    mantem a selecao anterior e o gate decide.
+        def _photo_count(sel):
+            return sum(
+                1 for x in sel if x.get("kind") == "licensed"
+                and (x.get("selected_asset") or {}).get(
+                    "asset_type") == "image")
+        rescue["photos_before_rescue"] = _photo_count(selected)
+        if _photo_count(selected) and sources and \
+                search_calls < \
+                self.pconfig.dynamic_search_max_calls:
+            photo_beats = sorted({
+                str(x.get("beat")) for x in selected
+                if x.get("kind") == "licensed"
+                and (x.get("selected_asset") or {}).get(
+                    "asset_type") == "image"})
+            extra_queries = {
+                "hook": ["credit card invoice laptop",
+                         "monthly bills calculator desk",
+                         "software subscription cost screen"],
+                "way_1": ["software dashboard screen work",
+                          "task planning software screen",
+                          "report spreadsheet laptop work"]}
+            generic_extra = ["software screen demonstration work",
+                             "automation workflow screen",
+                             "business report laptop desk"]
+            for beat in photo_beats:
+                pool = candidates_by_beat.get(beat) or []
+                variants = [q for q in
+                            (extra_queries.get(beat)
+                             or generic_extra)
+                            if q not in (queries.get(beat) or [])]
+                for query in variants:
+                    for source in sources:
+                        if search_calls >= \
+                                self.pconfig.dynamic_search_max_calls:
+                            break
+                        if transport is None:
+                            transport = default_search_transport(
+                                self.config)
+                        search_calls += 1
+                        rescue["research_calls"] += 1
+                        rescue.setdefault(
+                            "photo_research_beats", [])
+                        if beat not in rescue["photo_research_beats"]:
+                            rescue["photo_research_beats"].append(beat)
+                        self._emit(
+                            f"rebusca video-primeiro {search_calls}/"
+                            f"{self.pconfig.dynamic_search_max_calls} "
+                            f"batida {beat} fonte {source}: {query}")
+                        try:
+                            found = transport(
+                                source, query, "video", 30) or []
+                        except Exception as exc:
+                            self._emit(
+                                f"rebusca {source}/{beat} falhou "
+                                f"({type(exc).__name__})")
+                            continue
+                        seen = {f"{c.get('source')}:"
+                                f"{c.get('source_asset_id')}"
+                                for c in pool}
+                        for candidate in found:
+                            if not isinstance(candidate, dict) or \
+                                    candidate.get("asset_type") != \
+                                    "video":
+                                continue
+                            key = (f"{candidate.get('source')}:"
+                                   f"{candidate.get('source_asset_id')}")
+                            if key in seen or validate_candidate(
+                                    candidate):
+                                continue
+                            if any(key in (v or set()) for v in
+                                   (vetting.get("rejected_ids")
+                                    or {}).values()):
+                                continue
+                            if blocked_candidate_reason(candidate):
+                                search_vetoed_blocked += 1
+                                continue
+                            if not self._asset_url_allowed(str(
+                                    candidate.get("download_url")
+                                    or "")):
+                                continue
+                            seen.add(key)
+                            pool.append(candidate)
+                            approved = vetting.get("approved_ids")
+                            if isinstance(approved, dict) and \
+                                    _relevant(candidate, beat):
+                                approved.setdefault(
+                                    beat, set()).add(key)
+                                rescue.setdefault(
+                                    "research_unvetted_ids",
+                                    []).append(key)
+                candidates_by_beat[beat] = pool
+            # Tenta zerar foto; aceita so se nao piorar fallback/
+            # falta e reduzir foto de verdade.
+            for cap_try in (0, _photo_count(selected) - 1):
+                if cap_try < 0:
+                    continue
+                trial, trial_missing = _select(
+                    vetting.get("approved_ids"),
+                    photo_cap_override=cap_try)
+                if _photo_count(trial) < _photo_count(selected) \
+                        and len(_fallbacks(trial)) <= \
+                        len(_fallbacks(selected)) \
+                        and len(trial_missing) <= len(missing):
+                    selected, missing = trial, trial_missing
+                    break
+            if rescue.get("research_unvetted_ids"):
+                vetting["status"] = "partial"
+                vetting.setdefault("errors", []).append(
+                    "candidatos de resgate video sem vetagem "
+                    "visual registrados (selecao por "
+                    "relevancia/licenca)")
+        rescue["photos_after_rescue"] = _photo_count(selected)
         rescue["theme_relaxed_shots"] = sum(
             1 for x in selected if x.get("theme_relaxed"))
         graphic_fallbacks = _fallbacks(selected)
@@ -3117,6 +3242,7 @@ class OpportunityProduction:
                     asset = {**asset, "asset_type": "image",
                              "sha256": sha}
                     shot["hook_overlay_burned"] = True
+                    shot["motion"] = "ken_burns_strong"
                     origin = "hook_overlay"
             if sha in downloaded_hashes:
                 raise OpportunityBlocked(
@@ -3197,7 +3323,10 @@ class OpportunityProduction:
         if not gate["ok"]:
             raise OpportunityBlocked(
                 "gate de ritmo reprovou antes do render: "
-                + "; ".join(gate["reasons"]))
+                + "; ".join(gate["reasons"])
+                + " — diagnostico por plano no --output-file",
+                diagnostic={**_diagnostic(selected, missing),
+                            "rhythm_gate": gate})
         self._emit(
             f"cenas dinâmicas prontas: {len(materialized)} planos "
             f"únicos, corte 5-8s, gate de ritmo ok "
