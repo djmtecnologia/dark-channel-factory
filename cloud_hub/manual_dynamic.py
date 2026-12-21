@@ -899,7 +899,12 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
         for n in range(count):
             excerpt = sentences[min(n, len(sentences) - 1)] \
                 if sentences else ""
-            graphic = since_graphic >= GRAPHIC_EVERY_SECONDS
+            # Card WAY no INICIO de cada maneira (prova
+            # 2026-12-21: card so aos 44s, narracao da Way 1
+            # comecava aos 21s). Grafico periodico segue dentro
+            # de secoes longas.
+            graphic = (n == 0 and section.startswith("way_")) \
+                or since_graphic >= GRAPHIC_EVERY_SECONDS
             shot = {
                 "index": len(shots) + 1,
                 "beat": section,
