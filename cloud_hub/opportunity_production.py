@@ -2102,8 +2102,15 @@ class OpportunityProduction:
                         f">= 320x180 e <= {THUMBNAIL_MAX_PIXELS} "
                         "pixels)")
                 else:
+                    # Auditoria adversarial: verify() aceita JPEG
+                    # truncado (so checa cabecalho/estrutura); o
+                    # decode completo load()+convert("RGB") e que
+                    # levanta em arquivo cortado — sem ele o
+                    # fail-fast aprovava e a falha so aparecia no
+                    # normalize tardio, apos a vetagem.
                     with _Img.open(ofile) as _im:
-                        _im.verify()
+                        _im.load()
+                        _im.convert("RGB").load()
                     state["valid"] = True
         except Exception as exc:
             state["reason"] = f"imagem ilegivel ({exc})"

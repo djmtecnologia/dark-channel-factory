@@ -409,6 +409,23 @@ def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _valid_quota_units(method: str, units: Any) -> bool:
+    """Units de quota validas p/ reservar.
+
+    Auditoria adversarial: units negativo decrementava o ledger
+    (e units_used), furando os tetos. Negativo/bool/nao-int nunca
+    reserva; zero so p/ search.list, que tem bucket proprio
+    (100/dia) e e contado por chamadas, nao por unidades — os
+    demais metodos (videos.list, commentThreads.list do ACI,
+    comments.list) custam >= 1 e zero seria chamada gratis.
+    """
+    if isinstance(units, bool) or not isinstance(units, int):
+        return False
+    if units < 0:
+        return False
+    return units > 0 or method == "search.list"
+
+
 # --------------------------------------------------------------------------
 # Store / quota ledger / cache / retenção
 # --------------------------------------------------------------------------
@@ -514,6 +531,8 @@ class ScoutStore:
                       run_search_used: int, run_units_used: int,
                       profile: MonitoringProfile) -> bool:
         """Pré-checagem + reserva atômica (transação). False = não chamar API."""
+        if not _valid_quota_units(method, units):
+            return False  # nunca decrementa o ledger
         is_search = method == "search.list"
         if is_search and run_search_used + 1 > profile.run_search_budget:
             return False
@@ -1144,6 +1163,13 @@ class GlobalViralScout:
     def _call(self, profile: MonitoringProfile, method: str, path: str,
               params: Dict[str, Any], units: int, now: datetime,
               use_cache: bool = True) -> dict:
+        # Mesmo guard do reserve_quota, antes de cache/fixture:
+        # caminho ACI (commentThreads/comments via scout._call) com
+        # units <= 0 nao chama API nem decrementa units_used/ledger.
+        if not _valid_quota_units(method, units):
+            raise QuotaBudgetExceeded(
+                f"units de quota invalidas p/ {method}: {units!r} "
+                "(API não chamada)")
         # publishedAfter muda a cada execução; fora da chave de cache para o
         # TTL funcionar (o filtro duro local continua impondo a janela).
         cache_params = {k: v for k, v in params.items() if k != "publishedAfter"}
