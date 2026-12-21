@@ -75,7 +75,7 @@ def test_hook_overlay_big_text_band():
     with Image.open(io.BytesIO(out)) as im:
         assert im.size == (1920, 1080)
         # Faixa no torso (review #44: topo/rosto e legenda livres).
-        assert im.getpixel((10, 700))[0] < 60
+        assert im.getpixel((430, 685))[0] < 60  # faixa area segura zoom
         assert im.getpixel((10, 10))[0] > 150
 
 
@@ -101,7 +101,7 @@ def test_review44_overlay_band_and_false_positives():
     out = render_hook_overlay(base, "STOP WASTING $$$")
     with Image.open(io.BytesIO(out)) as im:
         assert im.getpixel((10, 10))[0] > 150  # rosto/topo livre
-        assert im.getpixel((10, 700))[0] < 60  # faixa no torso
+        assert im.getpixel((430, 685))[0] < 60  # faixa area segura zoom  # faixa no torso
         assert im.getpixel((10, 1000))[0] > 150  # legenda livre
     assert not vetting_description_blocked(
         "blueprint for a weekly report, dashboard on laptop")

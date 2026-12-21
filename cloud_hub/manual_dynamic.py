@@ -55,7 +55,7 @@ OVERLAY_BAND = (64, 56, 1180, 292)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 4
+BLOCKLIST_VERSION = 5
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -440,9 +440,9 @@ _BEAT_QUERIES = {
                       "person planning budget spreadsheet screen"],
 }
 _WAY_QUERIES = {
-    1: ["weekly report dashboard chart screen demonstration",
-        "person reviewing report dashboard automation screen",
-        "task list software dashboard screen demonstration"],
+    1: ["person hands keyboard weekly report software screen",
+        "person reviewing weekly report laptop office",
+        "person typing task list software laptop office"],
     2: ["single ai assistant software screen demonstration",
         "person working one laptop software dashboard",
         "organized digital files folders screen"],
@@ -457,7 +457,7 @@ _WAY_QUERIES = {
         "budget cap spreadsheet planning screen"],
     6: ["spreadsheet cost per result analysis screen",
         "calculator receipts spreadsheet cost analysis",
-        "person reviewing financial chart dashboard screen"],
+        "person reviewing budget spreadsheet laptop office"],
     7: ["person cancelling paid plan invoice screen",
         "reviewing subscriptions list cancelling screen",
         "person reviewing monthly invoice billing close up"],
@@ -537,7 +537,22 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "software development screen", "developer working code",
                     "blurred hands", "blurry hands",
                     "out of focus hands", "hands blurred",
-                    "blurred hand", "blurry hand")
+                    "blurred hand", "blurry hand",
+                    # Prova 2026-12-21: grafico de numeros sem
+                    # sentido, cartoon de relatorio, coracao ECG
+                    # e multidao na rua nao demonstram o manual.
+                    "random numbers", "abstract graph",
+                    "abstract chart", "animated graph",
+                    "numbers graph", "graph numbers animation",
+                    "cartoon report", "cartoon character",
+                    "animated character", "2d animation",
+                    "flat illustration", "medical heart",
+                    "heart ecg", "ecg line", "ecg monitor",
+                    "electrocardiogram", "heartbeat line",
+                    "heart monitor", "heart rate monitor",
+                    "crowd street", "street crowd",
+                    "crowd protest", "protest crowd",
+                    "busy street crowd", "people crowd street")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -566,12 +581,19 @@ _CONTEXTUAL_BLOCK = {
              "visible"},
     "icon": {"animated", "cartoon", "flat", "shopping",
              "vector"},
-    "cartoon": {"laptop", "icon", "illustration", "animation"},
     "illustration": {"vector", "flat", "cartoon", "animated"},
     "code": {"editor", "lines", "programming", "terminal"},
     "hands": {"blurred", "blurry", "focus"},
     "coding": {"laptop", "screen", "computer", "person",
                "developer"},
+    "cartoon": {"report", "character", "animation", "laptop",
+                "icon", "illustration"},
+    "animation": {"cartoon", "flat", "2d", "character", "graph"},
+    "heart": {"ecg", "medical", "monitor", "heartbeat", "rate"},
+    "ecg": {"heart", "line", "monitor", "medical"},
+    "crowd": {"street", "protest", "people", "busy"},
+    "graph": {"random", "abstract", "animated", "numbers"},
+    "numbers": {"random", "graph", "abstract"},
 }
 
 
@@ -621,7 +643,13 @@ _VETTING_BLOCKED_PHRASES = (
     "software development screen",
     "coding on a laptop",
     "person coding", "developer coding", "computer code",
-    "source code")
+    "source code",
+    "random numbers", "abstract graph", "abstract chart",
+    "animated graph", "cartoon report", "cartoon character",
+    "animated character", "2d animation", "flat illustration",
+    "medical heart", "ecg", "electrocardiogram",
+    "heartbeat line", "heart monitor", "crowd", "protest",
+    "crowd of people", "people on the street")
 
 
 def vetting_description_blocked(description: Any,
@@ -1458,8 +1486,15 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     top = (image.height - 1080) // 2
     image = image.crop((left, top, left + 1920, top + 1080))
     draw = ImageDraw.Draw(image, "RGBA")
-    draw.rectangle([0, 560, 1920, 790], fill=(8, 10, 24, 205))
-    draw.rectangle([0, 790, 1920, 808], fill=(245, 197, 66, 255))
+    # Ken Burns zoom ate 1.6x corta as bordas (centro visivel
+    # ~1200px de largura): faixa e texto dentro da area segura
+    # central, nunca cortando STOP/REAL/MANUAL nas bordas.
+    # Faixa menor (150px) em vez do bloco de 230px.
+    band = (400, 610, 1520, 760)
+    draw.rounded_rectangle(band, radius=24,
+                           fill=(8, 10, 24, 205))
+    draw.rectangle([band[0], band[3], band[2], band[3] + 10],
+                   fill=(245, 197, 66, 255))
     def font(size):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
                      "arialbd.ttf"):
@@ -1469,14 +1504,18 @@ def render_hook_overlay(base_image, text: str) -> bytes:
                 continue
         return ImageFont.load_default()
     value = (text or "STOP WASTING $$$")[:32].upper()
-    size = 190
-    while size > 60 and draw.textlength(
-            value, font=font(size)) > 1780:
-        size -= 8
+    # Auto-fit com margem segura p/ zoom 1.6x: largura util
+    # 1040px (faixa 1120 - margens), altura util da faixa.
+    max_w = (band[2] - band[0]) - 80
+    size = 130
+    while size > 40 and draw.textlength(
+            value, font=font(size)) > max_w:
+        size -= 4
     f = font(size)
     x = (1920 - draw.textlength(value, font=f)) / 2
-    draw.text((x, 610), value, fill=(255, 255, 255, 255), font=f,
-              stroke_width=6, stroke_fill=(0, 0, 0, 255))
+    draw.text((x, (band[1] + band[3]) / 2), value,
+              fill=(255, 255, 255, 255), font=f, anchor="lm",
+              stroke_width=5, stroke_fill=(0, 0, 0, 255))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()
