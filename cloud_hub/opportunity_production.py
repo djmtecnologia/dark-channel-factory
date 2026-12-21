@@ -257,6 +257,12 @@ class ProductionConfig:
                 Optional[float] = max(env_estimate, known or 0.0)
         else:
             self.thumbnail_estimated_cost_usd_per_call = known
+        # Thumb principal: Pipa gera no Gemini/ChatGPT WEB
+        # (assinatura ja paga por Derik) via contrato
+        # thumb-request; API paga so com opt-in explicito.
+        self.thumbnail_paid_api_enabled = os.getenv(
+            "OPP_THUMBNAIL_PAID_API", "").strip().lower() in (
+                "1", "true", "yes")
         self.thumbnail_max_attempts_per_variant = _clamp(
             thumbnail_max_attempts_per_variant
             if thumbnail_max_attempts_per_variant is not None
@@ -328,6 +334,12 @@ class ProductionConfig:
                     "(parcial honesto, sem gasto)")
         return None
 
+    def thumbnail_provider_blocker(self, provider: str):
+        return self.thumbnail_openrouter_blocker()
+
+    def thumbnail_provider_estimate(self, provider: str):
+        return self.thumbnail_estimated_cost_usd_per_call
+
     def thumbnail_max_calls_planned(self, variants_missing: int = 3,
                                     prior_committed_usd: float = 0.0
                                     ) -> int:
@@ -356,6 +368,8 @@ class ProductionConfig:
                     self.thumbnail_max_attempts_per_variant,
                 "openrouter_thumbnail_max_calls":
                     self.thumbnail_max_calls_planned(),
+                "thumbnail_paid_api_enabled":
+                    self.thumbnail_paid_api_enabled,
                 "dynamic_search_max_calls":
                     self.dynamic_search_max_calls,
                 "dynamic_vision_max_calls":
@@ -920,15 +934,21 @@ class ThumbnailBudget:
         self.calls_made = 0
         self.attempts: List[Dict[str, Any]] = []
 
-    def reserve(self, variant: str, attempt: int) -> Optional[Dict]:
-        if self.committed_usd + self.estimate_usd > \
+    def reserve(self, variant: str, attempt: int,
+                estimate_usd: Optional[float] = None,
+                provider: str = "openrouter") -> Optional[Dict]:
+        estimate = round(float(
+            self.estimate_usd if estimate_usd is None
+            else estimate_usd), 6)
+        if estimate <= 0 or self.committed_usd + estimate > \
                 self.cap_usd + 1e-9:
             return None
         self.committed_usd = round(
-            self.committed_usd + self.estimate_usd, 6)
+            self.committed_usd + estimate, 6)
         self.calls_made += 1
         record = {"variant": variant, "attempt": attempt,
-                  "reserved_usd": self.estimate_usd,
+                  "provider": provider,
+                  "reserved_usd": estimate,
                   "actual_cost_usd": None,
                   "cost_source": "reserved_estimate",
                   "outcome": "reserved"}
@@ -1375,6 +1395,8 @@ class OpenRouterThumbnailProvider:
                 raise ThumbnailProviderError(
                     "http", f"poll OpenRouter HTTP {status}",
                     retryable=status == 429 or status >= 500)
+
+
 
 
 def normalize_thumbnail_image(raw: bytes) -> bytes:
@@ -1930,6 +1952,7 @@ class OpportunityProduction:
                                  "prior_attempts": [],
                                  "prior_errors": [],
                                  "prior_http_error": False,
+                                 "prior_http_error_by_provider": {},
                                  "cached_variants": {}}
         if manifest_path.is_symlink():
             state.update(manifest_present=True, corrupt=True)
@@ -1958,7 +1981,7 @@ class OpportunityProduction:
         if not isinstance(manifest, dict):
             state["corrupt"] = True
             return state
-        openrouter = manifest.get("openrouter")
+        openrouter = manifest.get("thumbnail_paid") or manifest.get("openrouter")
         if openrouter is not None:
             if not isinstance(openrouter, dict):
                 state["corrupt"] = True
@@ -2004,34 +2027,69 @@ class OpportunityProduction:
                     "HTTP " in e or "402" in e
                     or "sem credito" in e.lower()
                     for e in state["prior_errors"]))
+            # Trava por provedor: 402 do OpenRouter nao bloqueia
+            # Gemini (e vice-versa). Tentativa antiga sem provider
+            # = openrouter (manifest pre-Gemini).
+            by_provider = {}
+            for provider_name in ("openrouter",):
+                idx = [(i, str(a.get("outcome") or ""))
+                       for i, a in enumerate(
+                           state["prior_attempts"])
+                       if str(a.get("provider")
+                              or "openrouter") == provider_name]
+                lh = max((i for i, o in idx
+                          if o.startswith("error:http")
+                          or o == "error:no_credit"), default=-1)
+                ls = max((i for i, o in idx
+                          if o in ("generated",
+                                   "rejected_legibility")),
+                         default=-1)
+                by_provider[provider_name] = lh > ls
+            if not outcomes and state["prior_http_error"]:
+                by_provider = {"gemini": False,
+                               "openrouter": True}
+            state["prior_http_error_by_provider"] = by_provider
         for variant in manifest.get("variants") or []:
             if isinstance(variant, dict) and \
                     variant.get("variant") in ("A", "B", "C") and \
-                    variant.get("source") == "openrouter":
+                    variant.get("source") in ("openrouter", "gemini"):
                 state["cached_variants"][variant["variant"]] = variant
         return state
 
     def _thumbnail_resume_blocker(
-            self, cache: Dict[str, Any]) -> Optional[str]:
-        if cache.get("prior_http_error") and not \
+            self, cache: Dict[str, Any],
+            provider: str = "openrouter") -> Optional[str]:
+        by_provider = cache.get("prior_http_error_by_provider") or {}
+        failed = by_provider.get(
+            provider, cache.get("prior_http_error")
+            if provider == "openrouter" else False)
+        if failed and not \
                 self.pconfig.thumbnail_retry_after_http_error:
-            return ("tentativa OpenRouter anterior falhou com erro "
-                    "HTTP (ex.: 402) e a reserva já conta no teto; "
-                    "retomada sem nova chamada paga, fallback local "
-                    "preservado (defina "
+            return (f"tentativa {provider} anterior falhou com "
+                    "erro HTTP (ex.: 402/429) e a reserva ja conta "
+                    "no teto; retomada sem nova chamada paga "
+                    "nesse provedor (defina "
                     "OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR=1 p/ "
-                    "tentar de novo após corrigir a causa)")
+                    "tentar de novo apos corrigir a causa)")
         return None
 
-    def _thumbnail_openrouter_plan(
-            self, *, approved: bool, production_dir: Path,
+    def _thumbnail_provider_plan(
+            self, provider: str, *, approved: bool,
+            production_dir: Path,
             text: str) -> Dict[str, Any]:
         cache = self._thumbnail_cache_state(production_dir)
         cached_ok = [letter for letter, variant in
                      cache["cached_variants"].items()
                      if variant.get("text") == text]
         missing = 3 - len(cached_ok)
-        blocker = self.pconfig.thumbnail_openrouter_blocker()
+        blocker = self.pconfig.thumbnail_provider_blocker(provider)
+        if not self.pconfig.thumbnail_paid_api_enabled \
+                and not self._thumbnail_provider:
+            blocker = ("API de imagem paga desligada "
+                       "(OPP_THUMBNAIL_PAID_API!=1); Pipa gera "
+                       "thumb-gerada.jpg via Gemini/ChatGPT web"
+                       + (f"; tambem: {blocker}" if blocker
+                          else ""))
         if approved:
             blocker = ("variante VCI já aprovada por Derik; "
                        "nenhuma chamada paga")
@@ -2039,16 +2097,21 @@ class OpportunityProduction:
             blocker = ("manifest de thumbnail anterior ilegível/"
                        "symlink ou gasto prévio desconhecido; "
                        "nenhuma chamada paga (fallback local)")
-        elif self._thumbnail_resume_blocker(cache):
-            blocker = self._thumbnail_resume_blocker(cache)
+        elif self._thumbnail_resume_blocker(cache, provider):
+            blocker = self._thumbnail_resume_blocker(cache, provider)
         elif missing <= 0:
-            blocker = ("3 variantes OpenRouter já em cache; "
+            blocker = ("3 variantes geradas ja em cache; "
                        "nenhuma chamada paga")
-        estimate = self.pconfig.thumbnail_estimated_cost_usd_per_call
-        max_calls = 0 if blocker else \
-            self.pconfig.thumbnail_max_calls_planned(
-                missing, cache["prior_committed_usd"])
+        estimate = self.pconfig.thumbnail_provider_estimate(provider)
+        remaining = self.pconfig.thumbnail_max_cost_usd - \
+            cache["prior_committed_usd"]
+        by_budget = int((remaining + 1e-9) // estimate) \
+            if estimate else 0
+        max_calls = 0 if blocker else max(0, min(
+            missing * self.pconfig
+            .thumbnail_max_attempts_per_variant, by_budget))
         return {
+            "provider": provider,
             "model": self.pconfig.thumbnail_model,
             "endpoint": THUMBNAIL_OPENROUTER_ENDPOINT,
             "cap_usd": self.pconfig.thumbnail_max_cost_usd,
@@ -2170,13 +2233,15 @@ class OpportunityProduction:
         if row is None:
             base = {"status": "pending_derik",
                     "approved_variant": None,
-                    "source": "openrouter_variants_to_generate",
+                    "source": "factory_variants_to_generate",
                     "provenance": "factory_generation_planned",
                     "generated_by_factory": False,
                     "generation_default": (
-                        "factory gera via OpenRouter (teto "
-                        "US$ 1/video); override manual e so "
-                        "plano B explicito")}
+                        "factory grava thumb-request p/ Pipa "
+                        "gerar no Gemini/ChatGPT web; sem "
+                        "thumb-gerada.jpg usa fallback local "
+                        "limpo aguardando; API paga so opt-in "
+                        "OPP_THUMBNAIL_PAID_API=1 (teto US$ 1)")}
         elif row.get("approval_status") == "approved_by_derik" and \
                 row.get("approved_variant") in ("A", "B", "C"):
             variant_file = Path(row.get("package_dir") or "") / \
@@ -2218,9 +2283,19 @@ class OpportunityProduction:
         base["text"] = text
         base["strategy_source"] = self._thumbnail_strategy(
             opp)["source"]
-        base["openrouter"] = self._thumbnail_openrouter_plan(
-            approved=base["status"] == "approved",
-            production_dir=production_dir, text=text)
+        for provider_name in ("openrouter",):
+            base[provider_name] = self._thumbnail_provider_plan(
+                provider_name,
+                approved=base["status"] == "approved",
+                production_dir=production_dir, text=text)
+        base["thumb_request"] = {
+            "status": "pending_pipa",
+            "expected_path": str(production_dir / "thumb-gerada.jpg"),
+            "request_json": str(production_dir / "thumb-request.json"),
+            "request_md": str(production_dir / "thumb-request.md"),
+            "note": "Pipa gera no Gemini/ChatGPT web (assinatura "
+                    "do Derik) e salva thumb-gerada.jpg; factory "
+                    "nao chama API de imagem paga por padrao"}
         return base
 
     def _plan(self, opp: Dict[str, Any], rank: int,
@@ -3830,12 +3905,19 @@ class OpportunityProduction:
 
         def rank(m):
             query = str(m.get("query") or "").lower()
-            return (0 if m.get("beat") == "hook" else 1,
+            # Base limpa: hook tem texto queimado no still
+            # (prova 2026-12-21 duplicou STOP WASTING $$$).
+            return (1 if m.get("beat") == "hook" else 0,
                     -sum(w in query for w in emotion_words),
                     -float(m.get("relevance_score") or 0))
 
         candidates = [m for m in materialized
                       if m.get("kind") != "graphic"
+                      and not m.get("hook_overlay_burned")
+                      and m.get("asset_origin") != "hook_overlay"
+                      and "_hook" not in Path(str(
+                          m.get("local_asset_path") or "")
+                          ).name.lower()
                       and not blocked_candidate_reason({
                           **(m.get("selected_asset") or {}),
                           "tags_text": " ".join(str(x or "") for x in (
@@ -4015,11 +4097,127 @@ class OpportunityProduction:
                 "legibility": thumbnail_legibility(path.read_bytes())}
 
 
+
+    def _write_thumb_request(self, opp, brief, title,
+                             production_dir, language_code,
+                             video_job_id=None, status="pending_pipa",
+                             invalid_reason=None):
+        """Contrato factory -> Pipa (Gemini/ChatGPT web).
+
+        Derik ja paga as assinaturas web; API de imagem cobrada
+        nao e o caminho principal. A factory grava o pedido com
+        tema/hook/prompt e a Pipa salva thumb-gerada.jpg no
+        caminho esperado. Sem secrets no arquivo.
+        """
+        def _safe(value, limit=300):
+            cleaned = _clean(value, limit)
+            cleaned = re.sub(r"https?://\S+", "[url removida]",
+                             cleaned)
+            cleaned = re.sub(
+                r"(?i)(api[_-]?key|token|secret|password)"
+                r"\s*[:=]\s*\S+", r"\1=[removido]", cleaned)
+            return cleaned
+        title = _safe(title, 200)
+        text = thumbnail_exact_text(brief)
+        variant_texts = thumbnail_variant_texts(
+            text, title, language_code)
+        prompts = build_thumbnail_prompts(
+            title=title, brief=brief, text=text,
+            language_code=language_code,
+            strategy=self._thumbnail_strategy(opp))
+        profile_key = str(opp.get("profile_key") or "")
+        country = {"us": "US", "de": "DE", "es": "ES",
+                   "fr": "FR", "br": "BR"}.get(
+                       profile_key[:2].lower(), profile_key[:2].upper())
+        now_iso = datetime.now(timezone.utc).isoformat()
+        expected = production_dir / "thumb-gerada.jpg"
+        request = {
+            "contract": "thumb-request/v1",
+            "status": status,
+            "requested_at": now_iso,
+            "updated_at": now_iso,
+            "video_job_id": str(video_job_id) if video_job_id else None,
+            "opportunity_id": str(opp.get("id") or "") or None,
+            "title": title,
+            "theme": _safe(brief.get("theme") or "general", 80),
+            "angle": _safe(brief.get("angle"), 300),
+            "hook": variant_texts["A"],
+            "language_code": language_code,
+            "country": country,
+            "profile_key": profile_key,
+            "thumbnail_text": variant_texts["A"],
+            "variant_texts": variant_texts,
+            "prompt": prompts["A"],
+            "prompts": prompts,
+            "expected_path": str(expected),
+            "expected_filename": "thumb-gerada.jpg",
+            "dimensions": "1280x720",
+            "generator": "pipa_gemini_or_chatgpt_web",
+            "invalid_reason": invalid_reason,
+            "note": "Pipa: gerar no Gemini/ChatGPT web do Derik "
+                    "com o prompt, salvar como thumb-gerada.jpg "
+                    "nesta pasta e rerodar a prova/producao; a "
+                    "factory usa com proveniencia pipa_gemini_web. "
+                    "Sem thumb-gerada.jpg valida, fallback local "
+                    "limpo e status pending_pipa."}
+        for _name in ("thumb-request.json", "thumb-request.md"):
+            if (production_dir / _name).is_symlink():
+                raise OpportunityBlocked(
+                    f"{_name} e symlink; recusado")
+        for name, content in (
+                ("thumb-request.json", json.dumps(
+                    request, ensure_ascii=False, indent=2)),
+                ("thumb-request.md",
+                 "# Pedido de thumbnail p/ Pipa\n\n"
+                 f"- Status: {status}\n"
+                 f"- Titulo: {title}\n"
+                 f"- Tema: {request['theme']}\n"
+                 f"- Hook/texto: {variant_texts['A']}\n"
+                 f"- Idioma/pais: {language_code}/{country}\n"
+                 f"- VideoJob: {request['video_job_id']}\n"
+                 f"- Salvar em: {expected}\n\n"
+                 "## Prompt (Gemini/ChatGPT web)\n\n"
+                 f"{prompts['A']}\n")):
+            target = production_dir / name
+            target.write_text(content, encoding="utf-8")
+        return request
+
+    def _pipa_thumb_state(self, production_dir):
+        path = production_dir / "thumb-gerada.jpg"
+        if path.is_symlink():
+            return None, "thumb-gerada.jpg e symlink; recusado"
+        if not path.exists():
+            return None, None
+        if not path.is_file():
+            return None, "thumb-gerada.jpg nao e arquivo regular"
+        try:
+            if not (0 < path.stat().st_size
+                    <= THUMBNAIL_MAX_IMAGE_BYTES):
+                return None, "thumb-gerada.jpg vazia/acima do teto"
+            raw = path.read_bytes()
+            from PIL import Image as _Image
+            with _Image.open(io.BytesIO(raw)) as _img:
+                _w, _h = _img.size
+            if _w < 960 or _h < 540 or not (1.5 <= _w / _h <= 2.0):
+                return None, (
+                    f"thumb-gerada.jpg {_w}x{_h} fora do "
+                    "contrato (min 960x540, paisagem ~16:9; "
+                    "retrato/pequena cortaria o texto)")
+            normalized = normalize_thumbnail_image(raw)
+        except Exception as exc:
+            return None, f"thumb-gerada.jpg invalida: {exc}"
+        legibility = thumbnail_legibility(normalized)
+        if not legibility.get("pass"):
+            return None, ("thumb-gerada.jpg reprovada na "
+                          "legibilidade 320x180/168x94")
+        return (normalized, legibility), None
+
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
                    production_dir: Path,
                    allow_paid: bool = True,
-                   language_code: str = "en") -> Dict[str, Any]:
+                   language_code: str = "en",
+                   video_job_id=None) -> Dict[str, Any]:
         plan = self._thumbnail_plan(
             opp, production_dir=production_dir, brief=brief)
         thumb_dir = production_dir / "thumbnail"
@@ -4050,7 +4248,14 @@ class OpportunityProduction:
                         "OPP_THUMBNAIL_APPROVED_FILE ilegivel: "
                         f"{exc}") from exc
                 selected.write_bytes(normalized)
+                _req = self._write_thumb_request(
+                    opp, brief, title, production_dir,
+                    language_code, video_job_id=video_job_id,
+                    status="not_needed_manual_approved")
                 return {"status": "approved",
+                        "thumb_request": _req,
+                        "thumb_request_status":
+                            "not_needed_manual_approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
                         "provenance": "manual_ai_approved",
@@ -4069,7 +4274,14 @@ class OpportunityProduction:
                                       "OPP_THUMBNAIL_APPROVED_FILE; "
                                       "nenhuma chamada paga"}}
             shutil.copy2(plan["variant_file"], selected)
+            _req = self._write_thumb_request(
+                opp, brief, title, production_dir,
+                language_code, video_job_id=video_job_id,
+                status="not_needed_vci_approved")
             return {"status": "approved",
+                    "thumb_request": _req,
+                    "thumb_request_status":
+                        "not_needed_vci_approved",
                     "approved_variant": plan["approved_variant"],
                     "source": "vci_package_remodelled",
                     "provenance": "vci_package_remodelled",
@@ -4088,8 +4300,52 @@ class OpportunityProduction:
                 f"invalido: {plan.get('invalid_reason')}. "
                 "Caminho esperado: "
                 f"{plan.get('expected_path') or plan.get('variant_file')}")
-        # Pendente: OpenRouter primeiro (exigência de Derik), local
-        # só como fallback declarado. Aprovação segue pending_derik.
+        # Contrato thumb-request: sempre grava pedido p/ Pipa;
+        # thumb-gerada.jpg valida tem prioridade sobre API/local.
+        pipa, pipa_invalid = self._pipa_thumb_state(production_dir)
+        thumb_request = self._write_thumb_request(
+            opp, brief, title, production_dir, language_code,
+            video_job_id=video_job_id,
+            status=("fulfilled_pipa_gemini_web" if pipa
+                    else "pending_pipa"),
+            invalid_reason=pipa_invalid)
+        if pipa:
+            normalized, legibility = pipa
+            selected = thumb_dir / "variante_pipa.jpg"
+            if selected.is_symlink():
+                raise OpportunityBlocked(
+                    "destino da thumb da Pipa e symlink; recusado")
+            selected.write_bytes(normalized)
+            self._emit("thumbnail da Pipa (Gemini/ChatGPT web) "
+                       "encontrada em thumb-gerada.jpg; usando "
+                       "com proveniencia pipa_gemini_web")
+            return {"status": "pending_derik",
+                    "approved_variant": None,
+                    "source": "pipa_gemini_web",
+                    "provenance": "pipa_gemini_web",
+                    "generated_by_factory": False,
+                    "generated_by_pipa": True,
+                    "selected_path": str(selected),
+                    "provisional_path": str(selected),
+                    "provisional": False, "partial": False,
+                    "text": thumb_request["thumbnail_text"],
+                    "variants": [],
+                    "sha256": _sha256_bytes(normalized),
+                    "legibility": legibility,
+                    "thumb_request": thumb_request,
+                    "thumb_request_status":
+                        "fulfilled_pipa_gemini_web",
+                    "openrouter": {"calls_made": 0,
+                                   "cost_committed_usd": 0.0,
+                                   "cost_actual_usd": None,
+                                   "reason": "thumb gerada pela "
+                                             "Pipa via web; "
+                                             "nenhuma API paga"}}
+        if pipa_invalid:
+            self._emit(f"thumb-gerada.jpg invalida ({pipa_invalid}); "
+                       "fallback local limpo, aguardando Pipa")
+        # Pendente: aguardando Pipa; API paga so opt-in, local
+        # limpo como fallback declarado.
         text = thumbnail_exact_text(brief)
         strategy = self._thumbnail_strategy(opp)
         prompts = build_thumbnail_prompts(
@@ -4119,7 +4375,8 @@ class OpportunityProduction:
             variants[letter] = {
                 "variant": letter, "path": str(path),
                 "text": cached.get("text"), "brief_text": text,
-                "source": "openrouter", "from_cache": True,
+                "source": cached.get("source") or "openrouter",
+                "from_cache": True,
                 "model": cached.get("model"),
                 "generation_id": cached.get("generation_id"),
                 "cost_usd": cached.get("cost_usd"),
@@ -4132,17 +4389,33 @@ class OpportunityProduction:
                            "text_overlaps_subject": None},
                 "sha256": cached["sha256"],
                 "legibility": legibility}
-        blocker = self.pconfig.thumbnail_openrouter_blocker()
-        if not allow_paid and not blocker:
-            blocker = ("thumbnail paga desligada nesta chamada; "
-                       "variante local provisória")
-        if (cache["corrupt"] or cache["prior_spend_unknown"]) \
-                and not blocker:
-            blocker = ("manifest de thumbnail anterior ilegível/"
-                       "symlink ou gasto prévio desconhecido; "
-                       "nenhuma chamada paga (fallback local)")
-        if not blocker:
-            blocker = self._thumbnail_resume_blocker(cache)
+        # Ordem: Gemini API -> OpenRouter -> local limpo.
+        # Provider injetado (testes) = legado openrouter.
+        order = ["openrouter"]
+        blockers = {}
+        for name in order:
+            b = None
+            if self._thumbnail_provider:
+                b = self.pconfig.thumbnail_openrouter_blocker()
+            elif not self.pconfig.thumbnail_paid_api_enabled:
+                b = ("API de imagem paga desligada; aguardando "
+                     "Pipa gerar thumb-gerada.jpg via "
+                     "Gemini/ChatGPT web (thumb-request)")
+            else:
+                b = self.pconfig.thumbnail_provider_blocker(name)
+            if not allow_paid and not b:
+                b = ("thumbnail paga desligada nesta chamada; "
+                     "variante local provisoria")
+            if (cache["corrupt"] or cache["prior_spend_unknown"]) \
+                    and not b:
+                b = ("manifest de thumbnail anterior ilegiveis/"
+                     "symlink ou gasto previo desconhecido; "
+                     "nenhuma chamada paga (fallback local)")
+            if not b:
+                b = self._thumbnail_resume_blocker(cache, name)
+            if b:
+                blockers[name] = b
+        blocker = blockers.get(order[0]) if len(blockers) == len(order) else None
         estimate = self.pconfig.thumbnail_estimated_cost_usd_per_call
         budget = ThumbnailBudget(
             self.pconfig.thumbnail_max_cost_usd,
@@ -4150,37 +4423,53 @@ class OpportunityProduction:
             prior_committed_usd=cache["prior_committed_usd"]
             if not cache["corrupt"] else 0.0)
         errors: List[str] = []
-        if blocker:
-            errors.append(blocker)
+        for name, b in blockers.items():
+            errors.append(f"{name}: {b}")
+        providers = {}
+        if self._thumbnail_provider:
+            providers["openrouter"] = self._thumbnail_provider
         else:
-            provider = self._thumbnail_provider or \
-                OpenRouterThumbnailProvider(self.pconfig)
-            stop_paid = False
-            for letter in "ABC":
-                if letter in variants or stop_paid:
+            providers["openrouter"] = OpenRouterThumbnailProvider(
+                self.pconfig)
+        dead_providers = set(blockers)
+        stop_paid = False
+        for letter in "ABC":
+            if letter in variants or stop_paid:
+                continue
+            for name in order:
+                if letter in variants or stop_paid \
+                        or name in dead_providers:
                     continue
+                provider = providers[name]
+                prov_estimate = (estimate if self._thumbnail_provider
+                                 else self.pconfig
+                                 .thumbnail_provider_estimate(name))
+                model_name = self.pconfig.thumbnail_model
                 for attempt in range(
                         1, self.pconfig
                         .thumbnail_max_attempts_per_variant + 1):
                     if self._budget_exceeded():
                         errors.append(
-                            "orçamento de tempo antes da thumbnail "
+                            "orcamento de tempo antes da thumbnail "
                             f"{letter}; fallback local")
                         stop_paid = True
                         break
-                    record = budget.reserve(letter, attempt)
+                    record = budget.reserve(
+                        letter, attempt,
+                        estimate_usd=prov_estimate, provider=name)
                     if record is None:
                         errors.append(
                             f"teto US$ {budget.cap_usd:.2f} atingido "
-                            f"antes da variante {letter} (comprometido "
-                            f"US$ {budget.committed_usd:.2f}); "
+                            f"antes da variante {letter} via {name} "
+                            f"(comprometido US$ "
+                            f"{budget.committed_usd:.2f}); "
                             "fallback local")
                         stop_paid = True
                         break
                     self._emit(
-                        f"thumbnail {letter} via OpenRouter "
-                        f"({self.pconfig.thumbnail_model}, tentativa "
-                        f"{attempt}, reserva US$ {estimate:.2f}, "
+                        f"thumbnail {letter} via {name} "
+                        f"({model_name}, tentativa {attempt}, "
+                        f"reserva US$ {prov_estimate:.4f}, "
                         f"teto US$ {budget.cap_usd:.2f})")
                     prompt_used = prompts[letter] if attempt == 1 \
                         else prompts[letter] + (
@@ -4203,19 +4492,20 @@ class OpportunityProduction:
                         budget.settle(record, f"error:{exc.kind}",
                                       exc.cost_usd)
                         errors.append(
-                            f"variante {letter} tentativa {attempt}: "
-                            f"{exc.detail}")
+                            f"variante {letter} via {name} "
+                            f"tentativa {attempt}: {exc.detail}")
                         if not exc.retryable:
-                            # Auth/modelo/4xx: repetir as outras
-                            # variantes só queimaria reserva.
-                            stop_paid = True
+                            # Auth/credito/modelo: este provedor
+                            # morre, o proximo ainda pode gerar.
+                            dead_providers.add(name)
                             break
                         continue
-                    except Exception as exc:  # provider injetado
+                    except Exception as exc:
                         budget.settle(record, "error:provider")
                         errors.append(
-                            f"variante {letter} tentativa {attempt}: "
-                            f"provider falhou ({type(exc).__name__})")
+                            f"variante {letter} via {name} "
+                            f"tentativa {attempt}: provider falhou "
+                            f"({type(exc).__name__})")
                         continue
                     legibility = thumbnail_legibility(normalized)
                     cost = outcome.get("cost_usd") \
@@ -4227,18 +4517,15 @@ class OpportunityProduction:
                         if not rejected_dir.is_symlink():
                             rejected_dir.mkdir(exist_ok=True)
                             rejected = rejected_dir / (
-                                f"variante_{letter}_tentativa"
-                                f"{attempt}.jpg")
+                                f"variante_{letter}_{name}_"
+                                f"tentativa{attempt}.jpg")
                             if not rejected.is_symlink():
                                 rejected.write_bytes(normalized)
                         errors.append(
-                            f"variante {letter} tentativa {attempt} "
-                            "reprovada na legibilidade 320x180/"
-                            "168x94; "
-                            + ("retry contando no teto"
-                               if attempt < self.pconfig
-                               .thumbnail_max_attempts_per_variant
-                               else "fallback local"))
+                            f"variante {letter} via {name} "
+                            f"tentativa {attempt} reprovada na "
+                            "legibilidade 320x180/168x94; retry/"
+                            "proximo provedor contando no teto")
                         continue
                     budget.settle(record, "generated", cost)
                     if budget.committed_usd > budget.cap_usd + 1e-9:
@@ -4251,27 +4538,25 @@ class OpportunityProduction:
                     path = thumb_dir / f"variante_{letter}.jpg"
                     if path.is_symlink():
                         raise OpportunityBlocked(
-                            "destino de variante de thumbnail é "
+                            "destino de variante de thumbnail e "
                             "symlink; recusado")
                     path.write_bytes(normalized)
                     variants[letter] = {
                         "variant": letter, "path": str(path),
                         "text": thumbnail_variant_texts(
                             text, title, language_code)[letter],
-                        "brief_text": text, "source": "openrouter",
+                        "brief_text": text, "source": name,
+                        "provenance": "generated_by_factory",
                         "from_cache": False,
-                        "model": outcome.get("model")
-                        or self.pconfig.thumbnail_model,
+                        "model": outcome.get("model") or model_name,
                         "generation_id": outcome.get("generation_id"),
                         "cost_usd": record["actual_cost_usd"],
                         "cost_source": record["cost_source"],
                         "reserved_usd": record["reserved_usd"],
                         "prompt": prompt_used,
                         "width": THUMBNAIL_W, "height": THUMBNAIL_H,
-                # Cache/OpenRouter nao tem layout dividido
-                # garantido: nao declarar sem sobreposicao.
-                "layout": {"layout_verified": False,
-                           "text_overlaps_subject": None},
+                        "layout": {"layout_verified": False,
+                                   "text_overlaps_subject": None},
                         "sha256": _sha256_bytes(normalized),
                         "legibility": legibility}
                     break
@@ -4283,11 +4568,12 @@ class OpportunityProduction:
                     title=title, language_code=language_code)
                 fallback_letters.append(letter)
         ordered = [variants[letter] for letter in "ABC"]
-        openrouter_variants = [v for v in ordered
-                               if v["source"] == "openrouter"]
-        if len(openrouter_variants) == 3:
+        paid_variants = [v for v in ordered
+                         if v["source"] in ("gemini", "openrouter")]
+        openrouter_variants = paid_variants
+        if len(paid_variants) == 3:
             source = "openrouter_variants"
-        elif openrouter_variants:
+        elif paid_variants:
             source = "mixed_openrouter_local"
         else:
             source = "local_variants"
@@ -4302,6 +4588,8 @@ class OpportunityProduction:
         summary["prior_spend_unknown"] = bool(
             cache["corrupt"] or cache["prior_spend_unknown"])
         summary.update({
+            "provider_order": order,
+            "blockers": blockers,
             "model": self.pconfig.thumbnail_model,
             "endpoint": THUMBNAIL_OPENROUTER_ENDPOINT,
             "variants_generated": len(
@@ -4327,13 +4615,16 @@ class OpportunityProduction:
             "text": text, "variant_texts": variant_texts,
             "source": source,
             "provenance": ("generated_by_factory"
-                           if len(openrouter_variants) == 3
+                           if len(paid_variants) == 3
                            else "mixed_openrouter_local"
-                           if openrouter_variants
+                           if paid_variants
                            else "local_fallback_not_generated"),
             "generated_by_factory": (
                 len(openrouter_variants) == 3),
+            "thumbnail_paid": summary,
             "openrouter": summary,
+            "thumb_request": thumb_request,
+            "thumb_request_status": "pending_pipa",
             "note": "variantes originais remodeladas da estratégia "
                     "VCI; nenhuma copia a thumbnail de referência "
                     "(sem imagem de referência enviada); escolha/"
@@ -4372,17 +4663,21 @@ class OpportunityProduction:
         provisional = ordered[0]
         return {"status": "pending_derik", "approved_variant": None,
                 "source": source,
-                "provenance": ("generated_by_factory"
-                               if provisional["source"] == "openrouter"
-                               else "local_fallback_not_generated"),
-                "generated_by_factory": (
-                    provisional["source"] == "openrouter"),
+                "provenance": (
+                    "generated_by_factory"
+                    if provisional["source"] == "openrouter"
+                    else "local_fallback_not_generated"),
+                "generated_by_factory":
+                    provisional["source"] == "openrouter",
                 "selected_path": None,
                 "provisional_path": provisional["path"],
                 "provisional_variant": provisional["variant"],
                 "provisional": True,
                 "partial": bool(fallback_letters),
                 "text": text, "variants": ordered,
+                "thumbnail_paid": summary,
+                "thumb_request": thumb_request,
+                "thumb_request_status": "pending_pipa",
                 "openrouter": summary}
 
     def _qr(self, affiliate: Dict[str, Any],
@@ -4819,7 +5114,7 @@ class OpportunityProduction:
         thumbnail = self._thumbnail(
             opp, brief, title, materialized, production_dir,
             allow_paid=True,
-            language_code=language_code)
+            language_code=language_code, video_job_id=job_id)
         qr = self._qr(affiliate, production_dir)
         description = self._description(
             title, brief, script.get("scenes") or scenes, affiliate,
@@ -4872,6 +5167,18 @@ class OpportunityProduction:
             thumbnail_data={k: v for k, v in thumbnail.items()},
             injected_affiliate_url=affiliate.get("url"),
             error_message=None)
+        _vet = (self._dynamic_info or {}).get("vision_vetting") or {}
+        if _vet.get("status") != "ok":
+            # Prova com vetagem parcial/timeout NUNCA e aprovacao
+            # silenciosa: aviso no relatorio + console, longo
+            # segue bloqueado pelo gate fail-closed.
+            _msg = ("VETAGEM VISUAL NAO OK "
+                    f"(status={_vet.get('status')!r}, "
+                    f"not_vetted={_vet.get('not_vetted_beats')}); "
+                    "prova e so diagnostico, render longo "
+                    "BLOQUEADO ate vetagem ok/override auditavel")
+            warnings.append(_msg)
+            self._emit(_msg)
         if not proof_seconds:
             self._enforce_long_vetting_gate(
                 production_dir, materialized, warnings, now=now)

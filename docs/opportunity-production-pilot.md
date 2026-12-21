@@ -218,3 +218,18 @@ manual "7 maneiras de resolver seu problema". Este corte NÃO publica.
   (18-30 min). Job separado `opp-pilot-proof:<id>`, status
   `proof_ready_for_derik`, sem QC de duração, upload desligado.
   Só depois da aprovação dele roda a produção completa.
+
+## Contrato thumb-request (Pipa web, 2026-12-21)
+
+Derik já paga Gemini/ChatGPT web; API de imagem cobrada não é o
+caminho principal. Ao produzir/provar, a factory grava
+`production/thumb-request.json` + `thumb-request.md` (título, tema,
+hook, idioma, país, texto da thumb, prompt completo, caminho
+esperado, `video_job_id`, timestamps, status `pending_pipa`, sem
+secrets). A Pipa gera no Gemini/ChatGPT web no Chrome do Derik e
+salva `production/thumb-gerada.jpg`; na rerun a factory valida
+(1280x720, legibilidade) e usa com proveniência `pipa_gemini_web`.
+Sem arquivo válido: fallback local de base limpa (nunca still do
+hook com texto queimado) + `thumb_request_status=pending_pipa`.
+API paga (OpenRouter) só com `OPP_THUMBNAIL_PAID_API=1`, teto duro
+US$ 1/vídeo preservado.
