@@ -109,3 +109,17 @@ def test_description_unknown_language_falls_back_to_english():
     assert "Chapters:" in desc
     assert "Affiliate disclosure" in desc
     assert _chapters(desc)[0].startswith("00:00 ")
+
+
+@pytest.mark.parametrize("lang,marker", [
+    ("en", "affiliate link"), ("de", "Affiliate-Link"),
+    ("es", "enlace de afiliado"), ("fr", "lien d'affiliation"),
+    ("pt", "link de afiliado"), ("xx", "affiliate link")])
+def test_pinned_comment_localized(lang, marker):
+    # Review PR #47: pinned continuava em inglês p/ DE/ES/FR/PT.
+    pinned = OpportunityProduction._pinned_comment(
+        AFFILIATE, language_code=lang)
+    assert marker in pinned
+    assert AFFILIATE["url"] in pinned
+    assert OpportunityProduction._pinned_comment(
+        {}, language_code=lang) is None

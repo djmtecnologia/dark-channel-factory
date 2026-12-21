@@ -1437,6 +1437,7 @@ _DESCRIPTION_TEXTS = {
                      "affiliate link; the channel may earn a "
                      "commission at no extra cost to you. Compare "
                      "current pricing yourself before deciding.",
+        "pinned": "Tool mentioned (affiliate link — the channel may earn a commission at no extra cost to you; compare current pricing yourself before deciding): {url}",
         "comment": "Which cost surprised you most? Tell me in the "
                    "comments.",
         "themes": {}},
@@ -1473,6 +1474,7 @@ _DESCRIPTION_TEXTS = {
                      "erhalten, ohne dass dir Mehrkosten entstehen. "
                      "Vergleiche die aktuellen Preise selbst, bevor "
                      "du dich entscheidest.",
+        "pinned": "Erwähntes Tool (Affiliate-Link — der Kanal kann eine Provision erhalten, ohne dass dir Mehrkosten entstehen; vergleiche die aktuellen Preise selbst, bevor du dich entscheidest): {url}",
         "comment": "Welche Kosten haben dich am meisten überrascht? "
                    "Schreib es in die Kommentare.",
         "themes": {
@@ -1524,6 +1526,7 @@ _DESCRIPTION_TEXTS = {
                      "un enlace de afiliado; el canal puede ganar una "
                      "comisión sin coste extra para ti. Compara los "
                      "precios actuales por tu cuenta antes de decidir.",
+        "pinned": "Herramienta mencionada (enlace de afiliado: el canal puede ganar una comisión sin coste extra para ti; compara los precios actuales tú mismo antes de decidir): {url}",
         "comment": "¿Qué coste te sorprendió más? Cuéntalo en los "
                    "comentarios.",
         "themes": {
@@ -1575,6 +1578,7 @@ _DESCRIPTION_TEXTS = {
                      "une commission sans coût supplémentaire pour "
                      "vous. Comparez les prix actuels vous-même avant "
                      "de décider.",
+        "pinned": "Outil mentionné (lien d'affiliation : la chaîne peut toucher une commission sans coût supplémentaire pour vous ; comparez vous-même les prix actuels avant de décider) : {url}",
         "comment": "Quel coût vous a le plus surpris ? Dites-le en "
                    "commentaire.",
         "themes": {
@@ -1624,6 +1628,7 @@ _DESCRIPTION_TEXTS = {
                      "de afiliado; o canal pode ganhar uma comissão "
                      "sem custo extra para você. Compare os preços "
                      "atuais por conta própria antes de decidir.",
+        "pinned": "Ferramenta mencionada (link de afiliado — o canal pode ganhar uma comissão sem custo extra para você; compare os preços atuais você mesmo antes de decidir): {url}",
         "comment": "Qual custo mais te surpreendeu? Conta nos "
                    "comentários.",
         "themes": {
@@ -4417,6 +4422,21 @@ class OpportunityProduction:
             lines += ["", texts["comment"]]
         return "\n".join(lines)
 
+    @staticmethod
+    def _pinned_comment(affiliate: Dict[str, Any],
+                        language_code: str = "en") -> Optional[str]:
+        """Comentário fixado com disclosure no idioma do perfil.
+
+        Review PR #47: descrição foi localizada, mas o pinned
+        continuava em inglês p/ DE/ES/FR/PT.
+        """
+        if not affiliate.get("url"):
+            return None
+        lang = str(language_code or "en")[:2].lower()
+        texts = _DESCRIPTION_TEXTS.get(
+            lang, _DESCRIPTION_TEXTS["en"])
+        return texts["pinned"].format(url=affiliate["url"])
+
 
     def _enforce_long_vetting_gate(self, production_dir,
                                    materialized, warnings,
@@ -4812,7 +4832,8 @@ class OpportunityProduction:
                 production_dir, warnings, created=created,
                 qr=qr, description=description, tags=tags,
                 partial_scenes=len(scenes) < 7,
-                proof_seconds=proof_seconds)
+                proof_seconds=proof_seconds,
+                language_code=language_code)
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
@@ -4826,7 +4847,7 @@ class OpportunityProduction:
                             "render; rode o mesmo comando p/ retomar "
                             "(roteiro/cenas em cache, sem regastar)"],
                 created=created, qr=qr, description=description,
-                tags=tags)
+                tags=tags, language_code=language_code)
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
@@ -4898,7 +4919,8 @@ class OpportunityProduction:
             description=description, tags=tags,
             render_outcome=pilot_result,
             proof_seconds=proof_seconds,
-            partial_scenes=len(scenes) < 7)
+            partial_scenes=len(scenes) < 7,
+            language_code=language_code)
         self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
         self._emit(f"piloto concluído: {status} · job {job_id} · "
@@ -4909,8 +4931,8 @@ class OpportunityProduction:
                 thumbnail, script_info, materialized, production_dir,
                 warnings, *, created, idempotent=False, qr=None,
                 description=None, tags=None, render_outcome=None,
-                partial_scenes=None, proof_seconds=None
-                ) -> Dict[str, Any]:
+                partial_scenes=None, proof_seconds=None,
+                language_code="en") -> Dict[str, Any]:
         render_outcome = render_outcome or {}
         return {
             "status": status, "pilot_version": PILOT_VERSION,
@@ -4954,12 +4976,8 @@ class OpportunityProduction:
                          if not affiliate.get("url") else "qr_pending",
                          "path": None},
             "description": description, "tags": tags or [],
-            "pinned_comment": (
-                "Tool mentioned (affiliate link \u2014 the channel "
-                "may earn a commission at no extra cost to you; "
-                "compare current pricing yourself before deciding): "
-                f"{affiliate['url']}"
-                if affiliate.get("url") else None),
+            "pinned_comment": self._pinned_comment(
+                affiliate, language_code=language_code),
             "video_path": render_outcome.get("final_video_path"),
             "metadata_path": render_outcome.get("metadata_path"),
             "thumbnail_path": render_outcome.get("thumbnail_path")
