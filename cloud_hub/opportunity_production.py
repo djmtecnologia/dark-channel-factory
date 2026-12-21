@@ -1307,6 +1307,19 @@ class OpenRouterThumbnailProvider:
         status, data = self._post(THUMBNAIL_OPENROUTER_ENDPOINT,
                                   payload)
         if status not in (200, 201, 202):
+            if status == 402:
+                raise ThumbnailProviderError(
+                    "no_credit",
+                    "OpenRouter HTTP 402: sem credito na conta "
+                    "p/ gerar a thumbnail pela factory (chave "
+                    "nao e credito). Adicione credito no "
+                    "OpenRouter (esperado ~US$ 0,12 p/ 3 "
+                    "variantes, teto duro US$ 1/video) e rode "
+                    "com OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR=1; "
+                    "sem credito so resta fallback local ou "
+                    "override manual explicito",
+                    retryable=False,
+                    cost_usd=self._usage_cost(data))
             raise ThumbnailProviderError(
                 "http", f"OpenRouter Images HTTP {status}",
                 retryable=status == 429 or status >= 500,
@@ -1974,16 +1987,23 @@ class OpportunityProduction:
             # opt-in teria de ficar ligado para sempre.
             outcomes = [str(a.get("outcome") or "")
                         for a in state["prior_attempts"]]
+            # error:no_credit (402 pos-#48) tambem trava a
+            # retomada: sem reconhecer, cada rerun sem opt-in
+            # rechamava o OpenRouter e reservava US$0,04
+            # fantasma comendo o teto de US$1.
             last_http = max(
                 (i for i, o in enumerate(outcomes)
-                 if o.startswith("error:http")), default=-1)
+                 if o.startswith("error:http")
+                 or o == "error:no_credit"), default=-1)
             last_success = max(
                 (i for i, o in enumerate(outcomes)
                  if o in ("generated", "rejected_legibility")),
                 default=-1)
             state["prior_http_error"] = (
                 last_http > last_success if outcomes else any(
-                    "HTTP " in e for e in state["prior_errors"]))
+                    "HTTP " in e or "402" in e
+                    or "sem credito" in e.lower()
+                    for e in state["prior_errors"]))
         for variant in manifest.get("variants") or []:
             if isinstance(variant, dict) and \
                     variant.get("variant") in ("A", "B", "C") and \
@@ -2150,7 +2170,13 @@ class OpportunityProduction:
         if row is None:
             base = {"status": "pending_derik",
                     "approved_variant": None,
-                    "source": "openrouter_variants_to_generate"}
+                    "source": "openrouter_variants_to_generate",
+                    "provenance": "factory_generation_planned",
+                    "generated_by_factory": False,
+                    "generation_default": (
+                        "factory gera via OpenRouter (teto "
+                        "US$ 1/video); override manual e so "
+                        "plano B explicito")}
         elif row.get("approval_status") == "approved_by_derik" and \
                 row.get("approved_variant") in ("A", "B", "C"):
             variant_file = Path(row.get("package_dir") or "") / \
@@ -2160,6 +2186,8 @@ class OpportunityProduction:
                 base = {"status": "approved",
                         "approved_variant": row["approved_variant"],
                         "source": "vci_package",
+                        "provenance": "vci_package_remodelled",
+                        "generated_by_factory": False,
                         "variant_file": str(variant_file)}
             else:
                 base = {"status": "pending_derik",
@@ -2175,6 +2203,10 @@ class OpportunityProduction:
                 base = {"status": "approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
+                        "provenance": "manual_ai_approved",
+                        "generation_default": (
+                            "override manual explicito (plano "
+                            "B); NAO foi gerada pela factory"),
                         "variant_file": str(state["path"])}
             else:
                 base = {"status": "pending_derik",
@@ -2846,7 +2878,9 @@ class OpportunityProduction:
             "inbox/email screens, "
             "unreadable programming code, code on a laptop screen, "
             "CAD/3D rendering or architectural models, blurred "
-            "hands, terminal/"
+            "hands, abstract/random-number graphs, cartoon or "
+            "flat/2D animation characters, medical heart/ECG "
+            "imagery, street crowds or protests, terminal/"
             "hacker scenes, glitch/matrix artifacts and scenes "
             "unrelated to the intent. Reply JSON only: "
             '{"evaluations": [{"index": 1, "description": "...", '
@@ -4019,6 +4053,8 @@ class OpportunityProduction:
                 return {"status": "approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
+                        "provenance": "manual_ai_approved",
+                        "generated_by_factory": False,
                         "selected_path": str(selected),
                         "variants": [],
                         "sha256": _sha256_bytes(normalized),
@@ -4036,6 +4072,8 @@ class OpportunityProduction:
             return {"status": "approved",
                     "approved_variant": plan["approved_variant"],
                     "source": "vci_package_remodelled",
+                    "provenance": "vci_package_remodelled",
+                    "generated_by_factory": False,
                     "selected_path": str(selected), "variants": [],
                     "openrouter": {
                         "calls_made": 0,
@@ -4288,6 +4326,13 @@ class OpportunityProduction:
             "status": "pending_derik", "variants": ordered,
             "text": text, "variant_texts": variant_texts,
             "source": source,
+            "provenance": ("generated_by_factory"
+                           if len(openrouter_variants) == 3
+                           else "mixed_openrouter_local"
+                           if openrouter_variants
+                           else "local_fallback_not_generated"),
+            "generated_by_factory": (
+                len(openrouter_variants) == 3),
             "openrouter": summary,
             "note": "variantes originais remodeladas da estratégia "
                     "VCI; nenhuma copia a thumbnail de referência "
@@ -4326,7 +4371,13 @@ class OpportunityProduction:
             target.write_text(content, encoding="utf-8")
         provisional = ordered[0]
         return {"status": "pending_derik", "approved_variant": None,
-                "source": source, "selected_path": None,
+                "source": source,
+                "provenance": ("generated_by_factory"
+                               if provisional["source"] == "openrouter"
+                               else "local_fallback_not_generated"),
+                "generated_by_factory": (
+                    provisional["source"] == "openrouter"),
+                "selected_path": None,
                 "provisional_path": provisional["path"],
                 "provisional_variant": provisional["variant"],
                 "provisional": True,

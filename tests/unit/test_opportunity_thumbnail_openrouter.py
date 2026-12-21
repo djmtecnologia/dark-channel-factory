@@ -806,3 +806,39 @@ def test_variant_texts_localized_distinct_no_substring():
     assert len(set(generic.values())) == 3
     pay = thumbnail_variant_texts("PAYMENT APPS REVIEW", "Apps")
     assert pay["A"] != "STOP WASTING $$$"
+
+
+def test_resume_after_no_credit_no_new_paid_call(tmp_path, monkeypatch):
+    """402 pos-#48 grava outcome error:no_credit; retomada sem
+    opt-in nao rechama nem reserva US$0,04 fantasma."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-key")
+    monkeypatch.delenv("OPP_THUMBNAIL_RETRY_AFTER_HTTP_ERROR",
+                       raising=False)
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    thumb_dir = package_dir / "production" / "thumbnail"
+    thumb_dir.mkdir(parents=True)
+    (thumb_dir / "manifest.json").write_text(json.dumps({
+        "status": "pending_derik", "variants": [],
+        "openrouter": {
+            "cost_committed_usd": 0.04,
+            "attempts": [{"variant": "A", "attempt": 1,
+                          "reserved_usd": 0.04,
+                          "actual_cost_usd": None,
+                          "outcome": "error:no_credit"}],
+            "errors": ["variante A tentativa 1: OpenRouter "
+                       "HTTP 402: sem credito"]}}))
+    calls = []
+    producer = make_producer(store, cfg,
+                             thumbnail_provider=ok_provider(calls))
+    result = producer.produce(rank=1, now=NOW, job_only=True)
+    assert calls == []
+    summary = result["thumbnail"]["openrouter"]
+    assert summary["calls_made"] == 0
+    assert summary["cost_committed_usd"] == 0.04
+    assert summary["blocker"]
+    # Segunda retomada continua sem gastar.
+    calls2 = []
+    make_producer(store, cfg,
+                  thumbnail_provider=ok_provider(calls2)).produce(
+                      rank=1, now=NOW, job_only=True)
+    assert calls2 == []
