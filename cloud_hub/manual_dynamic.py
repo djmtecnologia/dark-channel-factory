@@ -479,7 +479,10 @@ def _tokens(text: Any) -> set:
 _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    "subscribing", "subscribed", "unsubscribe",
                    "greenscreen", "chroma", "watermark",
-                   "followers", "subscribenow", "candlestick", "candlesticks"}
+                   "followers", "subscribenow", "candlestick", "candlesticks",
+                   # Token isolado ja denuncia visual incompativel
+                   # com o manual; nao esperar vetagem visual.
+                   "ecg", "electrocardiogram", "cartoon", "crowd"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -616,6 +619,13 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
             return f"blocklist:{phrase}"
     for token, context in _CONTEXTUAL_BLOCK.items():
         if token in tokens and tokens & context:
+            # Dashboard/relatorio real com grafico e numeros e
+            # demonstracao legitima; so veta grafico abstrato/
+            # aleatorio/animado.
+            if token in ("graph", "numbers") and \
+                    tokens & {"dashboard", "report", "spreadsheet"} and \
+                    not tokens & {"random", "abstract", "animated"}:
+                continue
             return f"blocklist:{token}+contexto"
     return None
 
@@ -1509,9 +1519,11 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     # 1040px (faixa 1120 - margens), altura util da faixa.
     max_w = (band[2] - band[0]) - 80
     size = 130
-    while size > 40 and draw.textlength(
+    # Piso baixo: texto patologico de 32 chars largos nao pode
+    # cortar nas bordas; encolhe ate caber na area segura.
+    while size > 18 and draw.textlength(
             value, font=font(size)) > max_w:
-        size -= 4
+        size -= 2
     f = font(size)
     x = (1920 - draw.textlength(value, font=f)) / 2
     draw.text((x, (band[1] + band[3]) / 2), value,

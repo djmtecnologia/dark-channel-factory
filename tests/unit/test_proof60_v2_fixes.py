@@ -79,3 +79,27 @@ def test_vetting_crowd_office_not_false_positive():
         "small crowd of colleagues in office reviewing report")
     assert vetting_description_blocked(
         "street crowd walking, protest march")
+
+
+def test_blocklist_minors_dashboard_and_isolated_tokens():
+    # Dashboard real com grafico/numeros nao e falso positivo.
+    assert blocked_candidate_reason(
+        {"tags_text": "dashboard graph numbers screen"}) is None
+    assert blocked_candidate_reason(
+        {"tags_text": "dashboard abstract graph numbers"})
+    # Token isolado veta sem esperar vetagem visual.
+    for tags in ("ecg monitor hospital", "cartoon office",
+                 "crowd walking city"):
+        assert blocked_candidate_reason({"tags_text": tags}), tags
+
+
+def test_hook_overlay_pathological_text_fits():
+    base = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (200, 200, 200)).save(
+        base, "JPEG")
+    out = render_hook_overlay(base.getvalue(), "W" * 32)
+    img = Image.open(io.BytesIO(out)).convert("RGB")
+    # Texto nao encosta nas bordas da faixa (400..1520).
+    for x in (405, 1515):
+        r, g, b = img.getpixel((x, 635))
+        assert r < 80 and g < 80, (x, (r, g, b))

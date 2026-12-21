@@ -1987,16 +1987,23 @@ class OpportunityProduction:
             # opt-in teria de ficar ligado para sempre.
             outcomes = [str(a.get("outcome") or "")
                         for a in state["prior_attempts"]]
+            # error:no_credit (402 pos-#48) tambem trava a
+            # retomada: sem reconhecer, cada rerun sem opt-in
+            # rechamava o OpenRouter e reservava US$0,04
+            # fantasma comendo o teto de US$1.
             last_http = max(
                 (i for i, o in enumerate(outcomes)
-                 if o.startswith("error:http")), default=-1)
+                 if o.startswith("error:http")
+                 or o == "error:no_credit"), default=-1)
             last_success = max(
                 (i for i, o in enumerate(outcomes)
                  if o in ("generated", "rejected_legibility")),
                 default=-1)
             state["prior_http_error"] = (
                 last_http > last_success if outcomes else any(
-                    "HTTP " in e for e in state["prior_errors"]))
+                    "HTTP " in e or "402" in e
+                    or "sem credito" in e.lower()
+                    for e in state["prior_errors"]))
         for variant in manifest.get("variants") or []:
             if isinstance(variant, dict) and \
                     variant.get("variant") in ("A", "B", "C") and \
