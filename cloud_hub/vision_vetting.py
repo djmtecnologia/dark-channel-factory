@@ -15,6 +15,7 @@ import base64
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import threading
@@ -153,6 +154,24 @@ def reduce_image(image_bytes: bytes, max_side: int = DEFAULT_MAX_SIDE) -> bytes:
         return buf.getvalue()
 
 
+def _valid_score(value: Any, minimum: Any = None,
+                 maximum: Any = None) -> bool:
+    """Numero finito dentro da faixa do schema.
+
+    Auditoria adversarial: NaN/inf/fora da faixa passava no
+    isinstance e era cacheado (json aceita NaN/Infinity) -
+    hit posterior reaproveitava score invalido p/ sempre.
+    """
+    if isinstance(value, bool) or not isinstance(
+            value, (int, float)) or not math.isfinite(value):
+        return False
+    if isinstance(minimum, (int, float)) and value < minimum:
+        return False
+    if isinstance(maximum, (int, float)) and value > maximum:
+        return False
+    return True
+
+
 class OllamaVisionClient:
     """POST /api/generate com imagem; http_post injetavel p/ teste:
     http_post(url, payload, timeout) -> (status, dict)."""
@@ -240,9 +259,9 @@ class OllamaVisionClient:
                 return False
             if kind == "array" and not isinstance(value, list):
                 return False
-            if kind == "number" and (isinstance(value, bool)
-                                     or not isinstance(
-                                         value, (int, float))):
+            if kind == "number" and not _valid_score(
+                    value, (props.get(key) or {}).get("minimum"),
+                    (props.get(key) or {}).get("maximum")):
                 return False
         evaluations = parsed.get("evaluations")
         if "evaluations" in (schema.get("required") or []):
@@ -257,10 +276,8 @@ class OllamaVisionClient:
                                    or "").strip() \
                         or not str(entry.get("correspondence")
                                    or "").strip() \
-                        or isinstance(entry.get("relevance_score"),
-                                      bool) \
-                        or not isinstance(entry.get("relevance_score"),
-                                          (int, float)) \
+                        or not _valid_score(
+                            entry.get("relevance_score"), 0, 100) \
                         or str(entry.get("decision") or "").upper() \
                         not in ("APPROVE", "REJECT"):
                     return False

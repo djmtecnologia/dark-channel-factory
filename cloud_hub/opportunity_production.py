@@ -884,8 +884,10 @@ def _sha256_file(path: Path) -> str:
 
 
 def _timestamp(seconds: float) -> str:
+    # Capítulos do YouTube em MM:SS com zero à esquerda (00:00,
+    # não 0:00); minutos acima de 59 seguem contando (75:00).
     total = int(round(seconds))
-    return f"{total // 60}:{total % 60:02d}"
+    return f"{total // 60:02d}:{total % 60:02d}"
 
 
 # --------------------------------------------------------------------------
@@ -1409,6 +1411,245 @@ def thumbnail_legibility(image_bytes: bytes) -> Dict[str, Any]:
     return legibility_report(image_bytes)
 
 
+# Descrição/capítulos/disclosure no idioma do perfil: canal DE/ES/FR
+# não recebe descrição em inglês (falha real da bateria). EN preserva
+# os textos originais; idioma desconhecido cai p/ EN. way_titles vazio
+# = usa os títulos de WAYS (fonte única em inglês).
+_DESCRIPTION_TEXTS = {
+    "en": {
+        "intro": "{title}. A practical manual for {label}: seven ways "
+                 "in order, each with steps, an example, the real cost "
+                 "side and the mistake to avoid, plus a checklist you "
+                 "can apply today.",
+        "no_income": "No income promise. Check every price and limit "
+                     "against your own numbers before spending anything.",
+        "ai_disclosure": "Disclosure: this video was produced with "
+                         "AI assistance.",
+        "chapters": "Chapters:", "way": "Way", "way_titles": [],
+        "sections": {
+            "hook": "The problem and the manual",
+            "checklist": "Checklist: apply it today",
+            "cta_affiliate": "Your move and disclosure",
+            "development": "Step by step",
+            "proof": "How to verify"},
+        "tool": "Tool mentioned: {product}",
+        "affiliate": "Affiliate disclosure: the link above is an "
+                     "affiliate link; the channel may earn a "
+                     "commission at no extra cost to you. Compare "
+                     "current pricing yourself before deciding.",
+        "pinned": "Tool mentioned (affiliate link — the channel may earn a commission at no extra cost to you; compare current pricing yourself before deciding): {url}",
+        "comment": "Which cost surprised you most? Tell me in the "
+                   "comments.",
+        "themes": {}},
+    "de": {
+        "intro": "{title}. Ein praktisches Handbuch zum Thema {label}: "
+                 "sieben Wege der Reihe nach, jeder mit Schritten, "
+                 "einem Beispiel, der echten Kostenseite und dem "
+                 "Fehler, den du vermeiden solltest, plus einer "
+                 "Checkliste, die du heute anwenden kannst.",
+        "no_income": "Kein Einkommensversprechen. Prüfe jeden Preis "
+                     "und jedes Limit anhand deiner eigenen Zahlen, "
+                     "bevor du irgendetwas ausgibst.",
+        "ai_disclosure": "Offenlegung: Dieses Video wurde mit "
+                         "KI-Unterstützung produziert.",
+        "chapters": "Kapitel:", "way": "Weg",
+        "way_titles": [
+            "Definiere die Aufgabe, bevor du ein Tool kaufst",
+            "Starte mit dem kleinsten Stack, der Arbeit fertigstellt",
+            "Bepreise die echte Nutzung, nicht den Einstiegstarif",
+            "Automatisiere nur, was von Hand schon funktioniert",
+            "Begrenze das Experiment und setze ein Bewertungsdatum",
+            "Zähle die Kosten pro fertigem Ergebnis, inklusive "
+            "deiner Stunden",
+            "Kündige, was sich seinen Platz nicht verdient hat"],
+        "sections": {
+            "hook": "Das Problem und das Handbuch",
+            "checklist": "Checkliste: heute anwenden",
+            "cta_affiliate": "Dein Zug und die Offenlegung",
+            "development": "Schritt für Schritt",
+            "proof": "So prüfst du es"},
+        "tool": "Erwähntes Tool: {product}",
+        "affiliate": "Affiliate-Offenlegung: Der Link oben ist ein "
+                     "Affiliate-Link; der Kanal kann eine Provision "
+                     "erhalten, ohne dass dir Mehrkosten entstehen. "
+                     "Vergleiche die aktuellen Preise selbst, bevor "
+                     "du dich entscheidest.",
+        "pinned": "Erwähntes Tool (Affiliate-Link — der Kanal kann eine Provision erhalten, ohne dass dir Mehrkosten entstehen; vergleiche die aktuellen Preise selbst, bevor du dich entscheidest): {url}",
+        "comment": "Welche Kosten haben dich am meisten überrascht? "
+                   "Schreib es in die Kommentare.",
+        "themes": {
+            "skills_agents": "KI-Skills und Agenten",
+            "transparency_ethics": "KI-Influencer und versteckte "
+                                   "Werbung",
+            "ai_video_tools": "KI-Video-Tools",
+            "automation_workflow": "KI-Automatisierungs-Workflows",
+            "prompts": "Prompts",
+            "tools_stack": "den KI-Tool-Stack",
+            "make_money": "Geld verdienen mit KI",
+            "beginners": "Anfänger, die bei null starten",
+            "cost_pricing": "Kosten und Preise",
+            "setup_code": "Einrichtung und Code",
+            "faceless_channel": "gesichtslose Kanäle",
+            "affiliate": "Affiliate-Einkommen",
+            "clients_sales": "Kunden gewinnen und verkaufen",
+            "general": "KI-Business"}},
+    "es": {
+        "intro": "{title}. Un manual práctico sobre {label}: siete "
+                 "maneras en orden, cada una con pasos, un ejemplo, "
+                 "el lado real del coste y el error que debes evitar, "
+                 "además de una lista de verificación que puedes "
+                 "aplicar hoy.",
+        "no_income": "Sin promesas de ingresos. Comprueba cada precio "
+                     "y límite con tus propios números antes de gastar "
+                     "nada.",
+        "ai_disclosure": "Divulgación: este vídeo se produjo con "
+                         "ayuda de IA.",
+        "chapters": "Capítulos:", "way": "Manera",
+        "way_titles": [
+            "Define la tarea antes de comprar cualquier herramienta",
+            "Empieza con el conjunto más pequeño que termina el "
+            "trabajo",
+            "Calcula el uso real, no el plan de entrada",
+            "Automatiza solo lo que ya funciona a mano",
+            "Limita el experimento y fija una fecha de evaluación",
+            "Cuenta el coste por resultado terminado, incluidas tus "
+            "horas",
+            "Cancela lo que no se ganó su lugar"],
+        "sections": {
+            "hook": "El problema y el manual",
+            "checklist": "Lista de verificación: aplícala hoy",
+            "cta_affiliate": "Tu turno y la divulgación",
+            "development": "Paso a paso",
+            "proof": "Cómo verificarlo"},
+        "tool": "Herramienta mencionada: {product}",
+        "affiliate": "Divulgación de afiliado: el enlace anterior es "
+                     "un enlace de afiliado; el canal puede ganar una "
+                     "comisión sin coste extra para ti. Compara los "
+                     "precios actuales por tu cuenta antes de decidir.",
+        "pinned": "Herramienta mencionada (enlace de afiliado: el canal puede ganar una comisión sin coste extra para ti; compara los precios actuales tú mismo antes de decidir): {url}",
+        "comment": "¿Qué coste te sorprendió más? Cuéntalo en los "
+                   "comentarios.",
+        "themes": {
+            "skills_agents": "habilidades y agentes de IA",
+            "transparency_ethics": "influencers de IA y anuncios "
+                                   "ocultos",
+            "ai_video_tools": "herramientas de vídeo con IA",
+            "automation_workflow": "flujos de automatización con IA",
+            "prompts": "prompts",
+            "tools_stack": "el conjunto de herramientas de IA",
+            "make_money": "ganar dinero con IA",
+            "beginners": "principiantes que empiezan desde cero",
+            "cost_pricing": "costes y precios",
+            "setup_code": "configuración y código",
+            "faceless_channel": "canales sin rostro",
+            "affiliate": "ingresos de afiliado",
+            "clients_sales": "conseguir clientes y ventas",
+            "general": "negocios con IA"}},
+    "fr": {
+        "intro": "{title}. Un manuel pratique sur {label} : sept "
+                 "façons dans l'ordre, chacune avec des étapes, un "
+                 "exemple, le vrai côté des coûts et l'erreur à "
+                 "éviter, plus une checklist à appliquer dès "
+                 "aujourd'hui.",
+        "no_income": "Aucune promesse de revenu. Vérifiez chaque prix "
+                     "et chaque limite avec vos propres chiffres avant "
+                     "de dépenser quoi que ce soit.",
+        "ai_disclosure": "Divulgation : cette vidéo a été produite "
+                         "avec l'aide de l'IA.",
+        "chapters": "Chapitres :", "way": "Façon",
+        "way_titles": [
+            "Définissez la tâche avant d'acheter un outil",
+            "Commencez par la plus petite pile qui termine le "
+            "travail",
+            "Chiffrez l'usage réel, pas l'offre d'entrée",
+            "Automatisez seulement ce qui marche déjà à la main",
+            "Plafonnez l'expérience et fixez une date de bilan",
+            "Comptez le coût par résultat terminé, heures comprises",
+            "Annulez ce qui n'a pas mérité sa place"],
+        "sections": {
+            "hook": "Le problème et le manuel",
+            "checklist": "Checklist : à appliquer aujourd'hui",
+            "cta_affiliate": "À vous de jouer et divulgation",
+            "development": "Étape par étape",
+            "proof": "Comment vérifier"},
+        "tool": "Outil mentionné : {product}",
+        "affiliate": "Divulgation d'affiliation : le lien ci-dessus "
+                     "est un lien d'affilié ; la chaîne peut toucher "
+                     "une commission sans coût supplémentaire pour "
+                     "vous. Comparez les prix actuels vous-même avant "
+                     "de décider.",
+        "pinned": "Outil mentionné (lien d'affiliation : la chaîne peut toucher une commission sans coût supplémentaire pour vous ; comparez vous-même les prix actuels avant de décider) : {url}",
+        "comment": "Quel coût vous a le plus surpris ? Dites-le en "
+                   "commentaire.",
+        "themes": {
+            "skills_agents": "compétences et agents IA",
+            "transparency_ethics": "influenceurs IA et publicités "
+                                   "cachées",
+            "ai_video_tools": "outils vidéo IA",
+            "automation_workflow": "workflows d'automatisation IA",
+            "prompts": "prompts",
+            "tools_stack": "la pile d'outils IA",
+            "make_money": "gagner de l'argent avec l'IA",
+            "beginners": "débutants qui partent de zéro",
+            "cost_pricing": "coûts et tarifs",
+            "setup_code": "installation et code",
+            "faceless_channel": "chaînes sans visage",
+            "affiliate": "revenus d'affiliation",
+            "clients_sales": "trouver des clients et vendre",
+            "general": "business IA"}},
+    "pt": {
+        "intro": "{title}. Um manual prático sobre {label}: sete "
+                 "maneiras em ordem, cada uma com passos, um exemplo, "
+                 "o lado real do custo e o erro a evitar, mais um "
+                 "checklist que você pode aplicar hoje.",
+        "no_income": "Sem promessa de renda. Confira cada preço e "
+                     "limite com os seus próprios números antes de "
+                     "gastar qualquer coisa.",
+        "ai_disclosure": "Divulgação: este vídeo foi produzido com "
+                         "ajuda de IA.",
+        "chapters": "Capítulos:", "way": "Maneira",
+        "way_titles": [
+            "Defina a tarefa antes de comprar qualquer ferramenta",
+            "Comece com o menor conjunto que termina o trabalho",
+            "Precifique o uso real, não o plano de entrada",
+            "Automatize só o que já funciona na mão",
+            "Limite o experimento e marque uma data de avaliação",
+            "Conte o custo por resultado pronto, incluindo suas "
+            "horas",
+            "Cancele o que não mereceu o lugar"],
+        "sections": {
+            "hook": "O problema e o manual",
+            "checklist": "Checklist: aplique hoje",
+            "cta_affiliate": "Sua vez e a divulgação",
+            "development": "Passo a passo",
+            "proof": "Como verificar"},
+        "tool": "Ferramenta mencionada: {product}",
+        "affiliate": "Divulgação de afiliado: o link acima é um link "
+                     "de afiliado; o canal pode ganhar uma comissão "
+                     "sem custo extra para você. Compare os preços "
+                     "atuais por conta própria antes de decidir.",
+        "pinned": "Ferramenta mencionada (link de afiliado — o canal pode ganhar uma comissão sem custo extra para você; compare os preços atuais você mesmo antes de decidir): {url}",
+        "comment": "Qual custo mais te surpreendeu? Conta nos "
+                   "comentários.",
+        "themes": {
+            "skills_agents": "skills e agentes de IA",
+            "transparency_ethics": "influenciadores de IA e anúncios "
+                                   "ocultos",
+            "ai_video_tools": "ferramentas de vídeo com IA",
+            "automation_workflow": "fluxos de automação com IA",
+            "prompts": "prompts",
+            "tools_stack": "o conjunto de ferramentas de IA",
+            "make_money": "ganhar dinheiro com IA",
+            "beginners": "iniciantes começando do zero",
+            "cost_pricing": "custos e preços",
+            "setup_code": "configuração e código",
+            "faceless_channel": "canais sem rosto",
+            "affiliate": "renda de afiliado",
+            "clients_sales": "conseguir clientes e vendas",
+            "general": "negócios com IA"}},
+}
+
+
 class OpportunityProduction:
     """Produz (ou planeja) o piloto de UMA oportunidade aprovada."""
 
@@ -1866,8 +2107,15 @@ class OpportunityProduction:
                         f">= 320x180 e <= {THUMBNAIL_MAX_PIXELS} "
                         "pixels)")
                 else:
+                    # Auditoria adversarial: verify() aceita JPEG
+                    # truncado (so checa cabecalho/estrutura); o
+                    # decode completo load()+convert("RGB") e que
+                    # levanta em arquivo cortado — sem ele o
+                    # fail-fast aprovava e a falha so aparecia no
+                    # normalize tardio, apos a vetagem.
                     with _Img.open(ofile) as _im:
-                        _im.verify()
+                        _im.load()
+                        _im.convert("RGB").load()
                     state["valid"] = True
         except Exception as exc:
             state["reason"] = f"imagem ilegivel ({exc})"
@@ -4122,19 +4370,21 @@ class OpportunityProduction:
     @staticmethod
     def _description(title: str, brief: Dict[str, Any],
                      scenes: List[Dict[str, Any]],
-                     affiliate: Dict[str, Any]) -> str:
-        label = THEME_LABELS.get(brief.get("theme") or "general",
-                                 "AI business")
+                     affiliate: Dict[str, Any],
+                     language_code: str = "en") -> str:
+        # Idioma do perfil (en/de/es/fr/pt); desconhecido = en.
+        lang = str(language_code or "en")[:2].lower()
+        texts = _DESCRIPTION_TEXTS.get(
+            lang, _DESCRIPTION_TEXTS["en"])
+        theme = brief.get("theme") or "general"
+        label = texts["themes"].get(theme) or THEME_LABELS.get(
+            theme, texts["themes"].get("general", "AI business"))
         lines = [
-            f"{title}. A practical manual for {label}: seven ways "
-            "in order, each with steps, an example, the real cost "
-            "side and the mistake to avoid, plus a checklist you "
-            "can apply today.",
+            texts["intro"].format(title=title, label=label),
             "",
-            "No income promise. Check every price and limit against "
-            "your own numbers before spending anything.",
-            "Disclosure: this video was produced with AI assistance.",
-            "", "Chapters:"]
+            texts["no_income"],
+            texts["ai_disclosure"],
+            "", texts["chapters"]]
         cursor = 0.0
         seen = set()
         for scene in scenes:
@@ -4144,18 +4394,16 @@ class OpportunityProduction:
                 if str(section).startswith("way_"):
                     try:
                         n = int(str(section).split("_")[1])
+                        way_titles = texts["way_titles"] or [
+                            way["title"] for way in WAYS]
                         label_section = (
-                            f"Way {n}: {WAYS[n - 1]['title']}")
+                            f"{texts['way']} {n}: "
+                            f"{way_titles[n - 1]}")
                     except Exception:
                         label_section = str(section)
                 else:
-                    label_section = {
-                        "hook": "The problem and the manual",
-                        "checklist": "Checklist: apply it today",
-                        "cta_affiliate": "Your move and disclosure",
-                        "development": "Step by step",
-                        "proof": "How to verify"}.get(
-                            section, section)
+                    label_section = texts["sections"].get(
+                        section, section)
                 lines.append(f"{_timestamp(cursor)} {label_section}")
             duration = scene.get("duration_seconds")
             if not duration:
@@ -4166,17 +4414,28 @@ class OpportunityProduction:
             cursor += float(duration)
         if affiliate.get("url"):
             lines += ["",
-                      f"Tool mentioned: {affiliate.get('product_name')}",
+                      texts["tool"].format(
+                          product=affiliate.get("product_name")),
                       affiliate["url"],
-                      "Affiliate disclosure: the link above is an "
-                      "affiliate link; the channel may earn a "
-                      "commission at no extra cost to you. Compare "
-                      "current pricing yourself before deciding."]
+                      texts["affiliate"]]
         else:
-            lines += ["",
-                      "Which cost surprised you most? Tell me in the "
-                      "comments."]
+            lines += ["", texts["comment"]]
         return "\n".join(lines)
+
+    @staticmethod
+    def _pinned_comment(affiliate: Dict[str, Any],
+                        language_code: str = "en") -> Optional[str]:
+        """Comentário fixado com disclosure no idioma do perfil.
+
+        Review PR #47: descrição foi localizada, mas o pinned
+        continuava em inglês p/ DE/ES/FR/PT.
+        """
+        if not affiliate.get("url"):
+            return None
+        lang = str(language_code or "en")[:2].lower()
+        texts = _DESCRIPTION_TEXTS.get(
+            lang, _DESCRIPTION_TEXTS["en"])
+        return texts["pinned"].format(url=affiliate["url"])
 
 
     def _enforce_long_vetting_gate(self, production_dir,
@@ -4512,7 +4771,8 @@ class OpportunityProduction:
             language_code=language_code)
         qr = self._qr(affiliate, production_dir)
         description = self._description(
-            title, brief, script.get("scenes") or scenes, affiliate)
+            title, brief, script.get("scenes") or scenes, affiliate,
+            language_code=language_code)
         tags = ["AI business", "AI tools", "make money with AI",
                 "AI costs", "beginner AI", "AI automation"]
         script_scenes = []
@@ -4572,7 +4832,8 @@ class OpportunityProduction:
                 production_dir, warnings, created=created,
                 qr=qr, description=description, tags=tags,
                 partial_scenes=len(scenes) < 7,
-                proof_seconds=proof_seconds)
+                proof_seconds=proof_seconds,
+                language_code=language_code)
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
@@ -4586,7 +4847,7 @@ class OpportunityProduction:
                             "render; rode o mesmo comando p/ retomar "
                             "(roteiro/cenas em cache, sem regastar)"],
                 created=created, qr=qr, description=description,
-                tags=tags)
+                tags=tags, language_code=language_code)
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
@@ -4658,7 +4919,8 @@ class OpportunityProduction:
             description=description, tags=tags,
             render_outcome=pilot_result,
             proof_seconds=proof_seconds,
-            partial_scenes=len(scenes) < 7)
+            partial_scenes=len(scenes) < 7,
+            language_code=language_code)
         self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
         self._emit(f"piloto concluído: {status} · job {job_id} · "
@@ -4669,8 +4931,8 @@ class OpportunityProduction:
                 thumbnail, script_info, materialized, production_dir,
                 warnings, *, created, idempotent=False, qr=None,
                 description=None, tags=None, render_outcome=None,
-                partial_scenes=None, proof_seconds=None
-                ) -> Dict[str, Any]:
+                partial_scenes=None, proof_seconds=None,
+                language_code="en") -> Dict[str, Any]:
         render_outcome = render_outcome or {}
         return {
             "status": status, "pilot_version": PILOT_VERSION,
@@ -4714,12 +4976,8 @@ class OpportunityProduction:
                          if not affiliate.get("url") else "qr_pending",
                          "path": None},
             "description": description, "tags": tags or [],
-            "pinned_comment": (
-                "Tool mentioned (affiliate link \u2014 the channel "
-                "may earn a commission at no extra cost to you; "
-                "compare current pricing yourself before deciding): "
-                f"{affiliate['url']}"
-                if affiliate.get("url") else None),
+            "pinned_comment": self._pinned_comment(
+                affiliate, language_code=language_code),
             "video_path": render_outcome.get("final_video_path"),
             "metadata_path": render_outcome.get("metadata_path"),
             "thumbnail_path": render_outcome.get("thumbnail_path")

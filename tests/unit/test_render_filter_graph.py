@@ -296,3 +296,54 @@ def test_sync_gate_probe_failure_never_self_compares():
         src = pathlib.Path(desktop_node.__file__).read_text(
             encoding="utf-8", errors="ignore")
     assert "sync_gate(_v_dur, _a_dur)" in src
+
+
+def test_filter_complex_option_old_and_new_ffmpeg(monkeypatch):
+    # -filter_complex_script: depreciado no FFmpeg 8, removido no 9
+    # ("Unrecognized option" recusava o render). -/filter_complex
+    # não existe em FFmpeg antigo. A escolha é por capacidade.
+    class _Res:
+        def __init__(self, stdout):
+            self.stdout = stdout
+            self.stderr = ""
+            self.returncode = 0
+
+    def fake_run_factory(version_line, help_text=""):
+        def fake_run(args, **kwargs):
+            if "-version" in args:
+                return _Res(version_line)
+            return _Res(help_text)
+        return fake_run
+
+    cases = [
+        # (exe único p/ não reusar cache, versão, help, esperado)
+        ("ffmpeg-old-6", "ffmpeg version 6.1.1 Copyright", "",
+         "-filter_complex_script"),
+        ("ffmpeg-8", "ffmpeg version 8.0 Copyright", "",
+         "-/filter_complex"),
+        ("ffmpeg-9", "ffmpeg version 9.1 Copyright", "",
+         "-/filter_complex"),
+        ("ffmpeg-n7", "ffmpeg version n7.1 Copyright",
+         "-filter_complex_script <filename>  read graph",
+         "-filter_complex_script"),
+        ("ffmpeg-git-new", "ffmpeg version N-120000-gabcdef",
+         "-filter_complex <graph>  create a complex filtergraph",
+         "-/filter_complex"),
+        ("ffmpeg-git-old", "ffmpeg version N-110000-gabcdef",
+         "-filter_complex_script <filename>  read graph",
+         "-filter_complex_script"),
+    ]
+    for exe, version_line, help_text, expected in cases:
+        monkeypatch.setattr(
+            desktop_node.subprocess, "run",
+            fake_run_factory(version_line, help_text))
+        assert desktop_node._filter_complex_file_option(exe) == \
+            expected, exe
+
+    # Probe que explode mantém o comportamento antigo, sem quebrar.
+    def boom(args, **kwargs):
+        raise OSError("ffmpeg ausente")
+
+    monkeypatch.setattr(desktop_node.subprocess, "run", boom)
+    assert desktop_node._filter_complex_file_option(
+        "ffmpeg-missing") == "-filter_complex_script"
