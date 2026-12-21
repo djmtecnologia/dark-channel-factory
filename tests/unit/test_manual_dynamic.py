@@ -316,7 +316,7 @@ def test_relevance_floor_graphic_fallback_and_chapters(tmp_path):
     import re as _re
     chapters = [line for line in desc.splitlines()
                 if _re.match(r"^\d+:\d{2} ", line)]
-    assert chapters[0].startswith("0:00")
+    assert chapters[0].startswith("00:00")
     assert len(chapters) == 10
 
 

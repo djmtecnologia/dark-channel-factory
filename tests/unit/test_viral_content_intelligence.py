@@ -740,12 +740,39 @@ def test_persist_package_invalido_recusa(tmp_path):
 
 
 def test_cli_persist_falha_sem_traceback(tmp_path, capsys, monkeypatch):
+    # Hermético: a CLI monta o serviço real (sem injeção), então o
+    # download da thumbnail e o provedor de visão são mockados na
+    # fronteira do módulo e a env é fixada — nada de rede real
+    # (i.ytimg/Ollama/OpenRouter) nem de env do notebook vazando.
     db = tmp_path / "vci.db"
     engine = create_engine(f"sqlite:///{db}")
     store = ScoutStore(engine)
     seed_video(store)
     engine.dispose()
     import cloud_hub.viral_content_intelligence as vci
+    downloads = []
+
+    def fake_transport(url):
+        downloads.append(url)
+        return download_ok(url)
+
+    monkeypatch.setattr(vci, "_default_download_transport",
+                        fake_transport)
+    vision = FakeVision()
+    monkeypatch.setattr(
+        vci, "OllamaVisionProvider",
+        lambda config, sleep=None: vision)
+    monkeypatch.setattr(
+        vci, "OpenRouterVisionProvider",
+        lambda config, sleep=None: FakeVision(fail=True))
+    for name, value in (
+            ("VCI_VISION_PROVIDERS", "ollama"),
+            ("VCI_VISION_MAX_CALLS_PER_RUN", "2"),
+            ("VCI_OPENROUTER_MAX_CALLS_PER_RUN", "0"),
+            ("VCI_IMAGE_PROVIDER", "pillow"),
+            ("VCI_MAX_IMAGE_CALLS_PER_RUN", "0"),
+            ("VCI_LLM_TITLE_ENRICHMENT", "0")):
+        monkeypatch.setenv(name, value)
     original = vci.ViralContentIntelligence._persist_once
 
     def always_stale(self, values, analysis_id, is_update, now):
@@ -760,6 +787,11 @@ def test_cli_persist_falha_sem_traceback(tmp_path, capsys, monkeypatch):
     assert out["status"] == "persist_failed"
     assert out["package_dir"]
     assert "Traceback" not in json.dumps(out)
+    # Prova do mock: baixou (só) a thumbnail semeada e a visão
+    # fake foi quem analisou — zero rede/provedor real.
+    assert downloads == [
+        "https://i.ytimg.com/vi/ZzDRSxx3zgY/maxresdefault.jpg"]
+    assert vision.calls == 1
     # E a recuperação pela CLI funciona com custo zero.
     monkeypatch.setattr(vci.ViralContentIntelligence, "_persist_once",
                         original)

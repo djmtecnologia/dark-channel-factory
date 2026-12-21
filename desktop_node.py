@@ -2163,6 +2163,51 @@ def _is_filter_graph_error(stderr):
         "matches no streams", "Error opening filters"))
 
 
+_FILTER_COMPLEX_OPTION_CACHE = {}
+
+
+def _filter_complex_file_option(exe=None):
+    """Opção p/ ler o filter_complex de arquivo, antigo e novo.
+
+    ``-filter_complex_script`` foi depreciado no FFmpeg 8 (aviso
+    "use -/filter_complex <arquivo> instead") e REMOVIDO no
+    FFmpeg 9 ("Unrecognized option"), que recusava o render
+    inteiro. Já ``-/filter_complex`` não existe em FFmpeg antigo
+    (< 7). Escolha por capacidade, com cache por executável:
+    versão >= 8 usa a sintaxe nova; <= 6 mantém a antiga; 7.x ou
+    build sem versão legível decide pelo ``-h full`` (se a opção
+    antiga sumiu do help, só a nova pode funcionar). Probe que
+    falha mantém o comportamento antigo.
+    """
+    exe = exe or ffmpeg_exe
+    if exe in _FILTER_COMPLEX_OPTION_CACHE:
+        return _FILTER_COMPLEX_OPTION_CACHE[exe]
+    option = "-filter_complex_script"
+    try:
+        res = subprocess.run(
+            [exe, "-version"], capture_output=True, text=True,
+            timeout=10)
+        text = (res.stdout or "") + (res.stderr or "")
+    except Exception:
+        text = ""
+    match = re.search(r"ffmpeg version\s+n?(\d+)", text, re.IGNORECASE)
+    major = int(match.group(1)) if match else None
+    if major is not None and major >= 8:
+        option = "-/filter_complex"
+    elif major is None or major == 7:
+        try:
+            res = subprocess.run(
+                [exe, "-hide_banner", "-h", "full"],
+                capture_output=True, text=True, timeout=10)
+            help_text = (res.stdout or "") + (res.stderr or "")
+            if help_text and "-filter_complex_script" not in help_text:
+                option = "-/filter_complex"
+        except Exception:
+            pass
+    _FILTER_COMPLEX_OPTION_CACHE[exe] = option
+    return option
+
+
 def _record_render_failure(job_data, stage, detail):
     """Estágio honesto da falha p/ relatório do piloto (sem segredo)."""
     print(f"❌ [RENDER FAIL] estágio={stage}: {detail}")
@@ -2494,7 +2539,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     best_enc = detect_best_encoder()
     
     args_long.extend([
-        "-filter_complex_script", filter_script_path,
+        _filter_complex_file_option(), filter_script_path,
         "-map", "[v_final]", "-map", "[a_final]",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
         "-c:v", best_enc["encoder"],
