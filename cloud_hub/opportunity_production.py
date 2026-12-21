@@ -2164,7 +2164,8 @@ class OpportunityProduction:
             base = {"status": "pending_derik",
                     "approved_variant": None,
                     "source": "openrouter_variants_to_generate",
-                    "provenance": "generated_by_factory",
+                    "provenance": "factory_generation_planned",
+                    "generated_by_factory": False,
                     "generation_default": (
                         "factory gera via OpenRouter (teto "
                         "US$ 1/video); override manual e so "
@@ -2178,6 +2179,8 @@ class OpportunityProduction:
                 base = {"status": "approved",
                         "approved_variant": row["approved_variant"],
                         "source": "vci_package",
+                        "provenance": "vci_package_remodelled",
+                        "generated_by_factory": False,
                         "variant_file": str(variant_file)}
             else:
                 base = {"status": "pending_derik",
@@ -4317,9 +4320,12 @@ class OpportunityProduction:
             "text": text, "variant_texts": variant_texts,
             "source": source,
             "provenance": ("generated_by_factory"
+                           if len(openrouter_variants) == 3
+                           else "mixed_openrouter_local"
                            if openrouter_variants
                            else "local_fallback_not_generated"),
-            "generated_by_factory": bool(openrouter_variants),
+            "generated_by_factory": (
+                len(openrouter_variants) == 3),
             "openrouter": summary,
             "note": "variantes originais remodeladas da estratégia "
                     "VCI; nenhuma copia a thumbnail de referência "
@@ -4360,9 +4366,10 @@ class OpportunityProduction:
         return {"status": "pending_derik", "approved_variant": None,
                 "source": source,
                 "provenance": ("generated_by_factory"
-                               if openrouter_variants
+                               if provisional["source"] == "openrouter"
                                else "local_fallback_not_generated"),
-                "generated_by_factory": bool(openrouter_variants),
+                "generated_by_factory": (
+                    provisional["source"] == "openrouter"),
                 "selected_path": None,
                 "provisional_path": provisional["path"],
                 "provisional_variant": provisional["variant"],

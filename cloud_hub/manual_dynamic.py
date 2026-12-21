@@ -648,8 +648,9 @@ _VETTING_BLOCKED_PHRASES = (
     "animated graph", "cartoon report", "cartoon character",
     "animated character", "2d animation", "flat illustration",
     "medical heart", "ecg", "electrocardiogram",
-    "heartbeat line", "heart monitor", "crowd", "protest",
-    "crowd of people", "people on the street")
+    "heartbeat line", "heart monitor", "street crowd",
+    "crowd on the street", "crowd of people on the street",
+    "protest crowd", "protest march", "people on the street")
 
 
 def vetting_description_blocked(description: Any,
@@ -1490,10 +1491,10 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     # ~1200px de largura): faixa e texto dentro da area segura
     # central, nunca cortando STOP/REAL/MANUAL nas bordas.
     # Faixa menor (150px) em vez do bloco de 230px.
-    band = (400, 610, 1520, 760)
+    band = (400, 560, 1520, 710)
     draw.rounded_rectangle(band, radius=24,
                            fill=(8, 10, 24, 205))
-    draw.rectangle([band[0], band[3], band[2], band[3] + 10],
+    draw.rectangle([band[0], band[3] - 10, band[2], band[3]],
                    fill=(245, 197, 66, 255))
     def font(size):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",

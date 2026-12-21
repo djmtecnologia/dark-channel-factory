@@ -53,11 +53,11 @@ def test_hook_overlay_safe_area_zoom():
     img = Image.open(io.BytesIO(out)).convert("RGB")
     # Fora da area segura central (zoom 1.6x corta bordas) a
     # faixa nao pode existir: cantos da faixa antiga limpos.
-    for x, y in ((10, 650), (1910, 650), (960, 570), (960, 800)):
+    for x, y in ((10, 635), (1910, 635), (960, 540), (960, 750)):
         r, g, b = img.getpixel((x, y))
         assert r > 150 and g > 150, (x, y, (r, g, b))
     # Faixa existe no centro, menor que o bloco antigo.
-    r, g, b = img.getpixel((430, 685))
+    r, g, b = img.getpixel((430, 635))
     assert r < 80 and g < 80
 
 
@@ -72,3 +72,10 @@ def test_openrouter_402_no_credit_clear(monkeypatch):
     assert "sem credito" in exc.value.detail
     assert "US$ 1" in exc.value.detail
     assert not exc.value.retryable
+
+
+def test_vetting_crowd_office_not_false_positive():
+    assert not vetting_description_blocked(
+        "small crowd of colleagues in office reviewing report")
+    assert vetting_description_blocked(
+        "street crowd walking, protest march")
