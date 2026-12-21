@@ -98,3 +98,52 @@ def test_local_fallback_never_hook_burned_still(tmp_path):
         "A", "REAL COST", materialized, tmp_path, title="7 Ways")
     assert variant["base"] == "licensed_scene_still"
     assert variant["base_source_asset_id"] == "clean"
+
+def test_broken_symlink_thumb_gerada_invalid_reason(tmp_path):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    prod = package_dir / "production"
+    prod.mkdir(parents=True, exist_ok=True)
+    (prod / "thumb-gerada.jpg").symlink_to(prod / "nope.jpg")
+    result = make_producer(store, cfg).produce(
+        rank=1, now=NOW, job_only=True)
+    assert "symlink" in result["thumbnail"]["thumb_request"][
+        "invalid_reason"]
+
+def test_portrait_small_thumb_gerada_rejected(tmp_path):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    prod = package_dir / "production"
+    prod.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (320, 568), (255, 0, 0)).save(
+        prod / "thumb-gerada.jpg")
+    result = make_producer(store, cfg).produce(
+        rank=1, now=NOW, job_only=True)
+    assert result["thumbnail"]["source"] != "pipa_gemini_web"
+    assert "960x540" in result["thumbnail"]["thumb_request"][
+        "invalid_reason"]
+
+def test_plan_paid_api_off_would_not_call(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture")
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    plan = make_producer(store, cfg)._thumbnail_plan(
+        {"id": "x", "profile_key": "us_aibusinessus", "brief": {}},
+        production_dir=package_dir / "production", brief={})
+    assert plan["openrouter"]["would_call"] is False
+    assert plan["openrouter"]["max_calls_planned"] == 0
+    assert "paga desligada" in plan["openrouter"]["blocker"]
+
+def test_approved_override_closes_stale_thumb_request(
+        tmp_path, monkeypatch):
+    store, cfg, package_dir = seed_opportunity(tmp_path)
+    prod = package_dir / "production"
+    prod.mkdir(parents=True, exist_ok=True)
+    (prod / "thumb-request.json").write_text(
+        json.dumps({"status": "pending_pipa"}))
+    approved = tmp_path / "approved.jpg"
+    approved.write_bytes(mock_image_bytes())
+    monkeypatch.setenv("OPP_THUMBNAIL_APPROVED_FILE", str(approved))
+    result = make_producer(store, cfg).produce(
+        rank=1, now=NOW, job_only=True)
+    assert result["thumbnail"]["thumb_request_status"] == \
+        "not_needed_manual_approved"
+    req = json.loads((prod / "thumb-request.json").read_text())
+    assert req["status"] == "not_needed_manual_approved"

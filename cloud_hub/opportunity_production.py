@@ -2083,6 +2083,13 @@ class OpportunityProduction:
                      if variant.get("text") == text]
         missing = 3 - len(cached_ok)
         blocker = self.pconfig.thumbnail_provider_blocker(provider)
+        if not self.pconfig.thumbnail_paid_api_enabled \
+                and not self._thumbnail_provider:
+            blocker = ("API de imagem paga desligada "
+                       "(OPP_THUMBNAIL_PAID_API!=1); Pipa gera "
+                       "thumb-gerada.jpg via Gemini/ChatGPT web"
+                       + (f"; tambem: {blocker}" if blocker
+                          else ""))
         if approved:
             blocker = ("variante VCI já aprovada por Derik; "
                        "nenhuma chamada paga")
@@ -4102,6 +4109,15 @@ class OpportunityProduction:
         tema/hook/prompt e a Pipa salva thumb-gerada.jpg no
         caminho esperado. Sem secrets no arquivo.
         """
+        def _safe(value, limit=300):
+            cleaned = _clean(value, limit)
+            cleaned = re.sub(r"https?://\S+", "[url removida]",
+                             cleaned)
+            cleaned = re.sub(
+                r"(?i)(api[_-]?key|token|secret|password)"
+                r"\s*[:=]\s*\S+", r"\1=[removido]", cleaned)
+            return cleaned
+        title = _safe(title, 200)
         text = thumbnail_exact_text(brief)
         variant_texts = thumbnail_variant_texts(
             text, title, language_code)
@@ -4123,8 +4139,8 @@ class OpportunityProduction:
             "video_job_id": str(video_job_id) if video_job_id else None,
             "opportunity_id": str(opp.get("id") or "") or None,
             "title": title,
-            "theme": brief.get("theme") or "general",
-            "angle": _clean(brief.get("angle"), 300),
+            "theme": _safe(brief.get("theme") or "general", 80),
+            "angle": _safe(brief.get("angle"), 300),
             "hook": variant_texts["A"],
             "language_code": language_code,
             "country": country,
@@ -4144,6 +4160,10 @@ class OpportunityProduction:
                     "factory usa com proveniencia pipa_gemini_web. "
                     "Sem thumb-gerada.jpg valida, fallback local "
                     "limpo e status pending_pipa."}
+        for _name in ("thumb-request.json", "thumb-request.md"):
+            if (production_dir / _name).is_symlink():
+                raise OpportunityBlocked(
+                    f"{_name} e symlink; recusado")
         for name, content in (
                 ("thumb-request.json", json.dumps(
                     request, ensure_ascii=False, indent=2)),
@@ -4159,23 +4179,31 @@ class OpportunityProduction:
                  "## Prompt (Gemini/ChatGPT web)\n\n"
                  f"{prompts['A']}\n")):
             target = production_dir / name
-            if target.is_symlink():
-                raise OpportunityBlocked(
-                    f"{name} e symlink; recusado")
             target.write_text(content, encoding="utf-8")
         return request
 
     def _pipa_thumb_state(self, production_dir):
         path = production_dir / "thumb-gerada.jpg"
-        if not path.is_file():
-            return None, None
         if path.is_symlink():
             return None, "thumb-gerada.jpg e symlink; recusado"
+        if not path.exists():
+            return None, None
+        if not path.is_file():
+            return None, "thumb-gerada.jpg nao e arquivo regular"
         try:
             if not (0 < path.stat().st_size
                     <= THUMBNAIL_MAX_IMAGE_BYTES):
                 return None, "thumb-gerada.jpg vazia/acima do teto"
-            normalized = normalize_thumbnail_image(path.read_bytes())
+            raw = path.read_bytes()
+            from PIL import Image as _Image
+            with _Image.open(io.BytesIO(raw)) as _img:
+                _w, _h = _img.size
+            if _w < 960 or _h < 540 or not (1.5 <= _w / _h <= 2.0):
+                return None, (
+                    f"thumb-gerada.jpg {_w}x{_h} fora do "
+                    "contrato (min 960x540, paisagem ~16:9; "
+                    "retrato/pequena cortaria o texto)")
+            normalized = normalize_thumbnail_image(raw)
         except Exception as exc:
             return None, f"thumb-gerada.jpg invalida: {exc}"
         legibility = thumbnail_legibility(normalized)
@@ -4220,7 +4248,14 @@ class OpportunityProduction:
                         "OPP_THUMBNAIL_APPROVED_FILE ilegivel: "
                         f"{exc}") from exc
                 selected.write_bytes(normalized)
+                _req = self._write_thumb_request(
+                    opp, brief, title, production_dir,
+                    language_code, video_job_id=video_job_id,
+                    status="not_needed_manual_approved")
                 return {"status": "approved",
+                        "thumb_request": _req,
+                        "thumb_request_status":
+                            "not_needed_manual_approved",
                         "approved_variant": "manual",
                         "source": "manual_ai_approved",
                         "provenance": "manual_ai_approved",
@@ -4239,7 +4274,14 @@ class OpportunityProduction:
                                       "OPP_THUMBNAIL_APPROVED_FILE; "
                                       "nenhuma chamada paga"}}
             shutil.copy2(plan["variant_file"], selected)
+            _req = self._write_thumb_request(
+                opp, brief, title, production_dir,
+                language_code, video_job_id=video_job_id,
+                status="not_needed_vci_approved")
             return {"status": "approved",
+                    "thumb_request": _req,
+                    "thumb_request_status":
+                        "not_needed_vci_approved",
                     "approved_variant": plan["approved_variant"],
                     "source": "vci_package_remodelled",
                     "provenance": "vci_package_remodelled",
