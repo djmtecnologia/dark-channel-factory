@@ -1,0 +1,141 @@
+"""Cenas ultra realistas + trilha via Pipa Gemini web (sem API paga)."""
+import json
+from pathlib import Path
+
+from PIL import Image
+
+from cloud_hub.manual_dynamic import rhythm_gate
+from cloud_hub.pipa_media import (
+    MUSIC_PROVENANCE, SCENE_PROVENANCE, scene_filename,
+    validate_music_file, validate_scene_file,
+    write_music_request, write_scene_requests)
+
+
+def _shots():
+    return [
+        {"index": 1, "beat": "hook", "kind": "licensed",
+         "narration_excerpt": "You are burning money on AI tools",
+         "query": "worried person credit card laptop"},
+        {"index": 2, "beat": "way_1", "kind": "licensed",
+         "narration_excerpt": "Track every subscription weekly",
+         "query": "person reviewing spreadsheet dashboard"},
+        {"index": 3, "beat": "way_1", "kind": "graphic",
+         "narration_excerpt": "Way 1", "query": ""},
+    ]
+
+
+def test_scene_requests_pending_and_prompt(tmp_path):
+    out = write_scene_requests(
+        tmp_path, title="7 Ways https://x.com/a?token=abc",
+        theme="make_money", shots=_shots(),
+        intents={"hook": "shock cost", "way_1": "weekly report"})
+    assert out["status"] == "pending_pipa"
+    assert out["pending_count"] == 2 and out["fulfilled_count"] == 0
+    data = json.loads((tmp_path / "scene-requests.json")
+                      .read_text(encoding="utf-8"))
+    assert data["provenance"] == SCENE_PROVENANCE
+    prompt = data["requests"][0]["prompt"]
+    assert "Ultra realistic" in prompt and "NO text" in prompt
+    assert "NO logo" in prompt and "token" not in prompt
+    assert (tmp_path / "scene-requests.md").is_file()
+    assert data["requests"][0]["expected_path"].endswith(
+        "pipa-scenes/scene-hook-1.jpg") or \
+        data["requests"][0]["expected_path"].endswith(
+            "pipa-scenes\\scene-hook-1.jpg")
+
+
+def test_scene_fulfilled_image_and_mp4(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    Image.new("RGB", (1280, 720), (20, 40, 60)).save(
+        scenes / scene_filename("hook", 1))
+    (scenes / scene_filename("way_1", 2, ".mp4")).write_bytes(
+        b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots(),
+        intents={})
+    assert out["fulfilled_count"] == 2
+    assert out["fulfilled"][1]["asset_type"] == "image"
+    assert out["fulfilled"][2]["asset_type"] == "video"
+
+
+def test_scene_invalid_rejected(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    Image.new("RGB", (320, 568)).save(
+        scenes / scene_filename("hook", 1))
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots()[:1],
+        intents={})
+    assert out["fulfilled_count"] == 0
+    assert out["requests"][0]["invalid_reason"]
+    info, reason = validate_scene_file(scenes / "nope.jpg")
+    assert info is None and reason is None
+
+
+def test_music_request_pending_and_fulfilled(tmp_path):
+    out = write_music_request(tmp_path, title="T", theme="cost")
+    assert out["status"] == "pending_pipa"
+    assert out["provenance"] == MUSIC_PROVENANCE
+    assert "no vocals" in out["prompt"]
+    (tmp_path / "trilha-gerada.mp3").write_bytes(b"ID3" + b"\x00" * 128)
+    out2 = write_music_request(tmp_path, title="T", theme="cost")
+    assert out2["status"] == "fulfilled_pipa_gemini_web"
+    assert out2["fulfilled"]["path"].endswith("trilha-gerada.mp3")
+    bad = tmp_path / "trilha-gerada.wav"
+    bad.write_bytes(b"not wav")
+    info, reason = validate_music_file(bad)
+    assert info is None and reason
+
+
+def test_rhythm_gate_pipa_motion_stills_not_photos():
+    shots = []
+    for i in range(1, 12):
+        shots.append({
+            "index": i, "beat": "way_1" if i > 3 else "hook",
+            "kind": "licensed", "duration_seconds": 2.3 if i <= 3 else 6.0,
+            "start_seconds": (i - 1) * 2.3 if i <= 3 else 6.9 + (i - 4) * 6.0,
+            "motion": "ken_burns_strong",
+            "provenance": SCENE_PROVENANCE,
+            "downloaded_sha256": f"sha{i}",
+            "selected_asset": {
+                "source": SCENE_PROVENANCE,
+                "source_asset_id": f"pipa-{i}",
+                "asset_type": "image"}})
+    gate = rhythm_gate(shots)
+    assert gate["ok"], gate["reasons"]
+    assert gate["photos"] == 0
+    assert gate["hook_motion_stills"] == 11
+
+
+def test_scene_truncated_and_oversize_rejected(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    good = scenes / scene_filename("hook", 1)
+    Image.new("RGB", (1280, 720), (10, 20, 30)).save(good)
+    data = good.read_bytes()
+    good.write_bytes(data[:len(data) // 3])
+    info, reason = validate_scene_file(good)
+    assert info is None and reason
+    big = scenes / scene_filename("way_1", 2)
+    Image.new("RGB", (5120, 2880)).save(big)
+    info, reason = validate_scene_file(big)
+    assert info is None and reason
+    fake = scenes / scene_filename("way_2", 3, ".mp4")
+    fake.write_bytes(b"xxftypmp42" + b"\x00" * 64)
+    info, reason = validate_scene_file(fake)
+    assert info is None and reason
+
+
+def test_invalid_mp4_does_not_shadow_valid_jpg(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    (scenes / scene_filename("hook", 1, ".mp4")).write_bytes(
+        b"not a video at all........")
+    Image.new("RGB", (1280, 720)).save(
+        scenes / scene_filename("hook", 1))
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots()[:1],
+        intents={})
+    assert out["fulfilled_count"] == 1
+    assert out["requests"][0]["invalid_reason"] is None

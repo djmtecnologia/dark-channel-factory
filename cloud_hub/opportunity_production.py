@@ -86,6 +86,9 @@ from cloud_hub.manual_dynamic import (
     render_graphic_overlay, render_hook_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
+from cloud_hub.pipa_media import (
+    MUSIC_PROVENANCE, SCENE_PROVENANCE, write_music_request,
+    write_scene_requests)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -3705,6 +3708,81 @@ class OpportunityProduction:
                         "license_url", "author", "attribution",
                         "attribution_required", "width", "height",
                         "sha256", "hash_basis")}})
+        # Contrato scene-requests (Pipa Gemini web): grava pedido
+        # por plano; cena ultra realista ja gerada tem prioridade
+        # sobre banco licenciado. Ausente: fallback atual, prova
+        # nao bloqueia. Longo segue fail-closed na vetagem.
+        _brief = opp.get("brief") or {}
+        _scene_req = write_scene_requests(
+            production_dir,
+            title=str(opp.get("title_final")
+                      or opp.get("title_suggested") or ""),
+            theme=str(_brief.get("theme") or _brief.get("angle")
+                      or ""),
+            shots=materialized,
+            intents={str(m.get("beat")): beat_visual_intent(
+                str(m.get("beat"))) for m in materialized},
+            video_job_id=opp.get("id"))
+        self._scene_requests = _scene_req
+        _pipa_shas = {}
+        for m in materialized:
+            _found = _scene_req["fulfilled"].get(
+                int(m.get("index") or 0))
+            if not _found:
+                continue
+            _path = Path(_found["path"])
+            _sha = _sha256_file(_path)
+            if _sha in _pipa_shas:
+                raise OpportunityBlocked(
+                    f"plano {m.get('index')}: cena Pipa identica "
+                    f"ao plano {_pipa_shas[_sha]} (dedup SHA256)")
+            _pipa_shas[_sha] = m.get("index")
+            if str(m.get("beat") or "") == "hook" and \
+                    m.get("on_screen_text") and \
+                    _found["asset_type"] == "image":
+                _still = self._thumbnail_still(str(_path))
+                if _still is not None:
+                    _hook = dyn_dir / (
+                        f"shot_{int(m.get('index') or 0):03d}"
+                        "_pipa_hook.jpg")
+                    if _hook.is_symlink():
+                        raise OpportunityBlocked(
+                            "hook Pipa e symlink; recusado")
+                    _hook.write_bytes(render_hook_overlay(
+                        _still, str(m["on_screen_text"])))
+                    _path, _sha = _hook, _sha256_file(_hook)
+                    m["hook_overlay_burned"] = True
+                else:
+                    # Sem still p/ queimar texto: nao herda flag
+                    # do asset licenciado substituido.
+                    m["hook_overlay_burned"] = False
+            elif str(m.get("beat") or "") == "hook":
+                m["hook_overlay_burned"] = False
+            m["local_asset_path"] = str(_path)
+            m["downloaded_sha256"] = _sha
+            m["asset_origin"] = SCENE_PROVENANCE
+            m["provenance"] = SCENE_PROVENANCE
+            m["motion"] = ("ken_burns_strong"
+                           if _found["asset_type"] == "image"
+                           else m.get("motion"))
+            m["selected_asset"] = {
+                "source": SCENE_PROVENANCE,
+                "source_asset_id": (
+                    f"pipa-scene-{m.get('beat')}-{m.get('index')}"),
+                "asset_type": _found["asset_type"],
+                "page_url": None, "download_url": None,
+                "license": "generated_pipa_gemini_web",
+                "license_url": None, "author": "Pipa (Gemini web)",
+                "attribution": None, "attribution_required": False,
+                "width": _found.get("width"),
+                "height": _found.get("height"),
+                "sha256": _sha, "hash_basis": "bytes"}
+        if _scene_req["fulfilled_count"]:
+            self._emit(
+                f"cenas Pipa (Gemini web): "
+                f"{_scene_req['fulfilled_count']} usada(s) com "
+                f"prioridade, {_scene_req['pending_count']} "
+                "pendente(s) no scene-requests")
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -3763,6 +3841,9 @@ class OpportunityProduction:
                         in (vetting["approved_ids"].get(
                             str(m.get("beat"))) or set())))}
                 for m in materialized],
+            "scene_requests": {k: _scene_req[k] for k in (
+                "status", "pending_count", "fulfilled_count",
+                "request_json", "request_md")},
             "rhythm_gate": gate}
         if not gate["ok"]:
             raise OpportunityBlocked(
@@ -5115,6 +5196,19 @@ class OpportunityProduction:
             opp, brief, title, materialized, production_dir,
             allow_paid=True,
             language_code=language_code, video_job_id=job_id)
+        _music = write_music_request(
+            production_dir, title=title,
+            theme=str(brief.get("theme") or brief.get("angle") or ""),
+            language=language_code, video_job_id=job_id)
+        self._music_request = _music
+        if _music.get("fulfilled"):
+            self._emit("trilha Pipa (Gemini web) encontrada; "
+                       "mix sob narracao com ducking, "
+                       "proveniencia pipa_gemini_web_music")
+        else:
+            warnings.append(
+                "sem trilha Pipa ainda (music-request pending_pipa); "
+                "render sem trilha, declarado")
         qr = self._qr(affiliate, production_dir)
         description = self._description(
             title, brief, script.get("scenes") or scenes, affiliate,
@@ -5151,6 +5245,23 @@ class OpportunityProduction:
             "script": script, "script_info": script_info,
             "editorial_format": MANUAL_FORMAT,
             "dynamic": self._dynamic_info,
+            "scene_requests": (self._dynamic_info or {}).get(
+                "scene_requests"),
+            "music_request": {
+                k: (getattr(self, "_music_request", {}) or {}).get(k)
+                for k in ("status", "provenance", "request_json",
+                          "request_md", "invalid_reason")},
+            "music": (
+                {"status": "fulfilled_pipa_gemini_web",
+                 "provenance": MUSIC_PROVENANCE,
+                 "path": ((getattr(self, "_music_request", {})
+                           or {}).get("fulfilled") or {})
+                 .get("path"),
+                 "mix": "ducking sidechain + loudnorm TP=-1.5"}
+                if (getattr(self, "_music_request", {}) or {})
+                .get("fulfilled") else
+                {"status": "pending_pipa_no_music",
+                 "provenance": None, "path": None}),
             "proof_seconds": proof_seconds,
             "script_full": "\n\n".join(
                 str(s.get("narration") or "")
@@ -5231,7 +5342,16 @@ class OpportunityProduction:
             "opportunity_pilot": True, "upload_enabled": False,
             "render_width": 1920, "render_height": 1080,
             "skip_shorts": True,
-            "skip_background_music": True,
+            "skip_background_music": not bool(
+                (getattr(self, "_music_request", {}) or {})
+                .get("fulfilled")),
+            "pipa_music_path": (
+                ((getattr(self, "_music_request", {}) or {})
+                 .get("fulfilled") or {}).get("path")),
+            "music_provenance": (
+                MUSIC_PROVENANCE if (getattr(
+                    self, "_music_request", {}) or {})
+                .get("fulfilled") else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}

@@ -2421,11 +2421,41 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     # Piloto: sem música de fundo buscada sem proveniência/licença
     # registrada (só narração + loudnorm true-peak).
     _skip_music = bool((job_data or {}).get("skip_background_music"))
-    music_file = None if _skip_music else fetch_background_music(music_mood)
+    # Trilha Pipa (Gemini web): caminho explicito tem prioridade e
+    # nunca busca musica sem proveniencia; ausente + skip = sem
+    # trilha declarado (piloto).
+    _pipa_music = (job_data or {}).get("pipa_music_path")
+    if _pipa_music:
+        # Caminho explicito da Pipa: valida de novo no render
+        # (symlink/header/sufixo). Invalido/ausente NAO cai para
+        # musica buscada sem proveniencia nem fallback local.
+        _valid = False
+        try:
+            if not os.path.islink(_pipa_music) and \
+                    os.path.isfile(_pipa_music):
+                with open(_pipa_music, "rb") as _fh:
+                    _head = _fh.read(16)
+                _suf = str(_pipa_music).lower()
+                _valid = ((_suf.endswith(".mp3") and
+                           (_head.startswith(b"ID3") or
+                            _head[:1] == b"\xff")) or
+                          (_suf.endswith(".wav") and
+                           _head.startswith(b"RIFF")))
+        except OSError:
+            _valid = False
+        if _valid:
+            _skip_music = False
+            music_file = _pipa_music
+        else:
+            _pipa_music = None
+            _skip_music = True
+            music_file = None
+    else:
+        music_file = None if _skip_music else fetch_background_music(music_mood)
     has_music = music_file and os.path.exists(music_file)
     bg_music_fallback = get_resource_path("channel_setup/assets/audio/background_suspense.mp3")
     _has_any_music_input = (not _skip_music) and (
-        has_music or os.path.exists(bg_music_fallback))
+        has_music or (not _pipa_music and os.path.exists(bg_music_fallback)))
     
     music_input_idx = None
     if _has_any_music_input:
@@ -2461,6 +2491,14 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     
     if _skip_music:
         filter_complex += "[voice]aresample=48000,acopy[a_final]"
+    elif has_music and _pipa_music:
+        # Ducking: trilha abaixa sob a narracao (sidechain) e o
+        # master fecha em loudnorm I=-14 TP=-1.5 (true-peak).
+        music_idx = num_uniq_videos + 1
+        filter_complex += "[voice]asplit=2[voice_mix][voice_key];"
+        filter_complex += f"[{music_idx}:a]volume=0.10,aloop=loop=-1:size=2e+09[bgm_raw];"
+        filter_complex += "[bgm_raw][voice_key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[bgm];"
+        filter_complex += "[voice_mix][bgm]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a_final]"
     elif has_music:
         music_idx = num_uniq_videos + 1
         filter_complex += f"[{music_idx}:a]volume=0.04,aloop=loop=-1:size=2e+09[bgm];"

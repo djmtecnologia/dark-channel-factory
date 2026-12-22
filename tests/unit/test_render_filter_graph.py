@@ -347,3 +347,17 @@ def test_filter_complex_option_old_and_new_ffmpeg(monkeypatch):
     monkeypatch.setattr(desktop_node.subprocess, "run", boom)
     assert desktop_node._filter_complex_file_option(
         "ffmpeg-missing") == "-filter_complex_script"
+
+
+def test_validator_accepts_pipa_music_ducking_graph():
+    graph = ("[1:v]scale=1920:1080,setsar=1[v_final];"
+             "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];"
+             "[voice]asplit=2[voice_mix][voice_key];"
+             "[8:a]volume=0.10,aloop=loop=-1:size=2e+09[bgm_raw];"
+             "[bgm_raw][voice_key]sidechaincompress="
+             "threshold=0.03:ratio=8:attack=20:release=300[bgm];"
+             "[voice_mix][bgm]amix=inputs=2:duration=first:"
+             "normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,"
+             "aresample=48000[a_final]")
+    assert desktop_node.validate_filter_complex_media_types(
+        graph) == []
