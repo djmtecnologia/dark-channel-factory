@@ -233,3 +233,25 @@ Sem arquivo válido: fallback local de base limpa (nunca still do
 hook com texto queimado) + `thumb_request_status=pending_pipa`.
 API paga (OpenRouter) só com `OPP_THUMBNAIL_PAID_API=1`, teto duro
 US$ 1/vídeo preservado.
+
+## Cenas ultra realistas + trilha via Pipa (Gemini/ChatGPT web)
+
+Mesmo contrato do thumb-request, sem API paga (Derik ja paga
+Gemini/ChatGPT web; Pipa gera no Chrome dele):
+
+- `scene-requests.json/.md` em `production/`: um pedido por plano
+  licenciado (hook + ways) com titulo, tema, narracao, intencao
+  visual e prompt ultra realista fotografico 16:9 sem texto/logo/
+  rosto conhecido. Pipa salva `production/pipa-scenes/scene-<beat>-<n>.jpg`
+  (ou `.mp4` Veo); valida >=960x540 ~16:9 (mp4 com ftyp), usa com
+  prioridade sobre banco licenciado, proveniencia
+  `pipa_gemini_web_scene`, still com Ken Burns forte (nao conta
+  foto parada no gate de ritmo). Ausente/invalida: fallback banco
+  licenciado, prova nao bloqueia. Render longo segue fail-closed
+  na vetagem visual (cena Pipa nao inventa aprovacao).
+- `music-request.json/.md`: prompt de trilha instrumental sem voz
+  nem melodia com copyright. Pipa salva `production/trilha-gerada.mp3`
+  (ou `.wav`); factory mixa sob a narracao com ducking sidechain,
+  volume baixo e master loudnorm I=-14 TP=-1.5, proveniencia
+  `pipa_gemini_web_music`. Ausente: sem trilha, declarado no
+  relatorio (`pending_pipa_no_music`).

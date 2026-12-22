@@ -977,10 +977,12 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
                 # Still do hook com texto queimado recebe Ken
                 # Burns forte no render (zoom ate 1.6x): nao e
                 # foto parada. Foto real continua no teto.
-                if shot.get("beat") == "hook" and \
-                        shot.get("hook_overlay_burned") and \
-                        shot.get("motion") in (
-                            "zoom_in", "ken_burns_strong"):
+                if shot.get("motion") in (
+                        "zoom_in", "ken_burns_strong") and (
+                        (shot.get("beat") == "hook" and
+                         shot.get("hook_overlay_burned")) or
+                        shot.get("provenance") ==
+                        "pipa_gemini_web_scene"):
                     hook_motion_stills += 1
                 else:
                     photos += 1
