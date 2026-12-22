@@ -353,9 +353,9 @@ def test_validator_accepts_pipa_music_ducking_graph():
     graph = ("[1:v]scale=1920:1080,setsar=1[v_final];"
              "[0:a]loudnorm=I=-14:TP=-1.5:LRA=11[voice];"
              "[voice]asplit=2[voice_mix][voice_key];"
-             "[8:a]volume=0.10,aloop=loop=-1:size=2e+09[bgm_raw];"
+             "[8:a]volume=0.28,aloop=loop=-1:size=2e+09[bgm_raw];"
              "[bgm_raw][voice_key]sidechaincompress="
-             "threshold=0.03:ratio=8:attack=20:release=300[bgm];"
+             "threshold=0.06:ratio=3:attack=50:release=500[bgm];"
              "[voice_mix][bgm]amix=inputs=2:duration=first:"
              "normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,"
              "aresample=48000[a_final]")

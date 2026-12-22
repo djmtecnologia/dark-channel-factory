@@ -87,8 +87,8 @@ from cloud_hub.manual_dynamic import (
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
 from cloud_hub.pipa_media import (
-    MUSIC_PROVENANCE, SCENE_PROVENANCE, write_music_request,
-    write_scene_requests)
+    MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
+    write_music_request, write_scene_requests)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -3777,12 +3777,71 @@ class OpportunityProduction:
                 "width": _found.get("width"),
                 "height": _found.get("height"),
                 "sha256": _sha, "hash_basis": "bytes"}
-        if _scene_req["fulfilled_count"]:
+        # JPG estatico = static_fallback declarado, pedido de
+        # VIDEO segue pending. So usa se o asset licenciado nao
+        # for video (video licenciado tem movimento real e
+        # vence still); nunca substitui video por foto.
+        _static_used = 0
+        for m in materialized:
+            _fb = (_scene_req.get("static_fallback") or {}).get(
+                int(m.get("index") or 0))
+            if not _fb:
+                continue
+            m["scene_request_status"] = "pending_pipa"
+            m["static_fallback_available"] = True
+            if (m.get("selected_asset") or {}).get(
+                    "asset_type") == "video":
+                continue
+            _path = Path(_fb["path"])
+            _sha = _sha256_file(_path)
+            if _sha in _pipa_shas:
+                continue
+            _pipa_shas[_sha] = m.get("index")
+            # Hook: queima o texto sobre o jpg (mesmo caminho da
+            # cena cumprida) ou zera a flag herdada do asset
+            # licenciado substituido; sem isso o plano perde o
+            # STOP WASTING/7 WAYS e o gate isenta foto sem texto.
+            if str(m.get("beat") or "") == "hook":
+                m["hook_overlay_burned"] = False
+                if m.get("on_screen_text"):
+                    _still = self._thumbnail_still(str(_path))
+                    if _still is not None:
+                        _hook = dyn_dir / (
+                            f"shot_{int(m.get('index') or 0):03d}"
+                            "_pipa_hook.jpg")
+                        if _hook.is_symlink():
+                            raise OpportunityBlocked(
+                                "hook Pipa e symlink; recusado")
+                        _hook.write_bytes(render_hook_overlay(
+                            _still, str(m["on_screen_text"])))
+                        _path, _sha = _hook, _sha256_file(_hook)
+                        m["hook_overlay_burned"] = True
+            m["local_asset_path"] = str(_path)
+            m["downloaded_sha256"] = _sha
+            m["asset_origin"] = SCENE_PROVENANCE
+            m["provenance"] = SCENE_PROVENANCE
+            m["motion"] = "ken_burns_strong"
+            m["static_fallback"] = True
+            m["selected_asset"] = {
+                "source": SCENE_PROVENANCE,
+                "source_asset_id": (
+                    f"pipa-scene-{m.get('beat')}-{m.get('index')}"),
+                "asset_type": "image", "page_url": None,
+                "download_url": None,
+                "license": "generated_pipa_gemini_web",
+                "license_url": None, "author": "Pipa (Gemini web)",
+                "attribution": None, "attribution_required": False,
+                "width": _fb.get("width"), "height": _fb.get("height"),
+                "sha256": _sha, "hash_basis": "bytes"}
+            _static_used += 1
+        _scene_req["static_fallback_used"] = _static_used
+        if _scene_req["fulfilled_count"] or _scene_req["pending_count"]:
             self._emit(
-                f"cenas Pipa (Gemini web): "
-                f"{_scene_req['fulfilled_count']} usada(s) com "
-                f"prioridade, {_scene_req['pending_count']} "
-                "pendente(s) no scene-requests")
+                f"cenas Pipa VIDEO (Veo Gemini web): "
+                f"{_scene_req.get('video_count', 0)} video(s) "
+                f"usado(s), {_static_used} static_fallback jpg, "
+                f"{_scene_req['pending_count']} pendente(s) de "
+                "video no scene-requests")
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -3828,6 +3887,11 @@ class OpportunityProduction:
                 "theme_relaxed": bool(m.get("theme_relaxed")),
                 "graphic_style": m.get("graphic_style"),
                 "relevance_score": m.get("relevance_score"),
+                "asset_type": (m.get("selected_asset") or {})
+                    .get("asset_type"),
+                "static_fallback": bool(m.get("static_fallback")),
+                "scene_request_status": m.get(
+                    "scene_request_status"),
                 "asset": {
                     k: (m.get("selected_asset") or {}).get(k)
                     for k in ("source", "source_asset_id",
@@ -3841,8 +3905,10 @@ class OpportunityProduction:
                         in (vetting["approved_ids"].get(
                             str(m.get("beat"))) or set())))}
                 for m in materialized],
-            "scene_requests": {k: _scene_req[k] for k in (
+            "scene_requests": {k: _scene_req.get(k) for k in (
                 "status", "pending_count", "fulfilled_count",
+                "video_count", "static_fallback_count",
+                "static_fallback_used",
                 "request_json", "request_md")},
             "rhythm_gate": gate}
         if not gate["ok"]:
@@ -3855,7 +3921,9 @@ class OpportunityProduction:
         self._emit(
             f"cenas dinâmicas prontas: {len(materialized)} planos "
             f"únicos, corte 5-8s, gate de ritmo ok "
-            f"(fotos {gate['photos']}/{gate['licensed']}, "
+            f"(video_scenes {gate.get('video_scenes', 0)}, "
+            f"static_scenes {gate.get('static_scenes', 0)}, "
+            f"fotos {gate['photos']}/{gate['licensed']}, "
             f"gráficos {gate['graphics']})")
         return materialized
 
@@ -5202,9 +5270,13 @@ class OpportunityProduction:
             language=language_code, video_job_id=job_id)
         self._music_request = _music
         if _music.get("fulfilled"):
-            self._emit("trilha Pipa (Gemini web) encontrada; "
-                       "mix sob narracao com ducking, "
-                       "proveniencia pipa_gemini_web_music")
+            self._emit(
+                "trilha Pipa (Gemini web) encontrada; mix "
+                f"audivel volume {MUSIC_MIX['volume']} "
+                f"({MUSIC_MIX['volume_db']}dB) ducking suave "
+                f"ratio {MUSIC_MIX['sidechain_ratio']} sob "
+                "narracao, loudnorm TP=-1.5, proveniencia "
+                "pipa_gemini_web_music")
         else:
             warnings.append(
                 "sem trilha Pipa ainda (music-request pending_pipa); "
@@ -5257,7 +5329,9 @@ class OpportunityProduction:
                  "path": ((getattr(self, "_music_request", {})
                            or {}).get("fulfilled") or {})
                  .get("path"),
-                 "mix": "ducking sidechain + loudnorm TP=-1.5"}
+                 "mix": MUSIC_MIX,
+                 "volume": MUSIC_MIX["volume"],
+                 "volume_db": MUSIC_MIX["volume_db"]}
                 if (getattr(self, "_music_request", {}) or {})
                 .get("fulfilled") else
                 {"status": "pending_pipa_no_music",
@@ -5348,6 +5422,7 @@ class OpportunityProduction:
             "pipa_music_path": (
                 ((getattr(self, "_music_request", {}) or {})
                  .get("fulfilled") or {}).get("path")),
+            "music_mix": MUSIC_MIX,
             "music_provenance": (
                 MUSIC_PROVENANCE if (getattr(
                     self, "_music_request", {}) or {})

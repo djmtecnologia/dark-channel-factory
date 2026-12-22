@@ -950,6 +950,8 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     seen_id: Dict[str, int] = {}
     photos = 0
     videos = 0
+    video_scenes = 0
+    static_scenes = 0
     hook_motion_stills = 0
     licensed = 0
     for shot in shots:
@@ -973,16 +975,18 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             licensed += 1
             if asset.get("asset_type") == "video":
                 videos += 1
+                video_scenes += 1
             elif asset.get("asset_type") == "image":
+                static_scenes += 1
                 # Still do hook com texto queimado recebe Ken
-                # Burns forte no render (zoom ate 1.6x): nao e
-                # foto parada. Foto real continua no teto.
+                # Burns forte: nao e foto parada. Cena Pipa JPG
+                # estatica NAO ganha isencao (Derik 2026-12-22:
+                # exigencia e video cinematografico; jpg conta
+                # foto/static no teto).
                 if shot.get("motion") in (
                         "zoom_in", "ken_burns_strong") and (
-                        (shot.get("beat") == "hook" and
-                         shot.get("hook_overlay_burned")) or
-                        shot.get("provenance") ==
-                        "pipa_gemini_web_scene"):
+                        shot.get("beat") == "hook" and
+                        shot.get("hook_overlay_burned")):
                     hook_motion_stills += 1
                 else:
                     photos += 1
@@ -1009,6 +1013,8 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             "shots": len(shots), "total_seconds": round(total, 1),
             "longest_shot_seconds": round(longest, 2),
             "photos": photos, "videos": videos,
+            "video_scenes": video_scenes,
+            "static_scenes": static_scenes,
             "hook_motion_stills": hook_motion_stills,
             "licensed": licensed,
             "graphics": sum(1 for s in shots
