@@ -11,6 +11,29 @@ from cloud_hub.pipa_media import (
     write_music_request, write_scene_requests)
 
 
+def _mp4_bytes(width=1920, height=1080, seconds=8, samples=240):
+    import struct
+
+    def box(kind, payload):
+        return struct.pack(">I", len(payload) + 8) + kind + payload
+
+    mvhd = box(b"mvhd", b"\x00" * 12
+               + struct.pack(">II", 1000, seconds * 1000)
+               + b"\x00" * 80)
+    tkhd = box(b"tkhd", b"\x00" * 52
+               + struct.pack(">II", width << 16, height << 16))
+    mdhd = box(b"mdhd", b"\x00" * 12
+               + struct.pack(">II", 1000, seconds * 1000)
+               + b"\x00" * 4)
+    hdlr = box(b"hdlr", b"\x00" * 8 + b"vide" + b"\x00" * 12)
+    stsz = box(b"stsz", b"\x00" * 8 + struct.pack(">I", samples))
+    trak = box(b"trak", tkhd + box(
+        b"mdia", mdhd + hdlr + box(b"minf", box(b"stbl", stsz))))
+    return (box(b"ftyp", b"mp42\x00\x00\x00\x00mp42isom")
+            + box(b"moov", mvhd + trak)
+            + box(b"mdat", b"\x00" * 64))
+
+
 def _shots():
     return [
         {"index": 1, "beat": "hook", "kind": "licensed",
@@ -55,7 +78,7 @@ def test_scene_jpg_is_static_fallback_not_fulfilled(tmp_path):
     Image.new("RGB", (1280, 720), (20, 40, 60)).save(
         scenes / scene_filename("hook", 1))
     (scenes / scene_filename("way_1", 2, ".mp4")).write_bytes(
-        b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+        _mp4_bytes())
     out = write_scene_requests(
         tmp_path, title="T", theme="cost", shots=_shots(),
         intents={})
@@ -140,6 +163,21 @@ def test_scene_truncated_and_oversize_rejected(tmp_path):
     fake.write_bytes(b"xxftypmp42" + b"\x00" * 64)
     info, reason = validate_scene_file(fake)
     assert info is None and reason
+    # ftyp no offset certo mas sem moov/track: nao cumpre video
+    fake.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 64)
+    info, reason = validate_scene_file(fake)
+    assert info is None and reason
+    # slideshow de 1 frame / curto: sem movimento, recusado
+    fake.write_bytes(_mp4_bytes(seconds=8, samples=1))
+    info, reason = validate_scene_file(fake)
+    assert info is None and reason
+    fake.write_bytes(_mp4_bytes(width=640, height=360))
+    info, reason = validate_scene_file(fake)
+    assert info is None and reason
+    fake.write_bytes(_mp4_bytes())
+    info, reason = validate_scene_file(fake)
+    assert info["asset_type"] == "video" and info["width"] == 1920
+    assert info["duration_seconds"] == 8 and reason is None
 
 
 def test_invalid_mp4_jpg_static_fallback_pending(tmp_path):

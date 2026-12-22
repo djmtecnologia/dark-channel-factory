@@ -2499,14 +2499,30 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # Audivel (Derik 2026-12-22): 0.10+ratio8 sumia sob a
         # narracao. Ganho 0.28 (-11.1dB), ducking suave ratio 3;
         # master loudnorm I=-14 TP=-1.5 protege o true-peak.
-        _mix = (job_data or {}).get("music_mix") or {}
-        try:
-            _vol = float(_mix.get("volume", 0.28))
-        except (TypeError, ValueError):
-            _vol = 0.28
-        _vol = min(0.45, max(0.12, _vol))
+        _mix = (job_data or {}).get("music_mix")
+        if not isinstance(_mix, dict):
+            _mix = {}
+
+        def _mix_num(key, default, lo, hi):
+            try:
+                val = float(_mix.get(key, default))
+            except (TypeError, ValueError):
+                return default
+            if val != val or val in (float("inf"), float("-inf")) \
+                    or isinstance(_mix.get(key), bool):
+                return default
+            return min(hi, max(lo, val))
+
+        _vol = _mix_num("volume", 0.28, 0.12, 0.45)
+        _thr = _mix_num("sidechain_threshold", 0.06, 0.01, 0.5)
+        _ratio = _mix_num("sidechain_ratio", 3, 1, 8)
+        _atk = _mix_num("sidechain_attack_ms", 50, 1, 1000)
+        _rel = _mix_num("sidechain_release_ms", 500, 10, 5000)
         filter_complex += f"[{music_idx}:a]volume={_vol:.2f},aloop=loop=-1:size=2e+09[bgm_raw];"
-        filter_complex += "[bgm_raw][voice_key]sidechaincompress=threshold=0.06:ratio=3:attack=50:release=500[bgm];"
+        filter_complex += (
+            "[bgm_raw][voice_key]sidechaincompress="
+            f"threshold={_thr:.3f}:ratio={_ratio:g}:"
+            f"attack={_atk:g}:release={_rel:g}[bgm];")
         filter_complex += "[voice_mix][bgm]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a_final]"
     elif has_music:
         music_idx = num_uniq_videos + 1

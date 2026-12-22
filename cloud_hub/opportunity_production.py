@@ -3797,6 +3797,25 @@ class OpportunityProduction:
             if _sha in _pipa_shas:
                 continue
             _pipa_shas[_sha] = m.get("index")
+            # Hook: queima o texto sobre o jpg (mesmo caminho da
+            # cena cumprida) ou zera a flag herdada do asset
+            # licenciado substituido; sem isso o plano perde o
+            # STOP WASTING/7 WAYS e o gate isenta foto sem texto.
+            if str(m.get("beat") or "") == "hook":
+                m["hook_overlay_burned"] = False
+                if m.get("on_screen_text"):
+                    _still = self._thumbnail_still(str(_path))
+                    if _still is not None:
+                        _hook = dyn_dir / (
+                            f"shot_{int(m.get('index') or 0):03d}"
+                            "_pipa_hook.jpg")
+                        if _hook.is_symlink():
+                            raise OpportunityBlocked(
+                                "hook Pipa e symlink; recusado")
+                        _hook.write_bytes(render_hook_overlay(
+                            _still, str(m["on_screen_text"])))
+                        _path, _sha = _hook, _sha256_file(_hook)
+                        m["hook_overlay_burned"] = True
             m["local_asset_path"] = str(_path)
             m["downloaded_sha256"] = _sha
             m["asset_origin"] = SCENE_PROVENANCE

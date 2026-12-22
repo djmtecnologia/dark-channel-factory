@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import struct
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -90,6 +91,113 @@ def _write_pair(production_dir: Path, stem: str,
     (production_dir / f"{stem}.md").write_text(md, encoding="utf-8")
 
 
+def _mp4_boxes(fh, start: int, end: int):
+    """Itera boxes (tipo, inicio_payload, fim) sem ler o payload."""
+    pos = start
+    while pos + 8 <= end:
+        fh.seek(pos)
+        head = fh.read(8)
+        if len(head) < 8:
+            return
+        size = struct.unpack(">I", head[:4])[0]
+        kind = head[4:8]
+        header = 8
+        if size == 1:
+            raw = fh.read(8)
+            if len(raw) < 8:
+                return
+            size = struct.unpack(">Q", raw)[0]
+            header = 16
+        elif size == 0:
+            size = end - pos
+        if size < header or pos + size > end:
+            return
+        yield kind, pos + header, pos + size
+        pos += size
+
+
+def _mp4_duration(fh, start: int, end: int) -> Optional[float]:
+    fh.seek(start)
+    raw = fh.read(min(end - start, 32))
+    if len(raw) < 20:
+        return None
+    version = raw[0]
+    try:
+        if version == 1:
+            timescale, duration = struct.unpack(">IQ", raw[20:32])
+        else:
+            timescale, duration = struct.unpack(">II", raw[12:20])
+    except struct.error:
+        return None
+    if not timescale:
+        return None
+    return duration / timescale
+
+
+def _mp4_video_info(path: Path, size: int) -> Optional[Dict[str, Any]]:
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(8)
+            if len(head) < 8 or head[4:8] != b"ftyp":
+                return None
+            moov = None
+            for kind, start, end in _mp4_boxes(fh, 0, size):
+                if kind == b"moov":
+                    moov = (start, end)
+                    break
+            if moov is None:
+                return None
+            duration = None
+            tracks = []
+            for kind, start, end in _mp4_boxes(fh, *moov):
+                if kind == b"mvhd":
+                    duration = _mp4_duration(fh, start, end)
+                elif kind == b"trak":
+                    tracks.append((start, end))
+            for t_start, t_end in tracks:
+                width = height = samples = None
+                handler = None
+                track_duration = None
+                for kind, start, end in _mp4_boxes(
+                        fh, t_start, t_end):
+                    if kind == b"tkhd" and end - start >= 8:
+                        fh.seek(end - 8)
+                        raw = fh.read(8)
+                        width = struct.unpack(">I", raw[:4])[0] >> 16
+                        height = struct.unpack(">I", raw[4:])[0] >> 16
+                    elif kind == b"mdia":
+                        for k2, s2, e2 in _mp4_boxes(fh, start, end):
+                            if k2 == b"mdhd":
+                                track_duration = _mp4_duration(
+                                    fh, s2, e2)
+                            elif k2 == b"hdlr":
+                                fh.seek(s2 + 8)
+                                handler = fh.read(4)
+                            elif k2 == b"minf":
+                                for k3, s3, e3 in _mp4_boxes(
+                                        fh, s2, e2):
+                                    if k3 != b"stbl":
+                                        continue
+                                    for k4, s4, e4 in _mp4_boxes(
+                                            fh, s3, e3):
+                                        if k4 == b"stsz" \
+                                                and e4 - s4 >= 12:
+                                            fh.seek(s4 + 8)
+                                            samples = struct.unpack(
+                                                ">I", fh.read(4))[0]
+                if handler == b"vide" and width and height \
+                        and samples is not None:
+                    dur = track_duration or duration
+                    if dur is None:
+                        return None
+                    return {"width": width, "height": height,
+                            "duration_seconds": dur,
+                            "samples": samples}
+    except (OSError, struct.error):
+        return None
+    return None
+
+
 def validate_scene_file(path: Path) -> Tuple[Optional[Dict[str, Any]],
                                               Optional[str]]:
     """Valida cena da Pipa: imagem >=960x540 ~16:9 ou mp4 real."""
@@ -102,12 +210,30 @@ def validate_scene_file(path: Path) -> Tuple[Optional[Dict[str, Any]],
         return None, f"{path.name} vazia/acima do teto"
     suffix = path.suffix.lower()
     if suffix == ".mp4":
-        with path.open("rb") as fh:
-            head = fh.read(64)
-        if head[4:8] != b"ftyp":
-            return None, f"{path.name} nao e mp4 valido (sem ftyp)"
-        return {"asset_type": "video", "width": None,
-                "height": None, "bytes": size}, None
+        # ftyp sozinho nao prova video: arquivo falso/truncado ou
+        # slideshow de 1 frame cumpriria o pedido sem movimento
+        # (queixa do Derik). Exige moov com track de video real:
+        # dimensoes >=960x540 ~16:9, duracao >=2s e >=24 samples
+        # (frames) no stsz.
+        info = _mp4_video_info(path, size)
+        if info is None:
+            return None, (f"{path.name} nao e video mp4 valido "
+                          "(sem moov/track/duracao/frames)")
+        width, height = info["width"], info["height"]
+        if width < 960 or height < 540 or width > 3840 \
+                or height > 2160 \
+                or not (1.6 <= width / height <= 1.9):
+            return None, (f"{path.name} {width}x{height} fora do "
+                          "contrato >=960x540 paisagem ~16:9")
+        if info["duration_seconds"] < 2.0 or info["samples"] < 24:
+            return None, (f"{path.name} video curto/sem movimento "
+                          f"({info['duration_seconds']:.1f}s, "
+                          f"{info['samples']} frames)")
+        return {"asset_type": "video", "width": width,
+                "height": height, "bytes": size,
+                "duration_seconds": round(
+                    info["duration_seconds"], 2),
+                "samples": info["samples"]}, None
     try:
         from PIL import Image
         with Image.open(path) as img:
