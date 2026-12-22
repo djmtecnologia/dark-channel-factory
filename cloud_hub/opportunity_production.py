@@ -3846,6 +3846,12 @@ class OpportunityProduction:
                 "width": _fb.get("width"), "height": _fb.get("height"),
                 "sha256": _sha, "hash_basis": "bytes"}
             _static_used += 1
+        for m in materialized:
+            if m.get("mix_role") in ("generated_video",
+                                     "generated_image") and \
+                    int(m.get("index") or 0) not in \
+                    _scene_req["fulfilled"]:
+                m["scene_request_status"] = "pending_pipa"
         _scene_req["static_fallback_used"] = _static_used
         if _scene_req["fulfilled_count"] or _scene_req["pending_count"]:
             self._emit(
@@ -5323,7 +5329,10 @@ class OpportunityProduction:
                 "local_asset_path": shot["local_asset_path"],
                 "asset_origin": shot["asset_origin"],
                 "downloaded_sha256": shot["downloaded_sha256"],
-                "selected_asset": shot["selected_asset"]})
+                "selected_asset": shot["selected_asset"],
+                "mix_role": shot.get("mix_role"),
+                "camera_motion": shot.get("camera_motion"),
+                "motion": shot.get("motion")})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],

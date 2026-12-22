@@ -999,6 +999,7 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     # licensed_image/graphic; sem tipo unico dominando, sem
     # estatica em sequencia, Veo gerado com teto de quota.
     mix_counts = {}
+    actual_mix_counts = {}
     visual_types = {}
     camera_motions = {}
     theme_counts = {}
@@ -1017,12 +1018,24 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             else:
                 role = "licensed"
         mix_counts[role] = mix_counts.get(role, 0) + 1
-        if role == "licensed":
-            vtype = ("licensed_video"
-                     if asset.get("asset_type") == "video"
-                     else "licensed_image")
+        # Tipo REAL: designado pendente com fallback licenciado
+        # nao conta como gerado no relatorio/gate.
+        _is_pipa = (shot.get("provenance") ==
+                    "pipa_gemini_web_scene" or
+                    asset.get("source") ==
+                    "pipa_gemini_web_scene")
+        if role == "graphic":
+            vtype = "graphic"
+        elif _is_pipa and asset.get("asset_type") == "video":
+            vtype = "generated_video"
+        elif _is_pipa and asset.get("asset_type") == "image":
+            vtype = "generated_image"
+        elif asset.get("asset_type") == "video":
+            vtype = "licensed_video"
         else:
-            vtype = role
+            vtype = "licensed_image"
+        actual_mix_counts[vtype] = \
+            actual_mix_counts.get(vtype, 0) + 1
         visual_types[vtype] = visual_types.get(vtype, 0) + 1
         motion = str(shot.get("camera_motion")
                      or shot.get("motion") or "cut")
@@ -1031,13 +1044,22 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
         if theme:
             theme_counts[str(theme)] = \
                 theme_counts.get(str(theme), 0) + 1
+        _hook_motion = (shot.get("beat") == "hook" and
+                        shot.get("hook_overlay_burned") and
+                        shot.get("motion") in
+                        ("zoom_in", "ken_burns_strong"))
         if asset.get("asset_type") == "image" and \
-                shot.get("kind") == "licensed":
+                shot.get("kind") == "licensed" and \
+                not _hook_motion:
             static_run += 1
             max_static_run = max(max_static_run, static_run)
         else:
             static_run = 0
-    if total >= 30 and len(visual_types) < 3:
+    _pending_designated = any(
+        s.get("scene_request_status") == "pending_pipa"
+        for s in shots)
+    if total >= 30 and len(visual_types) < 3 and \
+            not _pending_designated:
         reasons.append(
             f"monotono: so {len(visual_types)} tipo(s) visual(is) "
             f"{sorted(visual_types)} (minimo 3: video gerado/"
@@ -1046,7 +1068,7 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
         reasons.append(
             f"{max_static_run} imagens estaticas em sequencia "
             "(maximo 2; intercalar video/grafico)")
-    veo_cap = max(2, -(-len(shots) // 11) * 2)
+    veo_cap = min(8, max(2, -(-len(shots) // 15)))
     if mix_counts.get("generated_video", 0) > veo_cap:
         reasons.append(
             f"generated_video {mix_counts['generated_video']} "
@@ -1076,6 +1098,7 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             "hook_motion_stills": hook_motion_stills,
             "licensed": licensed,
             "mix_counts": mix_counts,
+            "actual_mix_counts": actual_mix_counts,
             "visual_types": visual_types,
             "camera_motions": camera_motions,
             "theme_counts": theme_counts,

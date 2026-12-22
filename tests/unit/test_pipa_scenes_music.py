@@ -282,3 +282,42 @@ def test_rhythm_gate_variety_mix_ok_and_monotone_fails():
     assert not gate2["ok"]
     assert any("monotono" in r or "sequencia" in r
                for r in gate2["reasons"])
+
+
+def test_mix_long_video_veo_cap_and_hook_stills_not_static_run():
+    from cloud_hub.pipa_media import plan_scene_mix
+    shots = []
+    for i in range(1, 91):
+        shots.append({"index": i, "beat": "hook" if i <= 5 else
+                      f"way_{(i // 12) + 1}", "kind": "licensed",
+                      "duration_seconds": 6.5,
+                      "start_seconds": (i - 1) * 6.5,
+                      "selected_asset": {"source": "pexels",
+                                         "source_asset_id": f"a{i}",
+                                         "asset_type": "video",
+                                         "sha256": f"s{i}"},
+                      "downloaded_sha256": f"s{i}"})
+    plan = plan_scene_mix(shots)
+    roles = [v["mix_role"] for v in plan.values()]
+    assert roles.count("generated_video") <= 8
+    assert roles.count("generated_image") <= 7
+    # hook: 3 stills overlay Ken Burns nao reprova sequencia
+    hook = [dict(sh, selected_asset={
+        **sh["selected_asset"], "asset_type": "image"},
+        hook_overlay_burned=True, motion="ken_burns_strong")
+        for sh in _shots11()[:3]]
+    rest = _shots11()[3:]
+    gate = rhythm_gate(hook + rest)
+    assert not any("sequencia" in r for r in gate["reasons"]), gate
+    # designado pendente nao conta como gerado real
+    pend = _shots11()
+    plan11 = plan_scene_mix(pend)
+    for sh in pend:
+        sh["mix_role"] = plan11[sh["index"]]["mix_role"]
+        if sh["mix_role"].startswith("generated"):
+            sh["scene_request_status"] = "pending_pipa"
+        sh["downloaded_sha256"] = f"sha{sh['index']}"
+    gate2 = rhythm_gate(pend)
+    assert gate2["actual_mix_counts"].get(
+        "generated_video", 0) == 0
+    assert gate2["mix_counts"]["generated_video"] == 2

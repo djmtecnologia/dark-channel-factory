@@ -89,7 +89,10 @@ def plan_scene_mix(shots):
     if not licensed:
         return plan
     blocks = max(1, -(-len(shots) // 11))
-    video_cap = min(2 * blocks, len(licensed))
+    # Teto quota Veo: prova 2; longo no maximo 8 destaques
+    # (nao 2/bloco de 11 = 18 num video de 90 planos).
+    video_cap = min(8, max(2, -(-len(shots) // 15)),
+                    len(licensed))
     designated = []
     hook = next((sh for sh in licensed
                  if str(sh.get("beat") or "") == "hook"), None)
@@ -113,10 +116,12 @@ def plan_scene_mix(shots):
             "mix_role": "generated_video",
             "camera_motion": motions[n % len(motions)]}
     # 1 imagem gerada por bloco, no meio, longe dos destaques
-    image_cap = min(blocks, max(0, len(licensed) - len(designated)))
+    image_cap = min(7, max(1, -(-len(shots) // 15)),
+                    max(0, len(licensed) - len(designated)))
     chosen_img = []
     for b in range(image_cap):
-        center = int((b + 0.6) * len(licensed) / blocks)
+        center = int((b + 0.6) * len(licensed) /
+                     max(1, image_cap))
         order = sorted(range(len(licensed)),
                        key=lambda i: abs(i - center))
         for i in order:
