@@ -132,6 +132,24 @@ def plan_scene_mix(shots):
             if any(abs(i - licensed.index(d)) <= 1
                    for d in designated):
                 continue
+            # Intercalar: imagem gerada nao encosta em imagem
+            # licenciada vizinha (sequencia estatica); prefere
+            # vizinhos video/grafico.
+            _adj_static = any(
+                0 <= j < len(shots) and
+                shots[j].get("kind") == "licensed" and
+                (shots[j].get("selected_asset") or {}).get(
+                    "asset_type") == "image"
+                for j in (shots.index(sh) - 1,
+                          shots.index(sh) + 1))
+            if _adj_static and b == 0 and len(licensed) > 4:
+                # so pula se houver alternativa longe do centro;
+                # a ordenacao por distancia tenta o proximo
+                _alt = [o for o in order
+                        if plan[int(licensed[o].get("index")
+                                    or 0)]["mix_role"] == "licensed"]
+                if len(_alt) > 1:
+                    continue
             chosen_img.append(sh)
             break
     for n, sh in enumerate(chosen_img):
