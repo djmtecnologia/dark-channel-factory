@@ -369,3 +369,23 @@ def test_rhythm_gate_resultado_prova_mix_hook_overlay_not_photo():
     gate2 = rhythm_gate(bare)
     assert not gate2["ok"]
     assert gate2["hook_motion_stills"] == 0
+
+
+def test_rhythm_gate_pending_generic_static_not_exempt():
+    # Review PR #53: pending_pipa generico (generated_image)
+    # nao isenta foto/sequencia; so Veo designado no teto.
+    shots = [{
+        "index": i, "beat": "hook" if i <= 3 else "way_1",
+        "kind": "licensed", "duration_seconds": 2.3 if i <= 3 else 5.7,
+        "start_seconds": (i - 1) * 2.3 if i <= 3 else 6.9 + (i - 4) * 5.7,
+        "motion": "cut", "mix_role": "generated_image",
+        "scene_request_status": "pending_pipa",
+        "downloaded_sha256": f"p{i}",
+        "selected_asset": {"source": "pexels",
+                           "source_asset_id": f"a{i}",
+                           "asset_type": "image"}}
+        for i in range(1, 12)]
+    gate = rhythm_gate(shots)
+    assert not gate["ok"], gate
+    assert gate["pending_static_fallbacks"] == 0
+    assert gate["photos"] == 11

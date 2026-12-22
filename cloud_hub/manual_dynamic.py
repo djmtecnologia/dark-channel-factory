@@ -963,17 +963,34 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
         # (mix sobrescrevia p/ dolly/ken_burns_* e a isencao
         # quebrava: prova 2026-12-22 fotos 6/10, sequencia 5,
         # hook_motion_stills 0 com 5 overlays no hook).
+        _motion = str(shot.get("motion")
+                      or shot.get("camera_motion") or "")
         return (shot.get("beat") == "hook" and
                 bool(shot.get("hook_overlay_burned")) and
-                asset.get("asset_type") == "image")
+                asset.get("asset_type") == "image" and
+                _motion.startswith(("ken_burns", "dolly",
+                                    "zoom", "pan",
+                                    "smooth_pan")))
+
+    # Veo pendente com fallback estatico nao reprova a prova
+    # curta, mas so os designados generated_video dentro do
+    # teto de quota (2 na prova): pending generico/imagem
+    # gerada nao isenta foto nem sequencia (review PR #53).
+    _pending_cap = min(8, max(2, -(-len(shots) // 15)))
+    _pending_exempt = set()
+    if total < 180:
+        for _s in shots:
+            if len(_pending_exempt) >= _pending_cap:
+                break
+            if (_s.get("mix_role") == "generated_video" and
+                    _s.get("scene_request_status") ==
+                    "pending_pipa" and
+                    (_s.get("selected_asset") or {}).get(
+                        "asset_type") == "image"):
+                _pending_exempt.add(id(_s))
 
     def _is_pending_fallback(shot, asset):
-        # Veo pendente com fallback estatico nao reprova a
-        # prova curta: pedido segue pending_pipa e o fallback
-        # e temporario. No longo nao isenta (gate de foto vale).
-        return (total < 180 and
-                shot.get("scene_request_status") == "pending_pipa" and
-                asset.get("asset_type") == "image")
+        return id(shot) in _pending_exempt
     for shot in shots:
         asset = shot.get("selected_asset") or {}
         sha = shot.get("downloaded_sha256") or asset.get("sha256")
