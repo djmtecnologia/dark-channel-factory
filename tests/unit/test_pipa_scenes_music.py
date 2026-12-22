@@ -61,7 +61,7 @@ def test_scene_requests_pending_and_prompt(tmp_path):
     assert "Create a VIDEO, not an image" in prompt
     assert "camera movement" in prompt and "8 seconds" in prompt
     assert "NO text" in prompt
-    assert data["contract"] == "scene-requests/v2"
+    assert data["contract"] == "scene-requests/v3-mix"
     assert data["requests"][0]["media_type"] == "video"
     assert data["requests"][0]["expected_path"].endswith(".mp4")
     assert "NO logo" in prompt and "token" not in prompt
@@ -193,3 +193,92 @@ def test_invalid_mp4_jpg_static_fallback_pending(tmp_path):
     assert out["fulfilled_count"] == 0
     assert out["pending_count"] == 1
     assert out["static_fallback_count"] == 1
+
+
+def _shots11():
+    shots = []
+    for i in range(1, 12):
+        beat = "hook" if i <= 5 else "way_1"
+        kind = "graphic" if i == 6 else "licensed"
+        shots.append({
+            "index": i, "beat": beat, "kind": kind,
+            "duration_seconds": 2.3 if i <= 3 else 5.7,
+            "start_seconds": (i - 1) * 2.3 if i <= 3 else 6.9 + (i - 4) * 5.7,
+            "narration_excerpt": f"narration {i}",
+            "query": f"visual {i}",
+            "visual_theme": f"theme_{i % 4}",
+            "selected_asset": {
+                "source": "pexels", "source_asset_id": f"a{i}",
+                "asset_type": "image" if i in (8, 10) else "video",
+                "sha256": f"sha{i}"}})
+    return shots
+
+
+def test_mix_plan_proof60_only_designated_requests(tmp_path):
+    from cloud_hub.pipa_media import plan_scene_mix
+    plan = plan_scene_mix(_shots11())
+    roles = [plan[i]["mix_role"] for i in range(1, 12)]
+    assert roles.count("generated_video") == 2
+    assert roles.count("generated_image") == 1
+    assert roles.count("licensed") == 7
+    assert roles.count("graphic") == 1
+    assert plan[1]["mix_role"] == "generated_video"  # hook destaque
+    assert plan[7]["mix_role"] == "generated_video"  # way destaque
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots11(),
+        intents={})
+    # pedido so p/ designados: 2 Veo + 1 imagem, nao 10 Veo
+    assert len(out["requests"]) == 3
+    assert out["pending_count"] == 3
+    assert out["mix_counts"]["generated_video"] == 2
+    data = json.loads((tmp_path / "scene-requests.json")
+                      .read_text(encoding="utf-8"))
+    assert data["contract"] == "scene-requests/v3-mix"
+    img_req = [r for r in data["requests"]
+               if r["mix_role"] == "generated_image"][0]
+    assert "Create an IMAGE" in img_req["prompt"]
+    assert img_req["expected_path"].endswith(".jpg")
+    vid_reqs = [r for r in data["requests"]
+                if r["mix_role"] == "generated_video"]
+    assert all("Create a VIDEO" in r["prompt"] for r in vid_reqs)
+
+
+def test_mix_generated_image_jpg_fulfills(tmp_path):
+    from cloud_hub.pipa_media import plan_scene_mix
+    plan = plan_scene_mix(_shots11())
+    img_idx = [i for i, v in plan.items()
+               if v["mix_role"] == "generated_image"][0]
+    beat = "hook" if img_idx <= 5 else "way_1"
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    Image.new("RGB", (1280, 720)).save(
+        scenes / scene_filename(beat, img_idx))
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots11(),
+        intents={})
+    assert out["fulfilled_count"] == 1
+    assert out["image_count"] == 1 and out["video_count"] == 0
+    assert out["pending_count"] == 2  # so os 2 Veo
+
+
+def test_rhythm_gate_variety_mix_ok_and_monotone_fails():
+    from cloud_hub.pipa_media import plan_scene_mix
+    shots = _shots11()
+    plan = plan_scene_mix(shots)
+    for sh in shots:
+        sh["mix_role"] = plan[sh["index"]]["mix_role"]
+        sh["camera_motion"] = plan[sh["index"]]["camera_motion"]
+        sh["downloaded_sha256"] = f"sha{sh['index']}"
+    gate = rhythm_gate(shots)
+    assert gate["ok"], gate["reasons"]
+    assert gate["mix_counts"]["generated_video"] == 2
+    assert len(gate["visual_types"]) >= 3
+    # monotono: tudo imagem estatica licenciada
+    mono = [dict(sh, mix_role="licensed",
+                 selected_asset={**sh["selected_asset"],
+                                 "asset_type": "image"})
+            for sh in _shots11()]
+    gate2 = rhythm_gate(mono)
+    assert not gate2["ok"]
+    assert any("monotono" in r or "sequencia" in r
+               for r in gate2["reasons"])

@@ -67,6 +67,113 @@ def scene_prompt(*, title: str, theme: str, narration: str,
         "Deliver as MP4 video (Veo), 5-8 seconds usable.")
 
 
+KEN_BURNS_CYCLE = ("ken_burns_zoom_in", "ken_burns_pan_left",
+                   "ken_burns_zoom_out", "ken_burns_pan_right")
+
+
+def plan_scene_mix(shots):
+    """Mix anti-monotonia (Derik 2026-12-22): mesclar tipos.
+
+    Prova 11 planos: 1-2 cenas Veo geradas de destaque (hook +
+    primeira way), 1 imagem gerada, resto video/imagem publica
+    licenciada e 1 grafico/card. Nao exigir 10 Veo (quota
+    ~3/dia): generated_video teto 2 por bloco de 11 planos.
+    Retorna {index: {mix_role, camera_motion}}.
+    """
+    licensed = [sh for sh in shots if sh.get("kind") == "licensed"]
+    plan = {}
+    for sh in shots:
+        idx = int(sh.get("index") or 0)
+        plan[idx] = {"mix_role": "graphic" if sh.get("kind") == "graphic"
+                     else "licensed", "camera_motion": "cut"}
+    if not licensed:
+        return plan
+    blocks = max(1, -(-len(shots) // 11))
+    video_cap = min(2 * blocks, len(licensed))
+    designated = []
+    hook = next((sh for sh in licensed
+                 if str(sh.get("beat") or "") == "hook"), None)
+    way = next((sh for sh in licensed
+                if str(sh.get("beat") or "").startswith("way_")), None)
+    for cand in (hook, way):
+        if cand is not None and cand not in designated:
+            designated.append(cand)
+    # blocos seguintes (video longo): destaque espaçado, teto quota
+    step = max(5, len(licensed) // max(1, video_cap))
+    pos = step
+    while len(designated) < video_cap and pos < len(licensed):
+        if licensed[pos] not in designated:
+            designated.append(licensed[pos])
+        pos += step
+    designated = designated[:video_cap]
+    motions = ("dolly_in", "smooth_pan_right", "dolly_out",
+               "smooth_pan_left")
+    for n, sh in enumerate(designated):
+        plan[int(sh.get("index") or 0)] = {
+            "mix_role": "generated_video",
+            "camera_motion": motions[n % len(motions)]}
+    # 1 imagem gerada por bloco, no meio, longe dos destaques
+    image_cap = min(blocks, max(0, len(licensed) - len(designated)))
+    chosen_img = []
+    for b in range(image_cap):
+        center = int((b + 0.6) * len(licensed) / blocks)
+        order = sorted(range(len(licensed)),
+                       key=lambda i: abs(i - center))
+        for i in order:
+            sh = licensed[i]
+            idx = int(sh.get("index") or 0)
+            if plan[idx]["mix_role"] != "licensed":
+                continue
+            if any(abs(i - licensed.index(d)) <= 1
+                   for d in designated):
+                continue
+            chosen_img.append(sh)
+            break
+    for n, sh in enumerate(chosen_img):
+        plan[int(sh.get("index") or 0)] = {
+            "mix_role": "generated_image",
+            "camera_motion": KEN_BURNS_CYCLE[(n + 1) % 4]}
+    kb = 0
+    for sh in licensed:
+        idx = int(sh.get("index") or 0)
+        if plan[idx]["mix_role"] != "licensed":
+            continue
+        asset = sh.get("selected_asset") or {}
+        if asset.get("asset_type") == "image":
+            plan[idx]["camera_motion"] = KEN_BURNS_CYCLE[kb % 4]
+            kb += 1
+        else:
+            plan[idx]["camera_motion"] = "natural_video_motion"
+    return plan
+
+
+def mix_counts(plan):
+    counts = {}
+    for v in plan.values():
+        counts[v["mix_role"]] = counts.get(v["mix_role"], 0) + 1
+    return counts
+
+
+def scene_image_prompt(*, title, theme, narration, intent, query):
+    return (
+        "Create an IMAGE (not video): ultra realistic "
+        "photographic still, 16:9, 1920x1080, photorealistic, "
+        "natural light, shallow depth of field, strong "
+        "composition with clear foreground subject for a slow "
+        "Ken Burns move, "
+        f"for a YouTube video titled \"{sanitize_text(title, 160)}\" "
+        f"about {sanitize_text(theme, 160)}. "
+        f"Scene intent: {sanitize_text(intent, 300)}. "
+        f"Visual: {sanitize_text(query, 200)}. "
+        f"Narration at this moment: \"{sanitize_text(narration, 300)}\". "
+        "Real people in a real workplace/home setting, expressive "
+        "and natural. NO text, NO letters, NO numbers, NO logo, "
+        "NO watermark, NO brand, NO famous/known face, NO cartoon, "
+        "NO illustration, NO chart with fake numbers. "
+        "Leave the lower third relatively clean for subtitles. "
+        "Deliver as JPG image.")
+
+
 def music_prompt(*, title: str, theme: str, language: str = "en") -> str:
     return (
         "Instrumental background music track, no vocals, no lyrics, "
@@ -281,63 +388,86 @@ def write_scene_requests(production_dir: Path, *, title: str,
     if scenes_dir.is_symlink() or production_dir.is_symlink():
         raise ValueError("pipa-scenes/producao e symlink; recusado")
     scenes_dir.mkdir(parents=True, exist_ok=True)
+    # Mix anti-monotonia v3: pedido SO p/ planos designados
+    # generated_video (1-2 Veo destaque) e generated_image (1);
+    # resto e licenciado (video/imagem publica) ou grafico.
+    plan = plan_scene_mix(shots)
+    counts = mix_counts(plan)
     requests, fulfilled, static_fallback = [], {}, {}
     for shot in shots:
-        if shot.get("kind") != "licensed":
+        index = int(shot.get("index") or 0)
+        role = plan.get(index, {}).get("mix_role", "licensed")
+        if role not in ("generated_video", "generated_image"):
             continue
         beat = str(shot.get("beat") or "scene")
-        index = int(shot.get("index") or 0)
         expected_jpg = scenes_dir / scene_filename(beat, index)
         expected_mp4 = scenes_dir / scene_filename(beat, index, ".mp4")
-        # Contrato v2 (Derik 2026-12-22): pedido e VIDEO
-        # cinematografico (Veo mp4). JPG estatico e so
-        # static_fallback declarado: NAO satisfaz o pedido,
-        # status segue pending_pipa ate o mp4 existir.
         found, fallback, invalid = None, None, None
-        info, reason = validate_scene_file(expected_mp4)
-        if info and info.get("asset_type") == "video":
-            found = {"path": str(expected_mp4), **info}
-        elif reason:
-            invalid = reason
-        info_j, reason_j = validate_scene_file(expected_jpg)
-        if info_j and info_j.get("asset_type") == "image":
-            fallback = {"path": str(expected_jpg), **info_j,
-                        "static_fallback": True}
-        elif reason_j and not found:
-            invalid = invalid or reason_j
+        if role == "generated_video":
+            info, reason = validate_scene_file(expected_mp4)
+            if info and info.get("asset_type") == "video":
+                found = {"path": str(expected_mp4), **info}
+            elif reason:
+                invalid = reason
+            info_j, reason_j = validate_scene_file(expected_jpg)
+            if info_j and info_j.get("asset_type") == "image":
+                fallback = {"path": str(expected_jpg), **info_j,
+                            "static_fallback": True}
+            elif reason_j and not found:
+                invalid = invalid or reason_j
+        else:  # generated_image: jpg cumpre o pedido
+            info_j, reason_j = validate_scene_file(expected_jpg)
+            if info_j and info_j.get("asset_type") == "image":
+                found = {"path": str(expected_jpg), **info_j}
+            elif reason_j:
+                invalid = reason_j
         if found:
             invalid = None
-        status = ("fulfilled_pipa_gemini_web" if found
-                  else "pending_pipa")
-        if found:
             fulfilled[index] = found
         if fallback and not found:
             static_fallback[index] = fallback
+        status = ("fulfilled_pipa_gemini_web" if found
+                  else "pending_pipa")
+        is_video = role == "generated_video"
         requests.append({
             "index": index, "beat": beat, "status": status,
+            "mix_role": role,
+            "camera_motion": plan[index]["camera_motion"],
             "narration_excerpt": sanitize_text(
                 shot.get("narration_excerpt"), 300),
             "visual_intent": sanitize_text(
                 intents.get(beat) or shot.get("query"), 300),
             "query": sanitize_text(shot.get("query"), 200),
-            "prompt": scene_prompt(
+            "prompt": (scene_prompt if is_video else
+                       scene_image_prompt)(
                 title=title, theme=theme,
                 narration=str(shot.get("narration_excerpt") or ""),
                 intent=str(intents.get(beat) or ""),
                 query=str(shot.get("query") or "")),
-            "media_type": "video",
-            "duration_seconds": "5-8",
-            "expected_path": str(expected_mp4),
-            "expected_path_video": str(expected_mp4),
-            "expected_path_static_fallback": str(expected_jpg),
+            "media_type": "video" if is_video else "image",
+            "duration_seconds": "5-8" if is_video else None,
+            "expected_path": str(expected_mp4 if is_video
+                                 else expected_jpg),
+            "expected_path_video": str(expected_mp4) if is_video else None,
+            "expected_path_image": str(expected_jpg),
+            "expected_path_static_fallback": (
+                str(expected_jpg) if is_video else None),
             "static_fallback": fallback if not found else None,
             "invalid_reason": invalid,
         })
     pending = sum(1 for r in requests if r["status"] == "pending_pipa")
     payload = {
-        "contract": "scene-requests/v2",
-        "media_type": "video",
-        "video_count": len(fulfilled),
+        "contract": "scene-requests/v3-mix",
+        "mix_plan": {str(k): v for k, v in sorted(plan.items())},
+        "mix_counts": counts,
+        "generated_video_count": counts.get("generated_video", 0),
+        "generated_image_count": counts.get("generated_image", 0),
+        "licensed_count": counts.get("licensed", 0),
+        "graphic_count": counts.get("graphic", 0),
+        "video_count": sum(1 for f in fulfilled.values()
+                           if f.get("asset_type") == "video"),
+        "image_count": sum(1 for f in fulfilled.values()
+                           if f.get("asset_type") == "image"),
         "static_fallback_count": len(static_fallback),
         "status": "pending_pipa" if pending else
                   "fulfilled_pipa_gemini_web",
@@ -350,33 +480,35 @@ def write_scene_requests(production_dir: Path, *, title: str,
         "fulfilled_count": len(fulfilled),
         "requests": requests,
         "instructions": (
-            "Pipa gera cada cena como VIDEO cinematografico "
-            "(Veo) no Gemini web do Chrome do Derik com o prompt "
-            "e salva o .mp4 em expected_path; factory usa com "
-            "prioridade, proveniencia pipa_gemini_web_scene. "
-            "JPG estatico e so static_fallback declarado e NAO "
-            "satisfaz o pedido (status pending_pipa). Ausente: "
-            "fallback banco licenciado, sem bloquear a prova."),
+            "Mix anti-monotonia: Pipa gera SO os planos designados "
+            "(1-2 VIDEO Veo destaque hook/way + 1 imagem gerada "
+            "por bloco de 11 planos) no Gemini web do Chrome do "
+            "Derik e salva em expected_path; resto e video/imagem "
+            "publica licenciada + grafico, sem pedido. JPG em "
+            "plano generated_video e static_fallback declarado e "
+            "NAO satisfaz; jpg em generated_image cumpre. "
+            "Ausente: fallback licenciado, sem bloquear a prova."),
         "created_at": _now(),
     }
-    md_lines = [f"# Scene requests — {payload['title']}", "",
+    md_lines = [f"# Scene requests (mix) — {payload['title']}", "",
                 f"Tema: {payload['theme']}",
-                f"Pendentes (video): {pending} · videos prontos: "
-                f"{len(fulfilled)} · static_fallback jpg: "
+                f"Mix: {counts} · pendentes: {pending} · "
+                f"prontos: {len(fulfilled)} · static_fallback jpg: "
                 f"{len(static_fallback)}", ""]
     for r in requests:
         md_lines += [f"## Plano {r['index']} ({r['beat']}) — "
-                     f"{r['status']}",
+                     f"{r['mix_role']} — {r['status']}",
                      f"Narracao: {r['narration_excerpt']}",
-                     f"Salvar VIDEO mp4 em: `{r['expected_path']}` "
-                     f"(jpg estatico = static_fallback, nao cumpre: "
-                     f"`{r['expected_path_static_fallback']}`)",
+                     f"Camera: {r['camera_motion']}",
+                     f"Salvar em: `{r['expected_path']}`",
                      "", "```", r["prompt"], "```", ""]
     _write_pair(production_dir, "scene-requests", payload,
                 "\n".join(md_lines))
     return {"status": payload["status"], "pending_count": pending,
             "fulfilled_count": len(fulfilled),
-            "video_count": len(fulfilled),
+            "video_count": payload["video_count"],
+            "image_count": payload["image_count"],
+            "mix_plan": plan, "mix_counts": counts,
             "static_fallback_count": len(static_fallback),
             "static_fallback": static_fallback,
             "requests": requests, "fulfilled": fulfilled,

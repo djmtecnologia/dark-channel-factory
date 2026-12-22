@@ -2367,14 +2367,35 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 # HOOK: Ken Burns acelerado (zoom-in rápido)
                 visual_fx = f"scale=4000:-1,zoompan=z='min(zoom+0.004,1.6)':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
             else:
-                # Efeito Ken Burns Variável (Zoom-in ou Zoom-out aleatório)
-                direction = random.choice(["in", "out"])
-                zoom_speed = random.uniform(0.0008, 0.0018)
-                if direction == "in":
-                    z_val = f"min(zoom+{zoom_speed},1.5)"
+                # Ken Burns variado deterministico pelo camera_motion
+                # do mix anti-monotonia (zoom in/out, pan L/R);
+                # sem motion declarado, alterna pela posicao.
+                _scenes = (job_data or {}).get("scenes") or []
+                _motion = ""
+                if i < len(_scenes) and isinstance(_scenes[i], dict):
+                    _motion = str(_scenes[i].get("camera_motion")
+                                  or _scenes[i].get("motion") or "")
+                if not _motion.startswith("ken_burns"):
+                    _motion = ("ken_burns_zoom_in", "ken_burns_pan_left",
+                               "ken_burns_zoom_out",
+                               "ken_burns_pan_right")[i % 4]
+                if _motion == "ken_burns_zoom_out":
+                    z_val = "max(1.5-0.0018*on,1.0)"
+                    x_val = y_val = None
+                elif _motion == "ken_burns_pan_left":
+                    z_val = "1.25"
+                    x_val = f"(iw-iw/zoom)*(1-on/{max(1,num_frames-1)})"
+                    y_val = "ih/2-(ih/zoom/2)"
+                elif _motion == "ken_burns_pan_right":
+                    z_val = "1.25"
+                    x_val = f"(iw-iw/zoom)*(on/{max(1,num_frames-1)})"
+                    y_val = "ih/2-(ih/zoom/2)"
                 else:
-                    z_val = f"max(zoom-{zoom_speed},1.0)"
-                visual_fx = f"scale=4000:-1,zoompan=z='{z_val}':d={num_frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
+                    z_val = "min(zoom+0.0018,1.5)"
+                    x_val = y_val = None
+                _x = x_val or "iw/2-(iw/zoom/2)"
+                _y = y_val or "ih/2-(ih/zoom/2)"
+                visual_fx = f"scale=4000:-1,zoompan=z='{z_val}':d={num_frames}:x='{_x}':y='{_y}':s={w}x{h},scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=30,trim=duration={dur}"
         else:
             # Para VÍDEOS: Usamos escala e crop estáticos e robustos, evitando resoluções dinâmicas que congelam o FFmpeg/QSV no Windows.
             # Como os vídeos de B-roll já possuem movimento natural, a escala estática mantém o fluxo 100% fluido e compatível.

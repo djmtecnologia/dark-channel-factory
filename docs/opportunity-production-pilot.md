@@ -270,3 +270,19 @@ por plano, scale/crop 1920x1080, fps=30 (sem congelar).
 Trilha Pipa: mix audível volume 0.28 (-11.1 dB), ducking
 sidechain suave (threshold 0.06, ratio 3), master loudnorm
 I=-14 TP=-1.5; volume registrado no relatório (`music.mix`).
+
+## Mix anti-monotonia (2026-12-22)
+
+Mesclar tipos em vez de 10 cenas Veo (quota ~3/dia): prova de
+11 planos = 1-2 cenas Veo geradas de destaque (hook + primeira
+way), 1 imagem gerada, resto video/imagem publica licenciada
+(Ken Burns variado zoom in/out e pan L/R nas imagens) e
+1 grafico/card. `scene-requests` v3-mix so pede os planos
+designados `generated_video`/`generated_image`; resto e
+licenciado sem pedido. JPG cumpre `generated_image`; em
+`generated_video` segue `static_fallback` declarado. Gate de
+ritmo reprova monotonia (<3 tipos visuais), >2 estaticas em
+sequencia e `generated_video` acima do teto de quota
+(2 por bloco de 11 planos); relatorio traz `mix_counts`,
+`visual_types`, `camera_motions` e `theme_counts`. Trilha
+audivel (volume 0.28, ducking suave) mantida.

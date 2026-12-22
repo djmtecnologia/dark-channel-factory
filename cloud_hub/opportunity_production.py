@@ -88,7 +88,7 @@ from cloud_hub.manual_dynamic import (
 )
 from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
-    write_music_request, write_scene_requests)
+    plan_scene_mix, write_music_request, write_scene_requests)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -3713,6 +3713,18 @@ class OpportunityProduction:
         # sobre banco licenciado. Ausente: fallback atual, prova
         # nao bloqueia. Longo segue fail-closed na vetagem.
         _brief = opp.get("brief") or {}
+        # Mix anti-monotonia: designa 1-2 Veo destaque + 1 imagem
+        # gerada; resto licenciado/grafico. Camera variada por
+        # plano (Ken Burns ciclico nas imagens licenciadas).
+        _mix_plan = plan_scene_mix(materialized)
+        for m in materialized:
+            _role = _mix_plan.get(int(m.get("index") or 0), {})
+            m["mix_role"] = _role.get("mix_role", "licensed")
+            m["camera_motion"] = _role.get("camera_motion", "cut")
+            if m["mix_role"] == "licensed" and \
+                    (m.get("selected_asset") or {}).get(
+                        "asset_type") == "image":
+                m["motion"] = m["camera_motion"]
         _scene_req = write_scene_requests(
             production_dir,
             title=str(opp.get("title_final")
@@ -3762,7 +3774,7 @@ class OpportunityProduction:
             m["downloaded_sha256"] = _sha
             m["asset_origin"] = SCENE_PROVENANCE
             m["provenance"] = SCENE_PROVENANCE
-            m["motion"] = ("ken_burns_strong"
+            m["motion"] = (m.get("camera_motion")
                            if _found["asset_type"] == "image"
                            else m.get("motion"))
             m["selected_asset"] = {
@@ -3820,7 +3832,7 @@ class OpportunityProduction:
             m["downloaded_sha256"] = _sha
             m["asset_origin"] = SCENE_PROVENANCE
             m["provenance"] = SCENE_PROVENANCE
-            m["motion"] = "ken_burns_strong"
+            m["motion"] = m.get("camera_motion") or "ken_burns_zoom_in"
             m["static_fallback"] = True
             m["selected_asset"] = {
                 "source": SCENE_PROVENANCE,
@@ -3837,11 +3849,12 @@ class OpportunityProduction:
         _scene_req["static_fallback_used"] = _static_used
         if _scene_req["fulfilled_count"] or _scene_req["pending_count"]:
             self._emit(
-                f"cenas Pipa VIDEO (Veo Gemini web): "
-                f"{_scene_req.get('video_count', 0)} video(s) "
-                f"usado(s), {_static_used} static_fallback jpg, "
-                f"{_scene_req['pending_count']} pendente(s) de "
-                "video no scene-requests")
+                f"mix anti-monotonia {_scene_req.get('mix_counts')}: "
+                f"{_scene_req.get('video_count', 0)} Veo gerado(s), "
+                f"{_scene_req.get('image_count', 0)} imagem(ns) "
+                f"gerada(s), {_static_used} static_fallback jpg, "
+                f"{_scene_req['pending_count']} pedido(s) pendente(s) "
+                "no scene-requests (resto licenciado/grafico)")
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -3890,6 +3903,8 @@ class OpportunityProduction:
                 "asset_type": (m.get("selected_asset") or {})
                     .get("asset_type"),
                 "static_fallback": bool(m.get("static_fallback")),
+                "mix_role": m.get("mix_role"),
+                "camera_motion": m.get("camera_motion"),
                 "scene_request_status": m.get(
                     "scene_request_status"),
                 "asset": {
@@ -3907,7 +3922,8 @@ class OpportunityProduction:
                 for m in materialized],
             "scene_requests": {k: _scene_req.get(k) for k in (
                 "status", "pending_count", "fulfilled_count",
-                "video_count", "static_fallback_count",
+                "video_count", "image_count", "mix_counts",
+                "static_fallback_count",
                 "static_fallback_used",
                 "request_json", "request_md")},
             "rhythm_gate": gate}
@@ -3921,7 +3937,8 @@ class OpportunityProduction:
         self._emit(
             f"cenas dinâmicas prontas: {len(materialized)} planos "
             f"únicos, corte 5-8s, gate de ritmo ok "
-            f"(video_scenes {gate.get('video_scenes', 0)}, "
+            f"(mix {gate.get('mix_counts')}, "
+            f"video_scenes {gate.get('video_scenes', 0)}, "
             f"static_scenes {gate.get('static_scenes', 0)}, "
             f"fotos {gate['photos']}/{gate['licensed']}, "
             f"gráficos {gate['graphics']})")
