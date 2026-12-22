@@ -90,20 +90,21 @@ def validate_scene_file(path: Path) -> Tuple[Optional[Dict[str, Any]],
         return None, f"{path.name} vazia/acima do teto"
     suffix = path.suffix.lower()
     if suffix == ".mp4":
-        head = path.read_bytes()[:64]
-        if b"ftyp" not in head:
+        with path.open("rb") as fh:
+            head = fh.read(64)
+        if head[4:8] != b"ftyp":
             return None, f"{path.name} nao e mp4 valido (sem ftyp)"
         return {"asset_type": "video", "width": None,
                 "height": None, "bytes": size}, None
     try:
         from PIL import Image
         with Image.open(path) as img:
-            img.verify()
-        with Image.open(path) as img:
             width, height = img.size
+            img.load()  # decode completo: JPEG truncado nao passa
     except Exception as exc:
         return None, f"{path.name} invalida: {type(exc).__name__}"
-    if width < 960 or height < 540 or not (1.6 <= width / height <= 1.9):
+    if width < 960 or height < 540 or width > 3840 or height > 2160 \
+            or not (1.6 <= width / height <= 1.9):
         return None, (f"{path.name} {width}x{height} fora do "
                       "contrato >=960x540 paisagem ~16:9")
     return {"asset_type": "image", "width": width,
@@ -119,7 +120,8 @@ def validate_music_file(path: Path) -> Tuple[Optional[Dict[str, Any]],
     size = path.stat().st_size
     if size <= 0 or size > MAX_MUSIC_BYTES:
         return None, f"{path.name} vazia/acima do teto"
-    head = path.read_bytes()[:16]
+    with path.open("rb") as fh:
+        head = fh.read(16)
     suffix = path.suffix.lower()
     if suffix == ".wav" and not head.startswith(b"RIFF"):
         return None, f"{path.name} nao e wav valido"
@@ -157,6 +159,8 @@ def write_scene_requests(production_dir: Path, *, title: str,
                 break
             if reason:
                 invalid = reason
+        if found:
+            invalid = None
         status = ("fulfilled_pipa_gemini_web" if found
                   else "pending_pipa")
         if found:
@@ -228,6 +232,7 @@ def write_music_request(production_dir: Path, *, title: str,
         info, reason = validate_music_file(production_dir / name)
         if info:
             found = {"path": str(production_dir / name), **info}
+            invalid = None
             break
         if reason:
             invalid = reason

@@ -2425,11 +2425,32 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     # nunca busca musica sem proveniencia; ausente + skip = sem
     # trilha declarado (piloto).
     _pipa_music = (job_data or {}).get("pipa_music_path")
-    if _pipa_music and os.path.exists(_pipa_music):
-        _skip_music = False
-        music_file = _pipa_music
+    if _pipa_music:
+        # Caminho explicito da Pipa: valida de novo no render
+        # (symlink/header/sufixo). Invalido/ausente NAO cai para
+        # musica buscada sem proveniencia nem fallback local.
+        _valid = False
+        try:
+            if not os.path.islink(_pipa_music) and \
+                    os.path.isfile(_pipa_music):
+                with open(_pipa_music, "rb") as _fh:
+                    _head = _fh.read(16)
+                _suf = str(_pipa_music).lower()
+                _valid = ((_suf.endswith(".mp3") and
+                           (_head.startswith(b"ID3") or
+                            _head[:1] == b"\xff")) or
+                          (_suf.endswith(".wav") and
+                           _head.startswith(b"RIFF")))
+        except OSError:
+            _valid = False
+        if _valid:
+            _skip_music = False
+            music_file = _pipa_music
+        else:
+            _pipa_music = None
+            _skip_music = True
+            music_file = None
     else:
-        _pipa_music = None
         music_file = None if _skip_music else fetch_background_music(music_mood)
     has_music = music_file and os.path.exists(music_file)
     bg_music_fallback = get_resource_path("channel_setup/assets/audio/background_suspense.mp3")

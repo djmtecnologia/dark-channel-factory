@@ -3752,6 +3752,12 @@ class OpportunityProduction:
                         _still, str(m["on_screen_text"])))
                     _path, _sha = _hook, _sha256_file(_hook)
                     m["hook_overlay_burned"] = True
+                else:
+                    # Sem still p/ queimar texto: nao herda flag
+                    # do asset licenciado substituido.
+                    m["hook_overlay_burned"] = False
+            elif str(m.get("beat") or "") == "hook":
+                m["hook_overlay_burned"] = False
             m["local_asset_path"] = str(_path)
             m["downloaded_sha256"] = _sha
             m["asset_origin"] = SCENE_PROVENANCE

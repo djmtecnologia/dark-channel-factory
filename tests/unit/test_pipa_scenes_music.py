@@ -106,3 +106,36 @@ def test_rhythm_gate_pipa_motion_stills_not_photos():
     assert gate["ok"], gate["reasons"]
     assert gate["photos"] == 0
     assert gate["hook_motion_stills"] == 11
+
+
+def test_scene_truncated_and_oversize_rejected(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    good = scenes / scene_filename("hook", 1)
+    Image.new("RGB", (1280, 720), (10, 20, 30)).save(good)
+    data = good.read_bytes()
+    good.write_bytes(data[:len(data) // 3])
+    info, reason = validate_scene_file(good)
+    assert info is None and reason
+    big = scenes / scene_filename("way_1", 2)
+    Image.new("RGB", (5120, 2880)).save(big)
+    info, reason = validate_scene_file(big)
+    assert info is None and reason
+    fake = scenes / scene_filename("way_2", 3, ".mp4")
+    fake.write_bytes(b"xxftypmp42" + b"\x00" * 64)
+    info, reason = validate_scene_file(fake)
+    assert info is None and reason
+
+
+def test_invalid_mp4_does_not_shadow_valid_jpg(tmp_path):
+    scenes = tmp_path / "pipa-scenes"
+    scenes.mkdir()
+    (scenes / scene_filename("hook", 1, ".mp4")).write_bytes(
+        b"not a video at all........")
+    Image.new("RGB", (1280, 720)).save(
+        scenes / scene_filename("hook", 1))
+    out = write_scene_requests(
+        tmp_path, title="T", theme="cost", shots=_shots()[:1],
+        intents={})
+    assert out["fulfilled_count"] == 1
+    assert out["requests"][0]["invalid_reason"] is None
