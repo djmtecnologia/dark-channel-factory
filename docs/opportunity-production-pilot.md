@@ -255,3 +255,18 @@ Gemini/ChatGPT web; Pipa gera no Chrome dele):
   volume baixo e master loudnorm I=-14 TP=-1.5, proveniencia
   `pipa_gemini_web_music`. Ausente: sem trilha, declarado no
   relatorio (`pending_pipa_no_music`).
+
+
+## Cenas em vídeo + trilha audível (2026-12-22)
+
+Pedido de cena é **vídeo cinematográfico** (Veo no Gemini web,
+mp4 5-8s, movimento de câmera e ação contínua; prompt em
+`scene-requests.json` v2, esperado `pipa-scenes/scene-<beat>-<n>.mp4`).
+JPG estático é só `static_fallback` declarado: não satisfaz o
+pedido, status segue `pending_pipa`, e só é usado se o asset
+licenciado não for vídeo. Gate/relatório contam
+`video_scenes` vs `static_scenes`. Render de mp4: loop + trim
+por plano, scale/crop 1920x1080, fps=30 (sem congelar).
+Trilha Pipa: mix audível volume 0.28 (-11.1 dB), ducking
+sidechain suave (threshold 0.06, ratio 3), master loudnorm
+I=-14 TP=-1.5; volume registrado no relatório (`music.mix`).

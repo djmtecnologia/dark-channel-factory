@@ -2496,8 +2496,17 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # master fecha em loudnorm I=-14 TP=-1.5 (true-peak).
         music_idx = num_uniq_videos + 1
         filter_complex += "[voice]asplit=2[voice_mix][voice_key];"
-        filter_complex += f"[{music_idx}:a]volume=0.10,aloop=loop=-1:size=2e+09[bgm_raw];"
-        filter_complex += "[bgm_raw][voice_key]sidechaincompress=threshold=0.03:ratio=8:attack=20:release=300[bgm];"
+        # Audivel (Derik 2026-12-22): 0.10+ratio8 sumia sob a
+        # narracao. Ganho 0.28 (-11.1dB), ducking suave ratio 3;
+        # master loudnorm I=-14 TP=-1.5 protege o true-peak.
+        _mix = (job_data or {}).get("music_mix") or {}
+        try:
+            _vol = float(_mix.get("volume", 0.28))
+        except (TypeError, ValueError):
+            _vol = 0.28
+        _vol = min(0.45, max(0.12, _vol))
+        filter_complex += f"[{music_idx}:a]volume={_vol:.2f},aloop=loop=-1:size=2e+09[bgm_raw];"
+        filter_complex += "[bgm_raw][voice_key]sidechaincompress=threshold=0.06:ratio=3:attack=50:release=500[bgm];"
         filter_complex += "[voice_mix][bgm]amix=inputs=2:duration=first:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a_final]"
     elif has_music:
         music_idx = num_uniq_videos + 1

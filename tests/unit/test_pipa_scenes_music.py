@@ -35,16 +35,21 @@ def test_scene_requests_pending_and_prompt(tmp_path):
                       .read_text(encoding="utf-8"))
     assert data["provenance"] == SCENE_PROVENANCE
     prompt = data["requests"][0]["prompt"]
-    assert "Ultra realistic" in prompt and "NO text" in prompt
+    assert "Create a VIDEO, not an image" in prompt
+    assert "camera movement" in prompt and "8 seconds" in prompt
+    assert "NO text" in prompt
+    assert data["contract"] == "scene-requests/v2"
+    assert data["requests"][0]["media_type"] == "video"
+    assert data["requests"][0]["expected_path"].endswith(".mp4")
     assert "NO logo" in prompt and "token" not in prompt
     assert (tmp_path / "scene-requests.md").is_file()
-    assert data["requests"][0]["expected_path"].endswith(
-        "pipa-scenes/scene-hook-1.jpg") or \
-        data["requests"][0]["expected_path"].endswith(
-            "pipa-scenes\\scene-hook-1.jpg")
+    assert "scene-hook-1.mp4" in data["requests"][0]["expected_path"]
+    assert "scene-hook-1.jpg" in \
+        data["requests"][0]["expected_path_static_fallback"]
 
 
-def test_scene_fulfilled_image_and_mp4(tmp_path):
+def test_scene_jpg_is_static_fallback_not_fulfilled(tmp_path):
+    # Derik 2026-12-22: jpg estatico NAO cumpre pedido de video.
     scenes = tmp_path / "pipa-scenes"
     scenes.mkdir()
     Image.new("RGB", (1280, 720), (20, 40, 60)).save(
@@ -54,9 +59,15 @@ def test_scene_fulfilled_image_and_mp4(tmp_path):
     out = write_scene_requests(
         tmp_path, title="T", theme="cost", shots=_shots(),
         intents={})
-    assert out["fulfilled_count"] == 2
-    assert out["fulfilled"][1]["asset_type"] == "image"
+    assert out["status"] == "pending_pipa"
+    assert out["fulfilled_count"] == 1 and out["video_count"] == 1
+    assert out["pending_count"] == 1
+    assert out["static_fallback_count"] == 1
+    assert out["static_fallback"][1]["asset_type"] == "image"
     assert out["fulfilled"][2]["asset_type"] == "video"
+    req = {r["index"]: r for r in out["requests"]}
+    assert req[1]["status"] == "pending_pipa"
+    assert req[1]["static_fallback"]["static_fallback"] is True
 
 
 def test_scene_invalid_rejected(tmp_path):
@@ -78,6 +89,8 @@ def test_music_request_pending_and_fulfilled(tmp_path):
     assert out["status"] == "pending_pipa"
     assert out["provenance"] == MUSIC_PROVENANCE
     assert "no vocals" in out["prompt"]
+    assert out["mix"]["volume"] >= 0.25
+    assert out["mix"]["sidechain_ratio"] <= 3
     (tmp_path / "trilha-gerada.mp3").write_bytes(b"ID3" + b"\x00" * 128)
     out2 = write_music_request(tmp_path, title="T", theme="cost")
     assert out2["status"] == "fulfilled_pipa_gemini_web"
@@ -88,9 +101,10 @@ def test_music_request_pending_and_fulfilled(tmp_path):
     assert info is None and reason
 
 
-def test_rhythm_gate_pipa_motion_stills_not_photos():
+def test_rhythm_gate_counts_video_vs_static():
     shots = []
     for i in range(1, 12):
+        is_video = i > 1
         shots.append({
             "index": i, "beat": "way_1" if i > 3 else "hook",
             "kind": "licensed", "duration_seconds": 2.3 if i <= 3 else 6.0,
@@ -101,11 +115,12 @@ def test_rhythm_gate_pipa_motion_stills_not_photos():
             "selected_asset": {
                 "source": SCENE_PROVENANCE,
                 "source_asset_id": f"pipa-{i}",
-                "asset_type": "image"}})
+                "asset_type": "video" if is_video else "image"}})
     gate = rhythm_gate(shots)
-    assert gate["ok"], gate["reasons"]
-    assert gate["photos"] == 0
-    assert gate["hook_motion_stills"] == 11
+    assert gate["video_scenes"] == 10
+    assert gate["static_scenes"] == 1
+    # jpg Pipa sem hook-overlay conta foto (sem isencao Ken Burns)
+    assert gate["photos"] == 1
 
 
 def test_scene_truncated_and_oversize_rejected(tmp_path):
@@ -127,7 +142,7 @@ def test_scene_truncated_and_oversize_rejected(tmp_path):
     assert info is None and reason
 
 
-def test_invalid_mp4_does_not_shadow_valid_jpg(tmp_path):
+def test_invalid_mp4_jpg_static_fallback_pending(tmp_path):
     scenes = tmp_path / "pipa-scenes"
     scenes.mkdir()
     (scenes / scene_filename("hook", 1, ".mp4")).write_bytes(
@@ -137,5 +152,6 @@ def test_invalid_mp4_does_not_shadow_valid_jpg(tmp_path):
     out = write_scene_requests(
         tmp_path, title="T", theme="cost", shots=_shots()[:1],
         intents={})
-    assert out["fulfilled_count"] == 1
-    assert out["requests"][0]["invalid_reason"] is None
+    assert out["fulfilled_count"] == 0
+    assert out["pending_count"] == 1
+    assert out["static_fallback_count"] == 1
