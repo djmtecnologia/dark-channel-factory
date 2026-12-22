@@ -321,3 +321,51 @@ def test_mix_long_video_veo_cap_and_hook_stills_not_static_run():
     assert gate2["actual_mix_counts"].get(
         "generated_video", 0) == 0
     assert gate2["mix_counts"]["generated_video"] == 2
+
+
+def test_rhythm_gate_resultado_prova_mix_hook_overlay_not_photo():
+    # Fixture do resultado-prova60 2026-12-22 (blocked fotos
+    # 6/10, sequencia 5, hook_motion_stills 0): 5 stills do hook
+    # com overlay (asset original video convertido p/ still,
+    # motion sobrescrito pelo mix), 1 grafico, 4 videos e 1
+    # imagem licenciada intercalada. Veo pendente nao reprova.
+    shots = []
+    motions = ["dolly_in", "ken_burns_pan_left",
+               "ken_burns_zoom_out", "ken_burns_pan_right",
+               "ken_burns_zoom_in"]
+    for i in range(1, 12):
+        pipa = i in (1, 2)
+        shots.append({
+            "index": i, "beat": "hook" if i <= 5 else "way_1",
+            "kind": "graphic" if i == 6 else "licensed",
+            "duration_seconds": 2.3 if i <= 3 else 5.7,
+            "start_seconds": (i - 1) * 2.3 if i <= 3
+            else 6.9 + (i - 4) * 5.7,
+            "motion": motions[i - 1] if i <= 5 else "cut",
+            "camera_motion": motions[i - 1] if i <= 5 else "cut",
+            "hook_overlay_burned": i <= 5,
+            "mix_role": ("generated_video" if i in (1, 7) else
+                         "generated_image" if i == 2 else
+                         "graphic" if i == 6 else "licensed"),
+            "scene_request_status": ("pending_pipa"
+                                     if i in (1, 7) else None),
+            "provenance": SCENE_PROVENANCE if pipa else None,
+            "downloaded_sha256": f"s{i}",
+            "selected_asset": {
+                "source": SCENE_PROVENANCE if pipa else "pexels",
+                "source_asset_id": f"a{i}",
+                "asset_type": "image" if i <= 5 or i == 9
+                else "video"}})
+    gate = rhythm_gate(shots)
+    assert gate["ok"], gate["reasons"]
+    assert gate["hook_motion_stills"] == 5
+    assert gate["photos"] == 1 and gate["static_scenes"] == 1
+    assert gate["video_scenes"] == 4
+    assert gate["max_static_run"] == 1
+    assert gate["actual_mix_counts"]["hook_motion_still"] == 5
+    assert gate["actual_mix_counts"]["licensed_image"] == 1
+    # sem overlay, os mesmos stills do hook voltam a contar foto
+    bare = [dict(sh, hook_overlay_burned=False) for sh in shots]
+    gate2 = rhythm_gate(bare)
+    assert not gate2["ok"]
+    assert gate2["hook_motion_stills"] == 0

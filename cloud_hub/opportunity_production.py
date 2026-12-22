@@ -3268,6 +3268,11 @@ class OpportunityProduction:
                     "motion": x.get("motion"),
                     "hook_overlay_burned": bool(
                         x.get("hook_overlay_burned")),
+                    "mix_role": x.get("mix_role"),
+                    "camera_motion": x.get("camera_motion"),
+                    "scene_request_status": x.get(
+                        "scene_request_status"),
+                    "provenance": x.get("provenance"),
                     "visual_theme": x.get("visual_theme"),
                     "theme_relaxed": bool(x.get("theme_relaxed")),
                     "relevance_fallback_graphic": bool(
@@ -3721,7 +3726,12 @@ class OpportunityProduction:
             _role = _mix_plan.get(int(m.get("index") or 0), {})
             m["mix_role"] = _role.get("mix_role", "licensed")
             m["camera_motion"] = _role.get("camera_motion", "cut")
-            if m["mix_role"] == "licensed" and \
+            if m.get("hook_overlay_burned"):
+                # Still do hook: motion real de render e Ken
+                # Burns forte; mix nao sobrescreve (quebrava a
+                # isencao do gate: fotos 6/10 na prova mix).
+                m["motion"] = "ken_burns_strong"
+            elif m["mix_role"] == "licensed" and \
                     (m.get("selected_asset") or {}).get(
                         "asset_type") == "image":
                 m["motion"] = m["camera_motion"]
@@ -3777,6 +3787,8 @@ class OpportunityProduction:
             m["motion"] = (m.get("camera_motion")
                            if _found["asset_type"] == "image"
                            else m.get("motion"))
+            if m.get("hook_overlay_burned"):
+                m["motion"] = "ken_burns_strong"
             m["selected_asset"] = {
                 "source": SCENE_PROVENANCE,
                 "source_asset_id": (
@@ -3833,6 +3845,8 @@ class OpportunityProduction:
             m["asset_origin"] = SCENE_PROVENANCE
             m["provenance"] = SCENE_PROVENANCE
             m["motion"] = m.get("camera_motion") or "ken_burns_zoom_in"
+            if m.get("hook_overlay_burned"):
+                m["motion"] = "ken_burns_strong"
             m["static_fallback"] = True
             m["selected_asset"] = {
                 "source": SCENE_PROVENANCE,
@@ -3938,7 +3952,7 @@ class OpportunityProduction:
                 "gate de ritmo reprovou antes do render: "
                 + "; ".join(gate["reasons"])
                 + " — diagnostico por plano no --output-file",
-                diagnostic={**_diagnostic(selected, missing),
+                diagnostic={**_diagnostic(materialized, missing),
                             "rhythm_gate": gate})
         self._emit(
             f"cenas dinâmicas prontas: {len(materialized)} planos "

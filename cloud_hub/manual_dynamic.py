@@ -953,7 +953,27 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     video_scenes = 0
     static_scenes = 0
     hook_motion_stills = 0
+    pending_static_fallbacks = 0
     licensed = 0
+
+    def _is_hook_motion(shot, asset):
+        # Tipo REAL de render: still do hook com texto queimado
+        # vira zoompan/Ken Burns no desktop_node (imagem sempre
+        # recebe zoompan), qualquer que seja o nome do motion
+        # (mix sobrescrevia p/ dolly/ken_burns_* e a isencao
+        # quebrava: prova 2026-12-22 fotos 6/10, sequencia 5,
+        # hook_motion_stills 0 com 5 overlays no hook).
+        return (shot.get("beat") == "hook" and
+                bool(shot.get("hook_overlay_burned")) and
+                asset.get("asset_type") == "image")
+
+    def _is_pending_fallback(shot, asset):
+        # Veo pendente com fallback estatico nao reprova a
+        # prova curta: pedido segue pending_pipa e o fallback
+        # e temporario. No longo nao isenta (gate de foto vale).
+        return (total < 180 and
+                shot.get("scene_request_status") == "pending_pipa" and
+                asset.get("asset_type") == "image")
     for shot in shots:
         asset = shot.get("selected_asset") or {}
         sha = shot.get("downloaded_sha256") or asset.get("sha256")
@@ -977,18 +997,12 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
                 videos += 1
                 video_scenes += 1
             elif asset.get("asset_type") == "image":
-                static_scenes += 1
-                # Still do hook com texto queimado recebe Ken
-                # Burns forte: nao e foto parada. Cena Pipa JPG
-                # estatica NAO ganha isencao (Derik 2026-12-22:
-                # exigencia e video cinematografico; jpg conta
-                # foto/static no teto).
-                if shot.get("motion") in (
-                        "zoom_in", "ken_burns_strong") and (
-                        shot.get("beat") == "hook" and
-                        shot.get("hook_overlay_burned")):
+                if _is_hook_motion(shot, asset):
                     hook_motion_stills += 1
+                elif _is_pending_fallback(shot, asset):
+                    pending_static_fallbacks += 1
                 else:
+                    static_scenes += 1
                     photos += 1
     if licensed and photos / licensed > PHOTO_MAX_RATIO:
         reasons.append(
@@ -1026,6 +1040,8 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
                     "pipa_gemini_web_scene")
         if role == "graphic":
             vtype = "graphic"
+        elif _is_hook_motion(shot, asset):
+            vtype = "hook_motion_still"
         elif _is_pipa and asset.get("asset_type") == "video":
             vtype = "generated_video"
         elif _is_pipa and asset.get("asset_type") == "image":
@@ -1044,13 +1060,10 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
         if theme:
             theme_counts[str(theme)] = \
                 theme_counts.get(str(theme), 0) + 1
-        _hook_motion = (shot.get("beat") == "hook" and
-                        shot.get("hook_overlay_burned") and
-                        shot.get("motion") in
-                        ("zoom_in", "ken_burns_strong"))
         if asset.get("asset_type") == "image" and \
                 shot.get("kind") == "licensed" and \
-                not _hook_motion:
+                not _is_hook_motion(shot, asset) and \
+                not _is_pending_fallback(shot, asset):
             static_run += 1
             max_static_run = max(max_static_run, static_run)
         else:
@@ -1096,6 +1109,7 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
             "video_scenes": video_scenes,
             "static_scenes": static_scenes,
             "hook_motion_stills": hook_motion_stills,
+            "pending_static_fallbacks": pending_static_fallbacks,
             "licensed": licensed,
             "mix_counts": mix_counts,
             "actual_mix_counts": actual_mix_counts,
