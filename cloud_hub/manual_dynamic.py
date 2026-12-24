@@ -232,33 +232,142 @@ def _words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
 
-def _way_narration(index: int, way: Dict[str, Any]) -> str:
+# Loop de retenção (direção editorial 24/12): cada maneira termina
+# abrindo a próxima — o espectador fica porque a próxima resolve o
+# vazamento que esta deixou. Way 7 abre o checklist.
+RETENTION_LOOPS = {
+    1: "But a defined job still leaks money if your stack overlaps. "
+       "Way two fixes that.",
+    2: "A small stack still burns you if the real usage price is "
+       "hidden. Way three exposes it.",
+    3: "Knowing the price is not enough if you automate chaos. "
+       "Way four shows what to automate, with a real example.",
+    4: "Automation running is not automation controlled. Way five "
+       "caps the experiment before it becomes rent.",
+    5: "A capped test still needs a verdict number. Way six gives "
+       "you the cost-per-result formula.",
+    6: "The formula will accuse some subscriptions. Way seven is "
+       "the cancel decision, without guilt.",
+    7: "Now put all seven in order: the checklist turns this manual "
+       "into one sitting of work today.",
+}
+
+TODAY_ACTIONS = {
+    1: "Do this today: write that one sentence before opening any "
+       "pricing page.",
+    2: "Do this today: list every AI subscription and mark the "
+       "duplicates.",
+    3: "Do this today: open the billing page and write the renewal "
+       "price down.",
+    4: "Do this today: time the manual process once, start to finish.",
+    5: "Do this today: put the judgment date in your calendar.",
+    6: "Do this today: divide last month's full cost by finished "
+       "outputs.",
+    7: "Do this today: cancel the one tool absent from every result.",
+}
+
+
+MEASUREMENTS = {
+    1: "Measure it like this: if you cannot name the finished "
+       "output, the frequency, and who uses it, you are not ready "
+       "to price any tool yet. That one sentence protects every "
+       "later decision in this manual.",
+    2: "Measure it like this: count how many tools touched last "
+       "week's finished work. The ones with zero touches are not a "
+       "stack, they are rent. Keep the smallest set that ships.",
+    3: "Measure it like this: write the entry price, the renewal "
+       "price, and the usage ceiling in one line. If any of the "
+       "three is missing, the real price is still unknown.",
+    4: "Measure it like this: manual minutes per run, runs per "
+       "month, error rate before and after. Automation earns its "
+       "place only when those three numbers improve together.",
+    5: "Measure it like this: cap, judgment date, and one variable "
+       "changed at a time. Without those three written down, an "
+       "experiment is just a subscription with hope attached.",
+    6: "Measure it like this: cash costs plus your hours, divided "
+       "by outputs people actually used. Drafts, views, and "
+       "experiments do not count in the denominator.",
+    7: "Measure it like this: a tool that appears in zero finished "
+       "outputs for a full month gets cancelled first. You can "
+       "always resubscribe; you cannot recover silent renewals.",
+}
+
+
+def _affiliate_demo(product: str, qr_available: bool = True) -> str:
+    """Demonstração honesta do produto afiliado como UMA maneira.
+
+    Problema -> antes/depois -> como funciona -> para quem vale e
+    não vale -> custo comparado -> objeção -> CTA com disclosure.
+    Sem promessa de renda, sem número inventado como fato.
+    """
+    name = product or "the linked tool"
+    return (
+        f"Demonstration with {name}. Before: copying data between "
+        "apps by hand, weekly, errors included. After: a trigger "
+        "runs the steps and you only review the finished output. "
+        "How it works: connect the apps once, map the fields, keep "
+        "human approval. It is worth it if the task repeats weekly "
+        "and your manual hour costs more than the operations. "
+        "Skip it if the task is monthly or still changing weekly. "
+        "Cost compared: manual hours against a plan priced by "
+        "operations; check current official pricing yourself. "
+        "Objection: another subscription. Fair, so only add it if "
+        "it replaces hours or another tool. Link in the "
+        "description and pinned comment"
+        + (", QR code on screen. " if qr_available else ". ")
+        + "Disclosure: affiliate link, the channel may earn a "
+        "commission at no extra cost to you. ")
+
+
+def _way_narration(index: int, way: Dict[str, Any],
+                   affiliate_product: Optional[str] = None,
+                   qr_available: bool = True) -> str:
     steps = ". ".join(
         f"Step {n}: {step}" for n, step in enumerate(way["steps"], 1))
+    demo = ""
+    if index == 4 and affiliate_product is not None:
+        demo = _affiliate_demo(affiliate_product, qr_available)
+    elif index == 4:
+        demo = ("Demonstrate it on paper first: before, every step "
+                "lives in your head and changes each run; after, the "
+                "steps are written, timed, and repeatable by someone "
+                "else. Run it twice more exactly as written, note "
+                "where you hesitate, where data is missing, and "
+                "where a human decision is truly required. Those "
+                "three notes are the real specification: inputs, "
+                "exceptions, and approval points. Only a process "
+                "that survives that test deserves automation money "
+                "later, and by then you will know precisely which "
+                "boring middle to automate and which judgment to "
+                "keep human. ")
     return (
         f"Way number {index}: {way['title']}. {steps}. "
         f"Here is a concrete example: {way['example']}. "
         f"Now the cost side, because every way in this manual has a "
         f"price: {way['cost']}. "
         f"And the mistake to avoid here is {way['mistake']}. "
-        f"Do this way in order, write down what you spent in money "
-        f"and hours, and only move to the next way when this one is "
-        f"finished work, not a draft. That discipline is what turns "
-        f"a viral idea into a manual you can actually use this week, "
-        f"with your own numbers, your own prices, and no promise "
-        f"from anyone about what you will earn. "
-        f"Watch the practical demonstration in your own workflow: "
-        f"open the tool, run the steps on screen, save the "
-        f"finished output, and record the receipt before judging. "
-        f"Say the result of this way out loud in one plain "
-        f"sentence. If it needs hype to sound impressive, it is not "
-        f"finished yet. Finished means someone else could repeat "
-        f"your steps and check your cost line.")
+        + demo
+        + f"{MEASUREMENTS[index]} {TODAY_ACTIONS[index]} "
+        f"Write down what you spent in money and hours, and only "
+        f"move on when this way is finished work, not a draft. "
+        f"Say the result out loud in one plain sentence; if it "
+        f"needs hype to sound impressive, it is not finished yet. "
+        f"{RETENTION_LOOPS[index]}")
+
+
+def _clean_product(product: Optional[str]) -> str:
+    name = re.sub(r"[^\w .+&-]", " ", str(product or ""), flags=re.UNICODE)
+    name = " ".join(name.split())[:40].strip()
+    return name or "the linked tool"
 
 
 def build_manual_script(*, title: str, brief: Dict[str, Any],
                         affiliate_configured: bool,
-                        language_code: str = "en-US") -> Dict[str, Any]:
+                        language_code: str = "en-US",
+                        affiliate_product: Optional[str] = None,
+                        next_video_topic: Optional[str] = None,
+                        qr_available: bool = True
+                        ) -> Dict[str, Any]:
     """Roteiro manual determinístico (~570s estimados a 3,15 p/s)."""
     scenes: List[Dict[str, Any]] = []
     # Auditoria 2026-12-16: hook de ~41s atrasava a Way 1.
@@ -266,11 +375,11 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     # disclosure curto; Way 1 comeca ~20-25s.
     hook = (
         "Paying for AI tools every month and still finishing "
-        "nothing? Here are seven practical ways to make money "
-        "with AI without burning money on tools, in order, each "
-        "with steps, a concrete example, the real cost, and the "
-        "mistake to avoid. Example: one weekly report, one tool, "
-        "measured cost per finished result. Quick disclosure: "
+        "nothing? By the end of this video you will have seven "
+        "steps you can apply today, a cost-per-finished-result "
+        "formula, and a checklist to decide what to keep, cancel, "
+        "or automate. Each way has steps, a concrete example, the "
+        "real cost, and the mistake to avoid. Quick disclosure: "
         "AI-assisted production, no income promise, check every "
         "price yourself. Way one starts now.")
     scenes.append({"index": 1, "section": "hook", "way_number": None,
@@ -279,7 +388,12 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     for i, way in enumerate(WAYS, 1):
         scenes.append({
             "index": i + 1, "section": f"way_{i}", "way_number": i,
-            "narration": _way_narration(i, way),
+            "narration": _way_narration(
+                i, way,
+                affiliate_product=(
+                    _clean_product(affiliate_product)
+                    if affiliate_configured else None),
+                qr_available=qr_available),
             "on_screen_text": f"WAY {i}/7"})
     checklist_text = ". ".join(
         f"Check {n}: {item}" for n, item in enumerate(CHECKLIST, 1))
@@ -288,43 +402,61 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
         "narration": (
             "Now the checklist you can apply today, in order. "
             + checklist_text + ". "
-            "Run it before you buy, before you renew, and before you "
-            "copy anyone else's stack. The example numbers in this "
-            "manual are hypothetical arithmetic, not a result, not a "
-            "testimonial, and not a promise. Costs can be measured "
-            "this week; income depends on audience, offer, timing, "
-            "and work that has not happened yet. Measure again in a "
-            "normal week, publish the comparison to yourself, and "
-            "let the checklist, not the hype, decide the next "
-            "purchase. That is how a viral topic becomes something "
-            "that genuinely adds value to your life instead of "
+            "Run it before you buy, renew, or copy anyone else's "
+            "stack. Example numbers here are hypothetical "
+            "arithmetic, not a result or a promise. Costs can be "
+            "measured this week; income depends on audience, offer, "
+            "timing, and work not done yet. Let the checklist, not "
+            "the hype, decide the next purchase. That is how a "
+            "viral topic adds real value instead of becoming "
             "another subscription you forget to cancel."),
         "on_screen_text": "CHECKLIST - APPLY TODAY"})
+    next_topic = (" ".join(re.sub(
+        r"https?://\S+|<[^>]*>", " ",
+        str(next_video_topic or "")).split())[:80]
+                  or "the real monthly cost of an AI stack, measured "
+                     "line by line")
+    if re.search(r"guaranteed|get rich|secret trick|make money fast",
+                 next_topic, re.I):
+        next_topic = ("the real monthly cost of an AI stack, "
+                      "measured line by line")
     if affiliate_configured:
+        product = _clean_product(affiliate_product)
         cta = (
-            "One of the ways mentioned automation, so here is the "
-            "disclosure again: the tool link in the description is "
-            "an affiliate link, which means the channel may earn a "
-            "commission at no extra cost to you. Use it only if it "
-            "passes the checklist from this manual, and compare the "
-            "current price and limits yourself first. Tell me in the "
-            "comments which of the seven ways you will run first, "
-            "and bring your cost per finished result. In the next "
-            "video we repeat this measurement with tracked numbers, "
-            "including what gets cancelled. Subscribe so the "
-            "follow-up finds you before your next renewal date does.")
+            "Your move today: run the checklist, pick the one way "
+            "that attacks your biggest leak, and finish it this "
+            f"week. If way four is your leak, {product} is the "
+            "tool demonstrated in this video for that repeated "
+            "manual task, with human review kept in the loop. "
+            "The link is in the description and in the pinned "
+            "comment"
+            + (", with a QR code on screen" if qr_available else "")
+            + ". Disclosure: it is "
+            + "an affiliate link, the channel may earn a commission "
+            "at no extra cost to you. Compare the current price "
+            "and limits yourself, and only buy if it replaces "
+            "manual hours or another tool. Which of the seven ways "
+            "will you run first, and what is your cost per finished "
+            "result? Tell me in the comments. Next video on this "
+            f"channel: {next_topic}. Subscribe so it finds you "
+            "before your next renewal date does.")
     else:
         cta = (
             "There is no product link in this description, on "
             "purpose: the recommendation is the manual, not a "
-            "checkout page. Run the seven ways with your own numbers "
-            "first, and only then decide whether any tool deserves "
-            "your money. Tell me in the comments which way you will "
-            "run first, and bring your cost per finished result. In "
-            "the next video we repeat this measurement with tracked "
-            "numbers, including what gets cancelled. Subscribe so "
-            "the follow-up finds you before your next renewal date "
-            "does, and we will compare methods, not hype.")
+            "checkout page. Your move today: run the checklist, "
+            "pick the one way that attacks your biggest leak, and "
+            "finish it this week with your own numbers. Bring the "
+            "receipts, the hours, and the finished output, because "
+            "that comparison is the whole point of this channel, "
+            "and it is what separates a manual from another "
+            "opinion video. "
+            "Which of "
+            "the seven ways will you run first, and what is your "
+            "cost per finished result? Tell me in the comments. "
+            f"Next video on this channel: {next_topic}. Subscribe "
+            "so it finds you before your next renewal date does, "
+            "and we will compare methods, not hype.")
     scenes.append({"index": 10, "section": "cta_affiliate",
                    "way_number": None, "narration": cta,
                    "on_screen_text": "WHICH WAY FIRST?"})
@@ -332,12 +464,21 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
             "language": language_code, "title": title,
             "scenes": scenes,
             "disclosure": "AI-assisted production; no income promise; "
-                          "costs must be verified by the viewer."}
+                          "costs must be verified by the viewer.",
+            "editorial": {
+                "value_promise": "7 applicable steps + cost formula "
+                                 "+ checklist",
+                "affiliate_demo_way": 4 if affiliate_configured
+                else None,
+                "next_video_topic": next_topic}}
 
 
 def validate_manual_script(script: Any, *,
                            affiliate_configured: bool,
-                           guarantee_reason: Optional[Callable] = None
+                           guarantee_reason: Optional[Callable] = None,
+                           affiliate_product: Optional[str] = None,
+                           qr_available: bool = True,
+                           language_code: Optional[str] = None
                            ) -> List[str]:
     """Motivos de rejeição do roteiro manual (LLM ou template)."""
     reasons: List[str] = []
@@ -389,6 +530,89 @@ def validate_manual_script(script: Any, *,
             f"{hook_words / WORDS_PER_SECOND:.0f}s; Way 1 precisa "
             "começar até ~25s (auditoria 2026-12-16)")
     text = " ".join(full)
+    # Direção editorial 24/12: valor real + retenção + persuasão
+    # honesta. Marcadores editoriais são do roteiro em inglês;
+    # roteiro LLM localizado não é reprovado por não conter
+    # "today/next video" em inglês.
+    lang = str(language_code or script.get("language")
+               or "en")[:2].lower()
+    if lang == "en":
+        hook_text = str(scenes[0].get("narration") or "").lower() \
+            if scenes and isinstance(scenes[0], dict) else ""
+        if not re.search(r"by the end|you will have|checklist|formula",
+                         hook_text):
+            reasons.append("hook sem promessa de valor concreto "
+                           "(o que o espectador leva)")
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            section = str(scene.get("section") or "")
+            low = str(scene.get("narration") or "").lower()
+            if section.startswith("way_"):
+                if "today" not in low:
+                    reasons.append(
+                        f"{section}: sem ação aplicável hoje")
+                spelled = {2: "way two", 3: "way three",
+                           4: "way four", 5: "way five",
+                           6: "way six", 7: "way seven"}
+                n = int(section.split("_")[1]) \
+                    if section[-1].isdigit() else 0
+                nxt = ("checklist" if section == "way_7"
+                       else spelled.get(n + 1, ""))
+                if nxt and nxt not in low:
+                    reasons.append(f"{section}: sem loop de retenção "
+                                   "para a próxima maneira")
+        cta_text = str(scenes[-1].get("narration") or "").lower() \
+            if scenes and isinstance(scenes[-1], dict) else ""
+        if "next video" not in cta_text:
+            reasons.append("final sem próximo vídeo sugerido")
+        if "comment" not in cta_text or "?" not in cta_text:
+            reasons.append("final sem pergunta para comentários")
+        if affiliate_configured:
+            # Marcadores escopados: demo na way_4, CTA no final —
+            # "before/after" genérico em outra maneira não conta,
+            # e produto trocado (cache velho) não passa.
+            by_section = {
+                str(s.get("section") or ""):
+                str(s.get("narration") or "").lower()
+                for s in scenes if isinstance(s, dict)}
+            way4 = by_section.get("way_4", "")
+            for marker, label in (
+                    ("before", "antes da demonstração do produto"),
+                    ("after", "depois da demonstração do produto"),
+                    ("worth it", "para quem o produto vale"),
+                    ("skip it", "para quem o produto não vale")):
+                if marker not in way4:
+                    reasons.append(f"afiliado sem {label}")
+            for marker, label in (
+                    ("pinned comment", "CTA no comentário fixado"),
+                    ("description", "CTA com link na descrição")):
+                if marker not in cta_text and marker not in way4:
+                    reasons.append(f"afiliado sem {label}")
+            if qr_available and "qr code" not in cta_text \
+                    and "qr code" not in way4:
+                reasons.append("afiliado sem CTA com QR na tela")
+            if affiliate_product:
+                name = _clean_product(affiliate_product).lower()
+                if name not in way4 and name not in cta_text:
+                    reasons.append(
+                        "afiliado: produto configurado não é o "
+                        "demonstrado (cache/roteiro velho?)")
+    for pattern in (r"guaranteed (income|money|results|profit)",
+                    r"get rich", r"passive income guaranteed",
+                    r"you will (earn|make) \$",
+                    r"secret trick", r"make money fast"):
+        # Negação só absolve a ocorrência que ela nega — um
+        # "not guaranteed income" cedo não libera hype depois.
+        for m in re.finditer(pattern, text, re.I):
+            before = text[max(0, m.start() - 40):m.start()]
+            if not re.search(r"(?i)\b(no|not|never|without)\b"
+                             r"[^.]{0,30}$", before):
+                reasons.append("promessa proibida/hype no roteiro")
+                break
+        else:
+            continue
+        break
     if "checklist" not in text.lower():
         reasons.append("sem checklist final aplicável")
     if not re.search(r"(?i)\bAI\b|artificial intelligence", text):

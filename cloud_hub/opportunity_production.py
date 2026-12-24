@@ -793,9 +793,22 @@ class OllamaScriptProvider:
             f"seconds={s.get('duration_seconds')} "
             f"visual={_clean(s.get('visual_description'), 120)}"
             for s in scenes)
+        product = _clean(context.get("affiliate_product"), 40) \
+            or "the configured tool"
         affiliate_rule = (
-            "An affiliate product is configured: include a clear "
-            "affiliate/commission disclosure in the CTA scene."
+            f"An affiliate product is configured ({product}): "
+            "demonstrate it honestly inside way_4 as ONE natural "
+            "way (problem, before, after, how it works, who it is "
+            "worth it for, who should skip it, cost compared with "
+            "manual hours, the obvious objection), and close with "
+            "a clear CTA: link in the description and pinned "
+            "comment"
+            + (", QR code on screen" if context.get("qr_available")
+               else " (no QR code exists: never mention one)")
+            + ", affiliate/commission "
+            "disclosure at no extra cost. Persuade with the "
+            "demonstrated trade-off, never with hype or income "
+            "promises."
             if context.get("affiliate_configured") else
             "No affiliate product is configured: never mention a link "
             "below or in the description; CTA invites comments.")
@@ -814,7 +827,13 @@ class OllamaScriptProvider:
             "example, the cost side and the mistake to avoid; then "
             "an applicable checklist and the CTA. Content must add "
             "practical value to the viewer's life, transforming the "
-            "viral topic into a manual, never copying it.\n"
+            "viral topic into a manual, never copying it. Hook "
+            "promises concrete value by the end (steps, formula, "
+            "checklist). Each way ends with an action to do today "
+            "and a retention loop opening the next way (way seven "
+            "opens the checklist). Final scene: actionable recap, "
+            "a comment question, and the next video topic on this "
+            "channel (never invent a video URL).\n"
             "Rules: honest cost transparency; declare AI assistance; "
             "never promise guaranteed income/results; never invent "
             "numbers, results, testimonials or before/after proof; "
@@ -1470,14 +1489,17 @@ _DESCRIPTION_TEXTS = {
             "cta_affiliate": "Your move and disclosure",
             "development": "Step by step",
             "proof": "How to verify"},
-        "tool": "Tool mentioned: {product}",
+        "tool": "Tool demonstrated in Way 4: {product} — start "
+                "here if it replaces your manual hours or another "
+                "tool (check current pricing and limits first):",
         "affiliate": "Affiliate disclosure: the link above is an "
                      "affiliate link; the channel may earn a "
                      "commission at no extra cost to you. Compare "
                      "current pricing yourself before deciding.",
-        "pinned": "Tool mentioned (affiliate link — the channel may earn a commission at no extra cost to you; compare current pricing yourself before deciding): {url}",
-        "comment": "Which cost surprised you most? Tell me in the "
-                   "comments.",
+        "pinned": "Way 4 tool, demonstrated in the video: start here if it replaces your manual hours (affiliate link — the channel may earn a commission at no extra cost to you; compare current pricing yourself before deciding): {url} — Which of the 7 ways will you run first?",
+        "comment": "Which of the 7 ways will you run first, and "
+                   "what is your cost per finished result? Tell me "
+                   "in the comments.",
         "themes": {}},
     "de": {
         "intro": "{title}. Ein praktisches Handbuch zum Thema {label}: "
@@ -2573,6 +2595,13 @@ class OpportunityProduction:
             session.commit()
 
     # -- roteiro ----------------------------------------------------------
+    def _qr_available(self) -> bool:
+        if self._qr_writer is not None:
+            return True
+        import importlib.util
+        return bool(importlib.util.find_spec("qrcode")
+                    or importlib.util.find_spec("segno"))
+
     def _build_script(self, opp: Dict[str, Any], brief: Dict[str, Any],
                       scenes: List[Dict[str, Any]], title: str,
                       affiliate: Dict[str, Any], language_code: str,
@@ -2581,12 +2610,18 @@ class OpportunityProduction:
         manual_scenes = build_manual_script(
             title=title, brief=brief,
             affiliate_configured=bool(affiliate.get("url")),
-            language_code=language_code)["scenes"]
+            language_code=language_code,
+            affiliate_product=affiliate.get("product_name"),
+            next_video_topic=brief.get("next_video_topic"),
+            qr_available=self._qr_available())["scenes"]
         if cached and cached.get("format") == MANUAL_FORMAT and \
                 not validate_manual_script(
                     cached,
                     affiliate_configured=bool(affiliate.get("url")),
-                    guarantee_reason=_guarantee_reason):
+                    guarantee_reason=_guarantee_reason,
+                    affiliate_product=affiliate.get("product_name"),
+                    qr_available=self._qr_available(),
+                    language_code=language_code):
             return cached, {"source": cached.get("source"),
                             "llm_calls_used": 0, "cached": True}
         calls = 0
@@ -2607,6 +2642,8 @@ class OpportunityProduction:
                     "intent": opp.get("intent"),
                     "language_code": language_code,
                     "affiliate_configured": bool(affiliate.get("url")),
+                    "affiliate_product": affiliate.get("product_name"),
+                    "qr_available": self._qr_available(),
                     "scenes": manual_scenes}
                 while calls < self.pconfig.script_llm_max_calls:
                     if self._budget_exceeded():
@@ -2639,7 +2676,11 @@ class OpportunityProduction:
                     reasons = validate_manual_script(
                         candidate,
                         affiliate_configured=bool(affiliate.get("url")),
-                        guarantee_reason=_guarantee_reason)
+                        guarantee_reason=_guarantee_reason,
+                        affiliate_product=affiliate.get(
+                            "product_name"),
+                        qr_available=self._qr_available(),
+                        language_code=language_code)
                     if not reasons:
                         candidate.setdefault("source", "llm_local")
                         candidate["language"] = language_code
@@ -2659,11 +2700,17 @@ class OpportunityProduction:
         script = build_manual_script(
             title=title, brief=brief,
             affiliate_configured=bool(affiliate.get("url")),
-            language_code=language_code)
+            language_code=language_code,
+            affiliate_product=affiliate.get("product_name"),
+            next_video_topic=brief.get("next_video_topic"),
+            qr_available=self._qr_available())
         reasons = validate_manual_script(
             script,
             affiliate_configured=bool(affiliate.get("url")),
-            guarantee_reason=_guarantee_reason)
+            guarantee_reason=_guarantee_reason,
+            affiliate_product=affiliate.get("product_name"),
+            qr_available=self._qr_available(),
+            language_code=language_code)
         if reasons:  # template quebrado é bug, não parcial silencioso
             raise OpportunityBlocked(
                 "template de roteiro inválido: " + "; ".join(reasons))
@@ -4955,8 +5002,7 @@ class OpportunityProduction:
                        if str(language_code or "en")[:2].lower()
                        == "en" else None)
                       or texts["affiliate"]]
-        else:
-            lines += ["", texts["comment"]]
+        lines += ["", texts["comment"]]
         return "\n".join(lines)
 
     @staticmethod
