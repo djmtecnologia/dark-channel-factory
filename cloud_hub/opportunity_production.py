@@ -4998,11 +4998,7 @@ class OpportunityProduction:
                       texts["tool"].format(
                           product=affiliate.get("product_name")),
                       affiliate["url"],
-                      (affiliate.get("disclosure")
-                       if str(language_code or "en")[:2].lower()
-                       == "en" else None)
-                      or texts["affiliate"], "",
-                      texts["comment"]]
+                      texts["affiliate"]]
         else:
             lines += ["", texts["comment"]]
         return "\n".join(lines)
