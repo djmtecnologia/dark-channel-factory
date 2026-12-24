@@ -79,10 +79,10 @@ from cloud_hub.manual_dynamic import (
     PHOTO_MAX_RATIO, WAYS,
     build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
-    candidate_relevance, contact_sheet_vetting,
+    candidate_rank_score, candidate_relevance, contact_sheet_vetting,
     beat_visual_intent, graphic_fallback_budget, manual_title,
     proof_slice, valid_vetting_evidence,
-    audit_manual_script, graphic_subtitle, render_graphic_card,
+    audit_manual_script, graphic_subtitle, hook_overlay_allowed, render_graphic_card,
     render_graphic_overlay, render_hook_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
@@ -162,7 +162,7 @@ def vetting_picks(candidates, beat, allowed, limit=6):
             and allowed(str(c.get("preview_url")))]
     return sorted(
         pool,
-        key=lambda c: -candidate_relevance(c, shot))[:limit]
+        key=lambda c: -candidate_rank_score(c, shot))[:limit]
 THUMBNAIL_MAX_IMAGE_BYTES = 15 * 1024 * 1024
 THUMBNAIL_MAX_PIXELS = 3840 * 2160
 _MODEL_SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/"
@@ -1863,9 +1863,13 @@ class OpportunityProduction:
                     "affiliate_pending": False,
                     "category": fit.get("category"),
                     "product_name": fit.get("product_name"),
+                    "disclosure": fit.get("disclosure"),
+                    "invalid_reason": None,
                     "country": fit.get("country"), "url": fit.get("url")}
         return {"status": "affiliate_pending", "affiliate_pending": True,
                 "category": fit.get("category"), "product_name": None,
+                "disclosure": None,
+                "invalid_reason": fit.get("invalid_reason"),
                 "country": None, "url": None}
 
     def _production_dir(self, opp: Dict[str, Any]) -> Path:
@@ -3677,8 +3681,7 @@ class OpportunityProduction:
                     origin = "download_url"
                 asset = {**asset, "sha256": asset.get("sha256")
                          or sha}
-            if str(shot.get("beat") or "") == "hook" and \
-                    shot.get("on_screen_text"):
+            if hook_overlay_allowed(shot):
                 still = self._thumbnail_still(str(path))
                 if still is not None:
                     hook_path = dyn_dir / \
@@ -3759,8 +3762,7 @@ class OpportunityProduction:
                     f"plano {m.get('index')}: cena Pipa identica "
                     f"ao plano {_pipa_shas[_sha]} (dedup SHA256)")
             _pipa_shas[_sha] = m.get("index")
-            if str(m.get("beat") or "") == "hook" and \
-                    m.get("on_screen_text") and \
+            if hook_overlay_allowed(m) and \
                     _found["asset_type"] == "image":
                 _still = self._thumbnail_still(str(_path))
                 if _still is not None:
@@ -3827,7 +3829,7 @@ class OpportunityProduction:
             # STOP WASTING/7 WAYS e o gate isenta foto sem texto.
             if str(m.get("beat") or "") == "hook":
                 m["hook_overlay_burned"] = False
-                if m.get("on_screen_text"):
+                if hook_overlay_allowed(m):
                     _still = self._thumbnail_still(str(_path))
                     if _still is not None:
                         _hook = dyn_dir / (
@@ -4949,7 +4951,8 @@ class OpportunityProduction:
                       texts["tool"].format(
                           product=affiliate.get("product_name")),
                       affiliate["url"],
-                      texts["affiliate"]]
+                      affiliate.get("disclosure")
+                      or texts["affiliate"]]
         else:
             lines += ["", texts["comment"]]
         return "\n".join(lines)
