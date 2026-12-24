@@ -293,7 +293,7 @@ MEASUREMENTS = {
 }
 
 
-def _affiliate_demo(product: str) -> str:
+def _affiliate_demo(product: str, qr_available: bool = True) -> str:
     """Demonstração honesta do produto afiliado como UMA maneira.
 
     Problema -> antes/depois -> como funciona -> para quem vale e
@@ -313,18 +313,20 @@ def _affiliate_demo(product: str) -> str:
         "operations; check current official pricing yourself. "
         "Objection: another subscription. Fair, so only add it if "
         "it replaces hours or another tool. Link in the "
-        "description and pinned comment, QR code on screen. "
-        "Disclosure: affiliate link, the channel may earn a "
+        "description and pinned comment"
+        + (", QR code on screen. " if qr_available else ". ")
+        + "Disclosure: affiliate link, the channel may earn a "
         "commission at no extra cost to you. ")
 
 
 def _way_narration(index: int, way: Dict[str, Any],
-                   affiliate_product: Optional[str] = None) -> str:
+                   affiliate_product: Optional[str] = None,
+                   qr_available: bool = True) -> str:
     steps = ". ".join(
         f"Step {n}: {step}" for n, step in enumerate(way["steps"], 1))
     demo = ""
     if index == 4 and affiliate_product is not None:
-        demo = _affiliate_demo(affiliate_product)
+        demo = _affiliate_demo(affiliate_product, qr_available)
     elif index == 4:
         demo = ("Demonstrate it on paper first: before, every step "
                 "lives in your head and changes each run; after, the "
@@ -354,7 +356,7 @@ def _way_narration(index: int, way: Dict[str, Any],
 
 
 def _clean_product(product: Optional[str]) -> str:
-    name = re.sub(r"[^A-Za-z0-9 .+&-]", " ", str(product or ""))
+    name = re.sub(r"[^\w .+&-]", " ", str(product or ""), flags=re.UNICODE)
     name = " ".join(name.split())[:40].strip()
     return name or "the linked tool"
 
@@ -363,7 +365,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                         affiliate_configured: bool,
                         language_code: str = "en-US",
                         affiliate_product: Optional[str] = None,
-                        next_video_topic: Optional[str] = None
+                        next_video_topic: Optional[str] = None,
+                        qr_available: bool = True
                         ) -> Dict[str, Any]:
     """Roteiro manual determinístico (~570s estimados a 3,15 p/s)."""
     scenes: List[Dict[str, Any]] = []
@@ -389,7 +392,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                 i, way,
                 affiliate_product=(
                     _clean_product(affiliate_product)
-                    if affiliate_configured else None)),
+                    if affiliate_configured else None),
+                qr_available=qr_available),
             "on_screen_text": f"WAY {i}/7"})
     checklist_text = ". ".join(
         f"Check {n}: {item}" for n, item in enumerate(CHECKLIST, 1))
@@ -412,17 +416,23 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
         str(next_video_topic or "")).split())[:80]
                   or "the real monthly cost of an AI stack, measured "
                      "line by line")
+    if re.search(r"guaranteed|get rich|secret trick|make money fast",
+                 next_topic, re.I):
+        next_topic = ("the real monthly cost of an AI stack, "
+                      "measured line by line")
     if affiliate_configured:
         product = _clean_product(affiliate_product)
         cta = (
             "Your move today: run the checklist, pick the one way "
             "that attacks your biggest leak, and finish it this "
             f"week. If way four is your leak, {product} is the "
-            "automation tool demonstrated in this video: it turns "
-            "the repeated manual task into a flow you only review. "
+            "tool demonstrated in this video for that repeated "
+            "manual task, with human review kept in the loop. "
             "The link is in the description and in the pinned "
-            "comment, with a QR code on screen. Disclosure: it is "
-            "an affiliate link, the channel may earn a commission "
+            "comment"
+            + (", with a QR code on screen" if qr_available else "")
+            + ". Disclosure: it is "
+            + "an affiliate link, the channel may earn a commission "
             "at no extra cost to you. Compare the current price "
             "and limits yourself, and only buy if it replaces "
             "manual hours or another tool. Which of the seven ways "
@@ -465,7 +475,10 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
 
 def validate_manual_script(script: Any, *,
                            affiliate_configured: bool,
-                           guarantee_reason: Optional[Callable] = None
+                           guarantee_reason: Optional[Callable] = None,
+                           affiliate_product: Optional[str] = None,
+                           qr_available: bool = True,
+                           language_code: Optional[str] = None
                            ) -> List[str]:
     """Motivos de rejeição do roteiro manual (LLM ou template)."""
     reasons: List[str] = []
@@ -518,57 +531,88 @@ def validate_manual_script(script: Any, *,
             "começar até ~25s (auditoria 2026-12-16)")
     text = " ".join(full)
     # Direção editorial 24/12: valor real + retenção + persuasão
-    # honesta. Roteiro (LLM ou template) sem isso não passa.
-    hook_text = str(scenes[0].get("narration") or "").lower() \
-        if scenes and isinstance(scenes[0], dict) else ""
-    if not re.search(r"by the end|you will have|checklist|formula",
-                     hook_text):
-        reasons.append("hook sem promessa de valor concreto "
-                       "(o que o espectador leva)")
-    for scene in scenes:
-        if not isinstance(scene, dict):
-            continue
-        section = str(scene.get("section") or "")
-        low = str(scene.get("narration") or "").lower()
-        if section.startswith("way_"):
-            if "today" not in low:
-                reasons.append(f"{section}: sem ação aplicável hoje")
-            spelled = {2: "way two", 3: "way three", 4: "way four",
-                       5: "way five", 6: "way six", 7: "way seven"}
-            n = int(section.split("_")[1]) if section[-1].isdigit() \
-                else 0
-            nxt = ("checklist" if section == "way_7"
-                   else spelled.get(n + 1, ""))
-            if nxt and nxt not in low:
-                reasons.append(f"{section}: sem loop de retenção "
-                               "para a próxima maneira")
-    cta_text = str(scenes[-1].get("narration") or "").lower() \
-        if scenes and isinstance(scenes[-1], dict) else ""
-    if "next video" not in cta_text:
-        reasons.append("final sem próximo vídeo sugerido")
-    if "comment" not in cta_text or "?" not in cta_text:
-        reasons.append("final sem pergunta para comentários")
-    if affiliate_configured:
-        low_all = text.lower()
-        for marker, label in (
-                ("before", "antes da demonstração do produto"),
-                ("after", "depois da demonstração do produto"),
-                ("worth it", "para quem o produto vale"),
-                ("skip it", "para quem o produto não vale"),
-                ("pinned comment", "CTA no comentário fixado"),
-                ("qr code", "CTA com QR na tela"),
-                ("description", "CTA com link na descrição")):
-            if marker not in low_all:
-                reasons.append(f"afiliado sem {label}")
+    # honesta. Marcadores editoriais são do roteiro em inglês;
+    # roteiro LLM localizado não é reprovado por não conter
+    # "today/next video" em inglês.
+    lang = str(language_code or script.get("language")
+               or "en")[:2].lower()
+    if lang == "en":
+        hook_text = str(scenes[0].get("narration") or "").lower() \
+            if scenes and isinstance(scenes[0], dict) else ""
+        if not re.search(r"by the end|you will have|checklist|formula",
+                         hook_text):
+            reasons.append("hook sem promessa de valor concreto "
+                           "(o que o espectador leva)")
+        for scene in scenes:
+            if not isinstance(scene, dict):
+                continue
+            section = str(scene.get("section") or "")
+            low = str(scene.get("narration") or "").lower()
+            if section.startswith("way_"):
+                if "today" not in low:
+                    reasons.append(
+                        f"{section}: sem ação aplicável hoje")
+                spelled = {2: "way two", 3: "way three",
+                           4: "way four", 5: "way five",
+                           6: "way six", 7: "way seven"}
+                n = int(section.split("_")[1]) \
+                    if section[-1].isdigit() else 0
+                nxt = ("checklist" if section == "way_7"
+                       else spelled.get(n + 1, ""))
+                if nxt and nxt not in low:
+                    reasons.append(f"{section}: sem loop de retenção "
+                                   "para a próxima maneira")
+        cta_text = str(scenes[-1].get("narration") or "").lower() \
+            if scenes and isinstance(scenes[-1], dict) else ""
+        if "next video" not in cta_text:
+            reasons.append("final sem próximo vídeo sugerido")
+        if "comment" not in cta_text or "?" not in cta_text:
+            reasons.append("final sem pergunta para comentários")
+        if affiliate_configured:
+            # Marcadores escopados: demo na way_4, CTA no final —
+            # "before/after" genérico em outra maneira não conta,
+            # e produto trocado (cache velho) não passa.
+            by_section = {
+                str(s.get("section") or ""):
+                str(s.get("narration") or "").lower()
+                for s in scenes if isinstance(s, dict)}
+            way4 = by_section.get("way_4", "")
+            for marker, label in (
+                    ("before", "antes da demonstração do produto"),
+                    ("after", "depois da demonstração do produto"),
+                    ("worth it", "para quem o produto vale"),
+                    ("skip it", "para quem o produto não vale")):
+                if marker not in way4:
+                    reasons.append(f"afiliado sem {label}")
+            for marker, label in (
+                    ("pinned comment", "CTA no comentário fixado"),
+                    ("description", "CTA com link na descrição")):
+                if marker not in cta_text and marker not in way4:
+                    reasons.append(f"afiliado sem {label}")
+            if qr_available and "qr code" not in cta_text \
+                    and "qr code" not in way4:
+                reasons.append("afiliado sem CTA com QR na tela")
+            if affiliate_product:
+                name = _clean_product(affiliate_product).lower()
+                if name not in way4 and name not in cta_text:
+                    reasons.append(
+                        "afiliado: produto configurado não é o "
+                        "demonstrado (cache/roteiro velho?)")
     for pattern in (r"guaranteed (income|money|results|profit)",
                     r"get rich", r"passive income guaranteed",
                     r"you will (earn|make) \$",
                     r"secret trick", r"make money fast"):
-        if re.search(pattern, text, re.I) and not re.search(
-                r"(?i)\b(no|not|never|without)\b[^.]{0,30}" + pattern,
-                text):
-            reasons.append("promessa proibida/hype no roteiro")
-            break
+        # Negação só absolve a ocorrência que ela nega — um
+        # "not guaranteed income" cedo não libera hype depois.
+        for m in re.finditer(pattern, text, re.I):
+            before = text[max(0, m.start() - 40):m.start()]
+            if not re.search(r"(?i)\b(no|not|never|without)\b"
+                             r"[^.]{0,30}$", before):
+                reasons.append("promessa proibida/hype no roteiro")
+                break
+        else:
+            continue
+        break
     if "checklist" not in text.lower():
         reasons.append("sem checklist final aplicável")
     if not re.search(r"(?i)\bAI\b|artificial intelligence", text):

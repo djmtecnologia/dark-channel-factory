@@ -76,3 +76,38 @@ def test_validador_reprova_sem_valor_cta_e_com_hype():
                              "Someday:")
     assert any("próximo vídeo" in r for r in validate_manual_script(
         sem_next, affiliate_configured=True))
+
+
+def test_review55_hype_negation_scoped_and_product_stale():
+    hype = _script()
+    hype["scenes"][2]["narration"] += (
+        " This is not guaranteed income. Later: guaranteed "
+        "income for everyone.")
+    assert any("promessa proibida" in r for r in
+               validate_manual_script(hype, affiliate_configured=True))
+    ok = _script()
+    ok["scenes"][2]["narration"] += " This is not guaranteed income."
+    assert validate_manual_script(
+        ok, affiliate_configured=True,
+        affiliate_product="Make") == []
+    # cache com produto velho nao passa p/ produto novo
+    assert any("produto configurado" in r for r in
+               validate_manual_script(
+                   _script(), affiliate_configured=True,
+                   affiliate_product="OtherTool"))
+
+
+def test_review55_qr_only_when_available_and_unicode_product():
+    no_qr = build_manual_script(
+        title="7 Ways", brief={}, affiliate_configured=True,
+        affiliate_product="Müller Tool", qr_available=False)
+    text = " ".join(s["narration"] for s in no_qr["scenes"])
+    assert "QR code" not in text and "Müller" in text
+    assert validate_manual_script(
+        no_qr, affiliate_configured=True,
+        affiliate_product="Müller Tool", qr_available=False) == []
+    topic = build_manual_script(
+        title="7 Ways", brief={}, affiliate_configured=True,
+        affiliate_product="Make",
+        next_video_topic="guaranteed income secrets")
+    assert "guaranteed" not in topic["scenes"][-1]["narration"]

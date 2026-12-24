@@ -802,7 +802,10 @@ class OllamaScriptProvider:
             "worth it for, who should skip it, cost compared with "
             "manual hours, the obvious objection), and close with "
             "a clear CTA: link in the description and pinned "
-            "comment, QR code on screen, affiliate/commission "
+            "comment"
+            + (", QR code on screen" if context.get("qr_available")
+               else " (no QR code exists: never mention one)")
+            + ", affiliate/commission "
             "disclosure at no extra cost. Persuade with the "
             "demonstrated trade-off, never with hype or income "
             "promises."
@@ -1486,10 +1489,9 @@ _DESCRIPTION_TEXTS = {
             "cta_affiliate": "Your move and disclosure",
             "development": "Step by step",
             "proof": "How to verify"},
-        "tool": "Tool demonstrated in Way 4: {product} — turn the "
-                "repeated manual task into a flow you only review. "
-                "Start here if that trade replaces your manual "
-                "hours (check current pricing and limits first):",
+        "tool": "Tool demonstrated in Way 4: {product} — start "
+                "here if it replaces your manual hours or another "
+                "tool (check current pricing and limits first):",
         "affiliate": "Affiliate disclosure: the link above is an "
                      "affiliate link; the channel may earn a "
                      "commission at no extra cost to you. Compare "
@@ -2589,6 +2591,13 @@ class OpportunityProduction:
             session.commit()
 
     # -- roteiro ----------------------------------------------------------
+    def _qr_available(self) -> bool:
+        if self._qr_writer is not None:
+            return True
+        import importlib.util
+        return bool(importlib.util.find_spec("qrcode")
+                    or importlib.util.find_spec("segno"))
+
     def _build_script(self, opp: Dict[str, Any], brief: Dict[str, Any],
                       scenes: List[Dict[str, Any]], title: str,
                       affiliate: Dict[str, Any], language_code: str,
@@ -2599,12 +2608,16 @@ class OpportunityProduction:
             affiliate_configured=bool(affiliate.get("url")),
             language_code=language_code,
             affiliate_product=affiliate.get("product_name"),
-            next_video_topic=brief.get("next_video_topic"))["scenes"]
+            next_video_topic=brief.get("next_video_topic"),
+            qr_available=self._qr_available())["scenes"]
         if cached and cached.get("format") == MANUAL_FORMAT and \
                 not validate_manual_script(
                     cached,
                     affiliate_configured=bool(affiliate.get("url")),
-                    guarantee_reason=_guarantee_reason):
+                    guarantee_reason=_guarantee_reason,
+                    affiliate_product=affiliate.get("product_name"),
+                    qr_available=self._qr_available(),
+                    language_code=language_code):
             return cached, {"source": cached.get("source"),
                             "llm_calls_used": 0, "cached": True}
         calls = 0
@@ -2626,6 +2639,7 @@ class OpportunityProduction:
                     "language_code": language_code,
                     "affiliate_configured": bool(affiliate.get("url")),
                     "affiliate_product": affiliate.get("product_name"),
+                    "qr_available": self._qr_available(),
                     "scenes": manual_scenes}
                 while calls < self.pconfig.script_llm_max_calls:
                     if self._budget_exceeded():
@@ -2658,7 +2672,11 @@ class OpportunityProduction:
                     reasons = validate_manual_script(
                         candidate,
                         affiliate_configured=bool(affiliate.get("url")),
-                        guarantee_reason=_guarantee_reason)
+                        guarantee_reason=_guarantee_reason,
+                        affiliate_product=affiliate.get(
+                            "product_name"),
+                        qr_available=self._qr_available(),
+                        language_code=language_code)
                     if not reasons:
                         candidate.setdefault("source", "llm_local")
                         candidate["language"] = language_code
@@ -2680,11 +2698,15 @@ class OpportunityProduction:
             affiliate_configured=bool(affiliate.get("url")),
             language_code=language_code,
             affiliate_product=affiliate.get("product_name"),
-            next_video_topic=brief.get("next_video_topic"))
+            next_video_topic=brief.get("next_video_topic"),
+            qr_available=self._qr_available())
         reasons = validate_manual_script(
             script,
             affiliate_configured=bool(affiliate.get("url")),
-            guarantee_reason=_guarantee_reason)
+            guarantee_reason=_guarantee_reason,
+            affiliate_product=affiliate.get("product_name"),
+            qr_available=self._qr_available(),
+            language_code=language_code)
         if reasons:  # template quebrado é bug, não parcial silencioso
             raise OpportunityBlocked(
                 "template de roteiro inválido: " + "; ".join(reasons))
