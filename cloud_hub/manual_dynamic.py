@@ -50,7 +50,10 @@ MIN_RELEVANCE_SCORE = 1.0
 GRAPHIC_MAX_RATIO = 0.25
 # Faixa WAY no topo (x0,y0,x1,y1) em 1920x1080: fora da zona da
 # legenda inferior, sem sobrepor o texto queimado.
-OVERLAY_BAND = (360, 56, 1560, 292)
+# Lower-third discreto dentro da area visivel do Ken Burns
+# (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
+# legenda (y>=820): faixa no topo saia do quadro no zoom.
+OVERLAY_BAND = (480, 648, 1440, 784)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -952,10 +955,36 @@ def grayscale_penalty(candidate: Dict[str, Any]) -> float:
                       for ph in _GRAYSCALE_PHRASES) else 0.0
 
 
+_CLOSEUP_TOKENS = {"hands", "hand", "keyboard", "typing", "fingers",
+                   "closeup"}
+_PERSON_TOKENS = {"person", "man", "woman", "dashboard", "result",
+                  "results", "presenting", "meeting"}
+
+
+def closeup_penalty(candidate: Dict[str, Any]) -> float:
+    """Penaliza close-up maos/teclado/cartao repetido (prova 24/12).
+
+    So ranking: continua elegivel se unica opcao relevante."""
+    meta = _tokens(candidate.get("tags_text")) | _tokens(
+        str(candidate.get("page_url") or "").replace("-", " ")) | \
+        _tokens(candidate.get("title"))
+    # Pessoa/dashboard/resultado e o visual desejado: maos no
+    # teclado com esse contexto nao e close-up repetido.
+    if meta & _PERSON_TOKENS:
+        return -2.0
+    penalty = 0.0
+    if meta & _CLOSEUP_TOKENS:
+        penalty += 5.0
+    if {"credit", "card"} <= meta or "card" in meta and \
+            meta & {"hand", "hands", "holding"}:
+        penalty += 3.0
+    return penalty
+
+
 def candidate_rank_score(candidate: Dict[str, Any],
                          shot: Dict[str, Any]) -> float:
     return candidate_relevance(candidate, shot) - \
-        grayscale_penalty(candidate)
+        grayscale_penalty(candidate) - closeup_penalty(candidate)
 
 
 def hook_overlay_allowed(shot: Dict[str, Any]) -> bool:
@@ -983,6 +1012,8 @@ _THEME_TOKENS = (
                       "subscription", "pricing", "charges"}),
     ("screen_demo", {"dashboard", "automation", "workflow",
                      "builder", "demonstration", "software"}),
+    ("hands_closeup", {"hands", "hand", "keyboard", "typing",
+                       "fingers", "closeup"}),
     ("spreadsheet_data", {"spreadsheet", "chart", "numbers",
                           "analysis", "report", "data"}),
     ("money_cash", {"money", "cash", "dollar", "banknotes",
@@ -990,7 +1021,7 @@ _THEME_TOKENS = (
     ("planning_board", {"whiteboard", "checklist", "calendar",
                         "sticky", "deadline", "planning"}),
 )
-THEME_CAPS = {"notebook_writing": 3, "money_cash": 4,
+THEME_CAPS = {"hands_closeup": 3, "notebook_writing": 3, "money_cash": 4,
               "invoice_cost": 8, "spreadsheet_data": 8,
               "screen_demo": 12, "planning_board": 8,
               "workspace_generic": 8}
@@ -1471,8 +1502,8 @@ def select_shot_candidates(
                     theme_counts.get(_theme, 0)
                     >= THEME_CAPS.get(_theme, 8)
                     or (_theme == last_theme and _theme in (
-                        "notebook_writing", "money_cash",
-                        "workspace_generic"))
+                        "hands_closeup", "notebook_writing",
+                        "money_cash", "workspace_generic"))
                     or (_subtheme and _subtheme == last_subtheme)):
                 continue
             key = (f"{candidate.get('source')}:"
@@ -1618,7 +1649,8 @@ def contact_sheet_vetting(
     diagnostics: List[Dict[str, Any]] = []
     not_vetted_beats: List[str] = []
     vetted_beats = 0
-    for beat, candidates in candidates_by_beat.items():
+    _beat_items = list(candidates_by_beat.items())
+    for _beat_idx, (beat, candidates) in enumerate(_beat_items):
         if calls >= max_calls:
             errors.append(f"teto de vetagem atingido antes de {beat}")
             for rest in candidates_by_beat:
@@ -1631,7 +1663,35 @@ def contact_sheet_vetting(
             continue
         calls += 1
         try:
-            result = vision_provider(beat, candidates)
+            try:
+                result = vision_provider(beat, candidates)
+            except Exception as first_exc:
+                # Retry unico transitório (conexao/timeout: Ollama
+                # fora do ar na prova 24/12) dentro do teto de
+                # chamadas; nunca aprova sem evidencia.
+                kind = str(getattr(first_exc, "kind", "") or
+                           type(first_exc).__name__).lower()
+                diag0 = getattr(first_exc, "diagnostic", None)
+                if isinstance(diag0, dict):
+                    kind = str(diag0.get("kind") or kind).lower()
+                _remaining = sum(
+                    1 for _b, _c in _beat_items[_beat_idx + 1:] if _c)
+                if kind not in ("connection", "timeout",
+                                "connectionerror", "timeouterror",
+                                "readtimeout", "connecttimeout") \
+                        or calls + 1 + _remaining > max_calls:
+                    raise
+                # 1a tentativa tambem consumiu HTTP: contabilizar.
+                if isinstance(diag0, dict) and \
+                        diag0.get("http_calls") is not None:
+                    http_calls += int(diag0["http_calls"])
+                else:
+                    http_calls += 1
+                calls += 1
+                if progress is not None:
+                    progress(f"vetagem {beat}: {kind} transitório, "
+                             "retry 1x dentro do teto")
+                result = vision_provider(beat, candidates)
         except Exception as exc:
             # P0.21: nunca "(RuntimeError)" generico — causa,
             # etapa/HTTP/modelo/duracao vao p/ o relatorio e a
@@ -1645,10 +1705,18 @@ def contact_sheet_vetting(
                 http_calls += int(diag["http_calls"])
             else:
                 http_calls += 1
-            diagnostics.append({"beat": str(beat), "status": "NOT_VETTED",
-                                **(diag if isinstance(diag, dict)
-                                   else {"kind": type(exc).__name__,
-                                         "detail": detail[:300]})})
+            entry = {"beat": str(beat), "status": "NOT_VETTED",
+                     **(diag if isinstance(diag, dict)
+                        else {"kind": type(exc).__name__,
+                              "detail": detail[:300]})}
+            if str(entry.get("kind") or "").lower() in (
+                    "connection", "timeout"):
+                entry["next_step"] = (
+                    "Ollama indisponivel: abra o Ollama, aqueca com "
+                    "'ollama run llava ok' e teste isolado com "
+                    "'python -m cloud_hub.vision_vetting --help'; "
+                    "depois rerode a prova. Longo segue bloqueado.")
+            diagnostics.append(entry)
             not_vetted_beats.append(str(beat))
             continue
         ids = result.get("approved_ids") if isinstance(result, dict) \
@@ -1833,9 +1901,9 @@ def render_graphic_overlay(base_image, text: str,
     # faixa na borda esquerda era cortada ("Y 1/7", prova 23/12).
     _bx0, _by0, _bx1, _by1 = OVERLAY_BAND
     draw.rounded_rectangle([_bx0, _by0, _bx1, _by1], radius=28,
-                           fill=(10, 14, 28, 225),
+                           fill=(10, 14, 28, 205),
                            outline=(245, 197, 66, 255), width=6)
-    draw.rectangle([_bx0, _by0, _bx0 + 28, _by1],
+    draw.rectangle([_bx0, _by0, _bx0 + 16, _by1],
                    fill=(245, 197, 66, 255))
 
     def font(size: int):
@@ -1850,7 +1918,7 @@ def render_graphic_overlay(base_image, text: str,
     # Auto-fit dentro da faixa com margem segura: fonte fixa
     # estourava a direita do card (WAY 1/7 pos-#41).
     band_x0, band_y0, band_x1, band_y1 = OVERLAY_BAND
-    text_x = band_x0 + 76
+    text_x = band_x0 + 48
     max_w = band_x1 - text_x - 36
 
     def fit(value, start, min_size=24):
@@ -1863,14 +1931,14 @@ def render_graphic_overlay(base_image, text: str,
         return font(min_size), min_size
 
     main = (text or "7 WAYS")[:40].upper()
-    main_font, main_size = fit(main, 92)
-    draw.text((text_x, band_y0 + 34), main,
+    main_font, main_size = fit(main, 54)
+    draw.text((text_x, band_y0 + 18), main,
               fill=(255, 255, 255, 255), font=main_font,
               stroke_width=3, stroke_fill=(0, 0, 0, 255))
     if subtitle:
         sub = subtitle[:64].upper()
-        sub_font, _ = fit(sub, 40)
-        draw.text((text_x + 4, band_y1 - 66), sub,
+        sub_font, _ = fit(sub, 28)
+        draw.text((text_x + 4, band_y1 - 42), sub,
                   fill=(245, 197, 66, 255), font=sub_font)
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
