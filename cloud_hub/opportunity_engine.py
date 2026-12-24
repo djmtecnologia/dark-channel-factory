@@ -1188,8 +1188,8 @@ def opportunity_score(*, line: str, reference_score: Optional[float],
 
 
 
-_AFFILIATE_ALIASES = ("product", "product_name", "name", "url",
-                      "link", "disclosure", "category")
+_AFFILIATE_FLAT_KEYS = ("product", "product_name", "name", "url",
+                        "link")
 
 
 def _normalize_affiliate_config(parsed: Dict[str, Any]):
@@ -1197,7 +1197,7 @@ def _normalize_affiliate_config(parsed: Dict[str, Any]):
 
     Plano vira {"*": entry} (vale p/ qualquer país-alvo). Retorna
     (dict, motivo) — motivo preenchido se nada aproveitável."""
-    if any(k in parsed for k in _AFFILIATE_ALIASES):
+    if any(k in parsed for k in _AFFILIATE_FLAT_KEYS):
         return {"*": dict(parsed)}, ""
     out = {str(k).upper(): v for k, v in parsed.items()
            if isinstance(v, dict)}
@@ -1227,7 +1227,11 @@ def affiliate_fit_for(theme: str, target_countries: Sequence[str],
                          or entry.get("name"), 120)
         url = str(entry.get("url") or entry.get("link")
                   or "").strip()
-        disclosure = _clean(entry.get("disclosure"), 300)
+        # Disclosure vai p/ descricao: sem URL embutida (link
+        # oficial ja vai na linha propria; evita segundo destino).
+        disclosure = _clean(re.sub(
+            r"https?://\S+|www\.\S+", " ", str(
+                entry.get("disclosure") or "")), 300)
         parsed = urlparse(url)
         try:
             _port = parsed.port

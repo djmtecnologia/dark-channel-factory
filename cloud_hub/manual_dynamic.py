@@ -723,7 +723,9 @@ def grayscale_penalty(candidate: Dict[str, Any]) -> float:
     meta = " ".join(str(candidate.get(k) or "") for k in
                     ("tags_text", "page_url", "title")).lower()
     meta = re.sub(r"[-_/]+", " ", meta)
-    return 6.0 if any(ph in meta for ph in _GRAYSCALE_PHRASES) else 0.0
+    # Fronteira de palavra: "black whiteboard" nao e P&B.
+    return 6.0 if any(re.search(r"\b" + re.escape(ph) + r"\b", meta)
+                      for ph in _GRAYSCALE_PHRASES) else 0.0
 
 
 def candidate_rank_score(candidate: Dict[str, Any],

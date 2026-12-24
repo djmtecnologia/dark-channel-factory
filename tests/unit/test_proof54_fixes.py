@@ -121,3 +121,26 @@ def test_grayscale_penalized_but_not_vetoed():
         [shot], {"way_1": [bw]})
     assert not missing
     assert selected[0]["selected_asset"]["source_asset_id"] == "2"
+
+
+def test_review54_whiteboard_not_grayscale_and_mixed_config(monkeypatch):
+    assert grayscale_penalty(
+        {"tags_text": "black whiteboard planning"}) == 0.0
+    assert grayscale_penalty(
+        {"tags_text": "black-and-white photo"}) > 0
+    # category solta + entradas por pais nao vira config plana.
+    monkeypatch.setenv("OPP_AFFILIATE_JSON", json.dumps(
+        {"category": "x",
+         "US": {"product": "A", "url": "https://a.example/"}}))
+    fit = affiliate_fit_for("general", ["US"], OpportunityConfig())
+    assert fit["status"] == "product_configured"
+    # disclosure sem segundo destino embutido.
+    monkeypatch.setenv("OPP_AFFILIATE_JSON", json.dumps(
+        {"product": "A", "url": "https://a.example/",
+         "disclosure": "Affiliate link https://evil.example/"}))
+    fit = affiliate_fit_for("general", ["US"], OpportunityConfig())
+    assert "evil" not in (fit["disclosure"] or "")
+    desc = OpportunityProduction._description(
+        "T", {}, [], {"url": fit["url"], "product_name": "A",
+                      "disclosure": "English disclosure"}, "de")
+    assert "English disclosure" not in desc
