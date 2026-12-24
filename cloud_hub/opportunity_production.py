@@ -4999,7 +4999,8 @@ class OpportunityProduction:
                           product=affiliate.get("product_name")),
                       affiliate["url"],
                       (affiliate.get("disclosure")
-                       if lang == "en" else None)
+                       if str(language_code or "en")[:2].lower()
+                       == "en" else None)
                       or texts["affiliate"], "",
                       texts["comment"]]
         else:

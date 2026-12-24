@@ -574,9 +574,13 @@ class OpportunityConfig:
         "OPP_PACKAGE_DIR", "opportunities"))
     # Afiliado configurável por país: JSON em OPP_AFFILIATE_JSON, ex.
     # {"US": {"category": "...", "product_name": "...", "url": "https://..."}}
-    # Sem produto configurado, só categoria sugerida pendente.
+    # ou plano p/ todos os países:
+    # {"product": "...", "url": "https://...", "disclosure": "..."}
+    # (aliases product/product_name/name, url/link). Sem produto
+    # configurado, só categoria sugerida pendente.
     affiliate_by_country: Dict[str, Dict[str, Any]] = field(
         default_factory=dict)
+    affiliate_config_error: str = ""
     retention_days: int = RETENTION_DAYS
     lock_wait_seconds: float = 180.0
 
@@ -636,14 +640,20 @@ class OpportunityConfig:
             if raw:
                 try:
                     parsed = json.loads(raw)
-                    if isinstance(parsed, dict):
-                        self.affiliate_by_country = {
-                            str(k).upper(): v for k, v in parsed.items()
-                            if isinstance(v, dict)}
                 except ValueError:
+                    parsed = None
+                    self.affiliate_config_error = (
+                        "OPP_AFFILIATE_JSON nao e JSON valido")
                     logger.warning("[OPP] OPP_AFFILIATE_JSON inválido; "
                                    "ignorado (categoria pendente)")
-                    self.affiliate_by_country = {}
+                if isinstance(parsed, dict):
+                    self.affiliate_by_country, _err = \
+                        _normalize_affiliate_config(parsed)
+                    if _err:
+                        self.affiliate_config_error = _err
+                elif parsed is not None:
+                    self.affiliate_config_error = (
+                        "OPP_AFFILIATE_JSON deve ser um objeto JSON")
 
     def public_dict(self) -> Dict[str, Any]:
         data = asdict(self)
@@ -1177,18 +1187,51 @@ def opportunity_score(*, line: str, reference_score: Optional[float],
             if weak_evidence else None}
 
 
+
+_AFFILIATE_FLAT_KEYS = ("product", "product_name", "name", "url",
+                        "link")
+
+
+def _normalize_affiliate_config(parsed: Dict[str, Any]):
+    """Aceita {"US": {...}} ou plano {"product":..., "url":...}.
+
+    Plano vira {"*": entry} (vale p/ qualquer país-alvo). Retorna
+    (dict, motivo) — motivo preenchido se nada aproveitável."""
+    if any(k in parsed for k in _AFFILIATE_FLAT_KEYS):
+        return {"*": dict(parsed)}, ""
+    out = {str(k).upper(): v for k, v in parsed.items()
+           if isinstance(v, dict)}
+    if not out:
+        return {}, ("OPP_AFFILIATE_JSON sem entrada valida: use "
+                    '{"product": "...", "url": "https://..."} ou '
+                    '{"US": {"product_name": "...", "url": "..."}}')
+    return out, ""
+
+
 def affiliate_fit_for(theme: str, target_countries: Sequence[str],
                       config: OpportunityConfig) -> Dict[str, Any]:
     """Encaixe de afiliado: produto só se configurado; senão categoria
     sugerida pendente — nunca link/preço/comissão inventados."""
     category = THEME_AFFILIATE_CATEGORY.get(
         theme, THEME_AFFILIATE_CATEGORY["general"])
-    for country in target_countries:
-        entry = config.affiliate_by_country.get(str(country).upper())
+    invalid_reason = getattr(config, "affiliate_config_error", "") or ""
+    entries = [(str(c).upper(),
+                config.affiliate_by_country.get(str(c).upper()))
+               for c in target_countries]
+    entries.append(("*", config.affiliate_by_country.get("*")))
+    for country, entry in entries:
         if not entry:
             continue
-        product = _clean(entry.get("product_name"), 120)
-        url = str(entry.get("url") or "").strip()
+        product = _clean(entry.get("product_name")
+                         or entry.get("product")
+                         or entry.get("name"), 120)
+        url = str(entry.get("url") or entry.get("link")
+                  or "").strip()
+        # Disclosure vai p/ descricao: sem URL embutida (link
+        # oficial ja vai na linha propria; evita segundo destino).
+        disclosure = _clean(re.sub(
+            r"https?://\S+|www\.\S+", " ", str(
+                entry.get("disclosure") or "")), 300)
         parsed = urlparse(url)
         try:
             _port = parsed.port
@@ -1197,24 +1240,38 @@ def affiliate_fit_for(theme: str, target_countries: Sequence[str],
         # URL de afiliado vai p/ descrição/comentário/QR: sem
         # whitespace/controle (injeção de linhas), sem credencial,
         # porta válida e tamanho saneado.
-        if product and parsed.scheme == "https" and parsed.hostname \
-                and not parsed.username and not parsed.password \
-                and _port in (None, 443) and len(url) <= 500 \
-                and not any(ch.isspace() or ord(ch) < 32
-                            for ch in url):
+        reasons = []
+        if not product:
+            reasons.append("produto ausente (product/product_name/name)")
+        if parsed.scheme != "https" or not parsed.hostname:
+            reasons.append("url/link deve ser https com host")
+        if parsed.username or parsed.password:
+            reasons.append("url com credencial recusada")
+        if _port not in (None, 443):
+            reasons.append("porta da url recusada")
+        if len(url) > 500 or any(ch.isspace() or ord(ch) < 32
+                                 for ch in url):
+            reasons.append("url longa demais ou com whitespace")
+        if not reasons:
             return {"status": "product_configured", "fit_score": 10.0,
                     "category": _clean(entry.get("category"), 120)
                     or category,
                     "product_name": product, "url": url,
-                    "country": str(country).upper(),
+                    "disclosure": disclosure or None,
+                    "country": country if country != "*" else (
+                        str(target_countries[0]).upper()
+                        if target_countries else None),
+                    "invalid_reason": None,
                     "note": "produto/link configurados pelo operador; "
                             "preço/comissão não são afirmados aqui"}
+        invalid_reason = "; ".join(reasons)
         if entry.get("category"):
             category = _clean(entry.get("category"), 120) or category
     return {"status": "category_pending_product",
             "fit_score": 6.0 if theme != "general" else 4.0,
             "category": category, "product_name": None, "url": None,
-            "country": None,
+            "disclosure": None, "country": None,
+            "invalid_reason": invalid_reason or None,
             "note": "categoria sugerida; produto de afiliado pendente de "
                     "definição por país (nenhum link inventado)"}
 
