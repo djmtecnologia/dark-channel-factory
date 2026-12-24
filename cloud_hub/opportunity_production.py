@@ -5002,8 +5002,7 @@ class OpportunityProduction:
                        if str(language_code or "en")[:2].lower()
                        == "en" else None)
                       or texts["affiliate"]]
-        else:
-            lines += ["", texts["comment"]]
+        lines += ["", texts["comment"]]
         return "\n".join(lines)
 
     @staticmethod
