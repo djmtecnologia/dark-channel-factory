@@ -50,7 +50,10 @@ MIN_RELEVANCE_SCORE = 1.0
 GRAPHIC_MAX_RATIO = 0.25
 # Faixa WAY no topo (x0,y0,x1,y1) em 1920x1080: fora da zona da
 # legenda inferior, sem sobrepor o texto queimado.
-OVERLAY_BAND = (480, 72, 1440, 208)  # discreto, margem segura Ken Burns
+# Lower-third discreto dentro da area visivel do Ken Burns
+# (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
+# legenda (y>=820): faixa no topo saia do quadro no zoom.
+OVERLAY_BAND = (480, 648, 1440, 784)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -953,7 +956,7 @@ def grayscale_penalty(candidate: Dict[str, Any]) -> float:
 
 
 _CLOSEUP_TOKENS = {"hands", "hand", "keyboard", "typing", "fingers",
-                   "closeup", "close"}
+                   "closeup"}
 _PERSON_TOKENS = {"person", "man", "woman", "dashboard", "result",
                   "results", "presenting", "meeting"}
 
@@ -965,14 +968,16 @@ def closeup_penalty(candidate: Dict[str, Any]) -> float:
     meta = _tokens(candidate.get("tags_text")) | _tokens(
         str(candidate.get("page_url") or "").replace("-", " ")) | \
         _tokens(candidate.get("title"))
+    # Pessoa/dashboard/resultado e o visual desejado: maos no
+    # teclado com esse contexto nao e close-up repetido.
+    if meta & _PERSON_TOKENS:
+        return -2.0
     penalty = 0.0
     if meta & _CLOSEUP_TOKENS:
         penalty += 5.0
     if {"credit", "card"} <= meta or "card" in meta and \
             meta & {"hand", "hands", "holding"}:
         penalty += 3.0
-    if meta & _PERSON_TOKENS:
-        penalty -= 2.0
     return penalty
 
 
@@ -1000,8 +1005,6 @@ def hook_overlay_allowed(shot: Dict[str, Any]) -> bool:
 # categoria; demonstracao de tela/ferramenta tem prioridade nas
 # queries e o teto forca variedade quando ha alternativa relevante.
 _THEME_TOKENS = (
-    ("hands_closeup", {"hands", "hand", "keyboard", "typing",
-                       "fingers", "closeup"}),
     ("notebook_writing", {"notebook", "writing", "pen", "diary",
                           "journal", "handwriting"}),
     ("invoice_cost", {"invoice", "bill", "billing", "receipt",
@@ -1009,6 +1012,8 @@ _THEME_TOKENS = (
                       "subscription", "pricing", "charges"}),
     ("screen_demo", {"dashboard", "automation", "workflow",
                      "builder", "demonstration", "software"}),
+    ("hands_closeup", {"hands", "hand", "keyboard", "typing",
+                       "fingers", "closeup"}),
     ("spreadsheet_data", {"spreadsheet", "chart", "numbers",
                           "analysis", "report", "data"}),
     ("money_cash", {"money", "cash", "dollar", "banknotes",
@@ -1644,7 +1649,8 @@ def contact_sheet_vetting(
     diagnostics: List[Dict[str, Any]] = []
     not_vetted_beats: List[str] = []
     vetted_beats = 0
-    for beat, candidates in candidates_by_beat.items():
+    _beat_items = list(candidates_by_beat.items())
+    for _beat_idx, (beat, candidates) in enumerate(_beat_items):
         if calls >= max_calls:
             errors.append(f"teto de vetagem atingido antes de {beat}")
             for rest in candidates_by_beat:
@@ -1668,11 +1674,19 @@ def contact_sheet_vetting(
                 diag0 = getattr(first_exc, "diagnostic", None)
                 if isinstance(diag0, dict):
                     kind = str(diag0.get("kind") or kind).lower()
+                _remaining = sum(
+                    1 for _b, _c in _beat_items[_beat_idx + 1:] if _c)
                 if kind not in ("connection", "timeout",
                                 "connectionerror", "timeouterror",
                                 "readtimeout", "connecttimeout") \
-                        or calls >= max_calls:
+                        or calls + 1 + _remaining > max_calls:
                     raise
+                # 1a tentativa tambem consumiu HTTP: contabilizar.
+                if isinstance(diag0, dict) and \
+                        diag0.get("http_calls") is not None:
+                    http_calls += int(diag0["http_calls"])
+                else:
+                    http_calls += 1
                 calls += 1
                 if progress is not None:
                     progress(f"vetagem {beat}: {kind} transitório, "

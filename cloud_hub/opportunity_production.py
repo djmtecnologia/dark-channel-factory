@@ -4923,6 +4923,7 @@ class OpportunityProduction:
         path = production_dir / "affiliate_qr.png"
         if path.is_symlink():
             return {"status": "qr_pending", "path": None,
+                    "install_command": None,
                     "note": "destino do QR é symlink; QR recusado"}
         writer = self._qr_writer
         if writer is None:
