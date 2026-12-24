@@ -2942,7 +2942,8 @@ class OpportunityProduction:
         # folha enxuta com os 6 mais relevantes; falha continua
         # NOT_VETTED, nunca aprovacao.
         picks = vetting_picks(
-            candidates, beat, self._asset_url_allowed, limit=6)
+            candidates, beat, self._asset_url_allowed,
+            limit=4 if str(beat) == "hook" else 6)
         if not picks:
             raise VisionVettingError(
                 "no_preview", "sem preview licenciado p/ vetagem",
@@ -4943,9 +4944,12 @@ class OpportunityProduction:
             ok = False
         return {"status": "generated" if ok else "qr_pending",
                 "path": str(path) if ok else None,
+                "install_command": None if ok else
+                "pip install segno",
                 "note": None if ok else
-                "lib qrcode/segno ausente; link injetado na "
-                "descrição/comentário, QR pendente declarado"}
+                "lib qrcode/segno ausente; rode 'pip install "
+                "segno' e rerode; link na descrição/comentário, "
+                "QR pendente declarado (nunca prometido)"}
 
     # -- descrição/metadata ------------------------------------------------
     @staticmethod
