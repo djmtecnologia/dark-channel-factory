@@ -50,7 +50,7 @@ MIN_RELEVANCE_SCORE = 1.0
 GRAPHIC_MAX_RATIO = 0.25
 # Faixa WAY no topo (x0,y0,x1,y1) em 1920x1080: fora da zona da
 # legenda inferior, sem sobrepor o texto queimado.
-OVERLAY_BAND = (64, 56, 1180, 292)
+OVERLAY_BAND = (360, 56, 1560, 292)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -711,6 +711,42 @@ def candidate_relevance(candidate: Dict[str, Any],
     return score
 
 
+_GRAYSCALE_PHRASES = ("grayscale", "greyscale", "black and white",
+                      "black white", "monochrome", "monochromatic")
+
+
+def grayscale_penalty(candidate: Dict[str, Any]) -> float:
+    """Penalidade de ranking p/ cena P&B (prova 23/12 monótona).
+
+    Só ordena: não entra no piso de relevância, então candidato
+    P&B continua elegível se for a única opção relevante."""
+    meta = " ".join(str(candidate.get(k) or "") for k in
+                    ("tags_text", "page_url", "title")).lower()
+    meta = re.sub(r"[-_/]+", " ", meta)
+    # Fronteira de palavra: "black whiteboard" nao e P&B.
+    return 6.0 if any(re.search(r"\b" + re.escape(ph) + r"\b", meta)
+                      for ph in _GRAYSCALE_PHRASES) else 0.0
+
+
+def candidate_rank_score(candidate: Dict[str, Any],
+                         shot: Dict[str, Any]) -> float:
+    return candidate_relevance(candidate, shot) - \
+        grayscale_penalty(candidate)
+
+
+def hook_overlay_allowed(shot: Dict[str, Any]) -> bool:
+    """Texto queimado só nos planos de abertura do hook (0-7s)."""
+    if str(shot.get("beat") or "") != "hook":
+        return False
+    if not shot.get("on_screen_text"):
+        return False
+    try:
+        start = float(shot.get("start_seconds"))
+    except (TypeError, ValueError):
+        return int(shot.get("index") or 99) <= HOOK_OPENING_SHOTS
+    return start < HOOK_OPENING_SECONDS
+
+
 # P0.20 (auditoria 2026-12-16): repeticao visual de pessoas
 # escrevendo em caderno entre 25-63s. Tema visual com teto por
 # categoria; demonstracao de tela/ferramenta tem prioridade nas
@@ -914,8 +950,14 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "duration_seconds": round(durations[n], 2),
                 "narration_excerpt": excerpt[:200],
                 "query": variants[n % len(variants)],
-                "on_screen_text": hook_texts[n]
-                or scene.get("on_screen_text"),
+                # Banner do hook so nos 3 planos de abertura
+                # (0-7s): resto do hook/Way sem texto queimado
+                # (prova 23/12: "7 WAYS - THE MANUAL" cobria
+                # cenas dos ~8s aos ~29s).
+                "on_screen_text": (hook_texts[n]
+                                   if section == "hook"
+                                   else scene.get(
+                                       "on_screen_text")),
                 "motion": ("zoom_in" if section == "hook" and n < 3
                            else "cut"),
                 "kind": "graphic" if graphic else "licensed",
@@ -1175,7 +1217,7 @@ def select_shot_candidates(
         # Relevância à narração primeiro (genérico perde), depois
         # vídeo antes de foto e maior resolução.
         pool.sort(key=lambda c: (
-            -candidate_relevance(c, shot),
+            -candidate_rank_score(c, shot),
             0 if c.get("asset_type") == "video" else 1,
             -int(c.get("width") or 0)))
         shot["blocklist_vetoes"] = sum(
@@ -1563,10 +1605,14 @@ def render_graphic_overlay(base_image, text: str,
     draw = ImageDraw.Draw(image, "RGBA")
     # Faixa no topo: lower-third em y780-1016 sobrepunha a legenda
     # amarela queimada (auditoria prova60 2026-12-19).
-    draw.rounded_rectangle([64, 56, 1180, 292], radius=28,
+    # Area segura do Ken Burns 1.6x (centro visivel x360-1560):
+    # faixa na borda esquerda era cortada ("Y 1/7", prova 23/12).
+    _bx0, _by0, _bx1, _by1 = OVERLAY_BAND
+    draw.rounded_rectangle([_bx0, _by0, _bx1, _by1], radius=28,
                            fill=(10, 14, 28, 225),
                            outline=(245, 197, 66, 255), width=6)
-    draw.rectangle([64, 56, 92, 292], fill=(245, 197, 66, 255))
+    draw.rectangle([_bx0, _by0, _bx0 + 28, _by1],
+                   fill=(245, 197, 66, 255))
 
     def font(size: int):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
