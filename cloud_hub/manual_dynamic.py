@@ -1647,9 +1647,17 @@ def contact_sheet_vetting(
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
         vision_provider: Optional[Callable],
         *, max_calls: int,
-        progress: Optional[Callable[[str], None]] = None
+        progress: Optional[Callable[[str], None]] = None,
+        needed_by_beat: Optional[Dict[str, int]] = None
         ) -> Dict[str, Any]:
-    """Vetagem Ollama em folha de contato: 1 chamada por batida.
+    """Vetagem Ollama em folhas de contato, em rodadas por batida.
+
+    Cada rodada mostra previews novos (nunca repetidos nem
+    rejeitados), ranqueados pelo provider por relevancia, ate
+    aprovados com evidencia completa cobrirem os planos da
+    batida (``needed_by_beat``; padrao 1) ou o teto de chamadas
+    acabar. Teto/pool esgotado sem cobertura = partial +
+    problem_beats, nunca aprovacao inventada.
 
     O provider recebe (beat, candidatos) e devolve ids aprovados
     (``source:source_asset_id``) ou dict com ``approved_ids``.
@@ -1700,18 +1708,40 @@ def contact_sheet_vetting(
     problem_beats: List[Dict[str, Any]] = []
     not_vetted_beats: List[str] = []
     vetted_beats = 0
-    _beat_items = list(candidates_by_beat.items())
-    for _beat_idx, (beat, candidates) in enumerate(_beat_items):
-        if calls >= max_calls:
-            errors.append(f"teto de vetagem atingido antes de {beat}")
-            for rest in candidates_by_beat:
-                if rest not in approved_by_beat and \
-                        str(rest) not in not_vetted_beats and \
-                        candidates_by_beat.get(rest):
-                    not_vetted_beats.append(str(rest))
-            break
-        if not candidates:
+    _vetted_ok_beats = set()
+    needed_map = {}
+    for _b in beats_with_candidates:
+        try:
+            needed_map[_b] = max(1, int(
+                (needed_by_beat or {}).get(_b, 1)))
+        except (TypeError, ValueError):
+            needed_map[_b] = 1
+    shown_by_beat: Dict[str, set] = {b: set()
+                                     for b in beats_with_candidates}
+    rounds_by_beat: Dict[str, int] = {b: 0
+                                      for b in beats_with_candidates}
+    _flags: Dict[str, set] = {b: set() for b in beats_with_candidates}
+    _done_beats = set()
+    _queue = [(str(b), list(c)) for b, c in
+              candidates_by_beat.items() if c]
+    while _queue and calls < max_calls:
+        beat, _all_candidates = _queue.pop(0)
+        if beat in _done_beats:
             continue
+        if len(approved_by_beat.get(beat) or set()) >= \
+                needed_map.get(beat, 1):
+            continue
+        candidates = [
+            c for c in _all_candidates
+            if f"{c.get('source')}:{c.get('source_asset_id')}"
+            not in shown_by_beat[beat]
+            and f"{c.get('source')}:{c.get('source_asset_id')}"
+            not in rejected_by_beat.get(beat, set())]
+        if not candidates:
+            _flags[beat].add("pool_exhausted")
+            _done_beats.add(beat)
+            continue
+        rounds_by_beat[beat] += 1
         calls += 1
         try:
             try:
@@ -1725,8 +1755,10 @@ def contact_sheet_vetting(
                 diag0 = getattr(first_exc, "diagnostic", None)
                 if isinstance(diag0, dict):
                     kind = str(diag0.get("kind") or kind).lower()
-                _remaining = sum(
-                    1 for _b, _c in _beat_items[_beat_idx + 1:] if _c)
+                _remaining = len({
+                    _b for _b, _c in _queue
+                    if _b not in _vetted_ok_beats
+                    and _b not in _done_beats})
                 if kind not in ("connection", "timeout",
                                 "connectionerror", "timeouterror",
                                 "readtimeout", "connecttimeout") \
@@ -1768,21 +1800,26 @@ def contact_sheet_vetting(
                     "'python -m cloud_hub.vision_vetting --help'; "
                     "depois rerode a prova. Longo segue bloqueado.")
             diagnostics.append(entry)
-            not_vetted_beats.append(str(beat))
+            if str(beat) not in not_vetted_beats:
+                not_vetted_beats.append(str(beat))
+            _done_beats.add(str(beat))
             continue
         ids = result.get("approved_ids") if isinstance(result, dict) \
             else result
         if not isinstance(ids, (list, tuple, set)):
             errors.append(f"{beat}: NOT_VETTED vetagem sem "
                           "approved_ids válido")
-            not_vetted_beats.append(str(beat))
+            if str(beat) not in not_vetted_beats:
+                not_vetted_beats.append(str(beat))
+            _done_beats.add(str(beat))
             continue
         meta = result.get("meta") if isinstance(result, dict) else None
         # Cache hit = 0 chamadas HTTP de verdade; "or 1" contava 1.
         http_calls += int(meta["http_calls"]) \
             if isinstance(meta, dict) \
             and meta.get("http_calls") is not None else 1
-        vetted_beats += 1
+        _vetted_ok_beats.add(str(beat))
+        vetted_beats = len(_vetted_ok_beats)
         beat_ids = {str(i) for i in ids}
         # P0.22: aprovado sem evidencia individual (descricao do
         # que foi visto, modelo, SHA256 da imagem enviada, decisao)
@@ -1814,8 +1851,22 @@ def contact_sheet_vetting(
                     "preview_sha256": entry.get("preview_sha256")})
         raw_rejected = result.get("rejected_ids") \
             if isinstance(result, dict) else None
-        rejected_by_beat[str(beat)] = {
-            str(i) for i in (raw_rejected or [])}
+        rejected_by_beat.setdefault(str(beat), set()).update(
+            str(i) for i in (raw_rejected or []))
+        _shown_raw = result.get("shown_ids") \
+            if isinstance(result, dict) else None
+        _pool_ids = {f"{c.get('source')}:"
+                     f"{c.get('source_asset_id')}"
+                     for c in candidates}
+        shown_now = (({str(i) for i in _shown_raw}
+                      if isinstance(_shown_raw, (list, tuple, set))
+                      else set()) | beat_ids | evidenced) & _pool_ids
+        if not shown_now:
+            # Provider sem shown_ids: aprovado/rejeitado/evidencia
+            # sao o minimo comprovadamente mostrado.
+            shown_now = (beat_ids | rejected_by_beat[str(beat)]
+                         | evidenced) & _pool_ids
+        shown_by_beat[str(beat)].update(shown_now)
         # Descricao denuncia logo/fumaca/trading/borrado: APPROVE
         # do modelo nao sustenta; vira rejeitado explicito.
         for entry in list(candidate_evidence):
@@ -1839,39 +1890,62 @@ def contact_sheet_vetting(
                               "rejeitado",
                     "candidate_ids": [entry["candidate_id"]]})
         missing_evidence = sorted(beat_ids - evidenced)
-        if not beat_ids:
-            problem_beats.append({
-                "beat": str(beat), "status": "PARTIAL",
-                "kind": "no_approved_evidence",
-                "detail": "nenhum aprovado com evidencia "
-                          "completa restou na batida",
-                "candidate_ids": []})
-            diagnostics.append(dict(problem_beats[-1],
-                                    status="NOT_VETTED"))
-            errors.append(
-                f"{beat}: nenhum aprovado com evidencia "
-                "completa (producao longa bloqueada)")
         if missing_evidence:
-            problem_beats.append({
-                "beat": str(beat), "status": "PARTIAL",
-                "kind": "incomplete_evidence",
-                "detail": "aprovados sem evidencia semantica "
-                          "individual completa",
-                "candidate_ids": missing_evidence[:10]})
-            diagnostics.append(dict(problem_beats[-1],
-                                    status="NOT_VETTED"))
-            errors.append(
-                f"{beat}: aprovados sem evidência semântica "
-                "individual: " + ", ".join(missing_evidence[:10])
-                + " (produção longa bloqueada)")
-        approved_by_beat[str(beat)] = beat_ids
-        approved.update(beat_ids)
+            _flags[str(beat)].add("incomplete_evidence")
+            rejected_by_beat[str(beat)].update(missing_evidence)
+        if not evidenced:
+            _flags[str(beat)].add("no_approved_evidence")
+        # So aprovado com evidencia completa entra na selecao;
+        # mostrado e nao aprovado vira rejeitado (nunca volta).
+        rejected_by_beat[str(beat)].update(shown_now - evidenced)
+        approved_by_beat.setdefault(str(beat), set()).update(evidenced)
+        approved.update(evidenced)
         if progress is not None:
             progress(
-                f"vetagem visual batida {beat}: "
-                f"{len(beat_ids)} aprovado(s), "
-                f"{max(0, len(candidates) - len(beat_ids))} "
+                f"vetagem visual batida {beat} rodada "
+                f"{rounds_by_beat[str(beat)]}: "
+                f"{len(approved_by_beat[str(beat)])}/"
+                f"{needed_map[str(beat)]} aprovado(s) com "
+                f"evidencia, {len(shown_now)} preview(s) novos, "
+                f"{len(shown_now - evidenced)} "
                 "vetado(s)/nao aprovado(s)")
+        if len(approved_by_beat[str(beat)]) < needed_map[str(beat)]:
+            if not shown_now:
+                _flags[str(beat)].add("no_new_previews")
+                _done_beats.add(str(beat))
+            elif calls < max_calls:
+                _queue.append((str(beat), _all_candidates))
+    for _b in beats_with_candidates:
+        _have = len(approved_by_beat.get(_b) or set())
+        if _have >= needed_map.get(_b, 1) or _b in not_vetted_beats:
+            continue
+        if "incomplete_evidence" in _flags[_b] and _have == 0:
+            _kind = "incomplete_evidence"
+            _detail = ("aprovados sem evidencia semantica "
+                       "individual completa")
+        elif "no_approved_evidence" in _flags[_b] and _have == 0:
+            _kind = "no_approved_evidence"
+            _detail = ("nenhum aprovado com evidencia completa "
+                       "restou na batida")
+        else:
+            _kind = "insufficient_approved"
+            _detail = (f"aprovados com evidencia {_have}/"
+                       f"{needed_map.get(_b, 1)} planos; "
+                       + ("pool de previews novos esgotado"
+                          if "pool_exhausted" in _flags[_b]
+                          or "no_new_previews" in _flags[_b]
+                          else "teto de chamadas de vetagem "
+                               "esgotado"))
+        problem_beats.append({
+            "beat": _b, "status": "PARTIAL", "kind": _kind,
+            "detail": _detail,
+            "approved_count": _have,
+            "needed_count": needed_map.get(_b, 1),
+            "rounds": rounds_by_beat.get(_b, 0)})
+        diagnostics.append(dict(problem_beats[-1],
+                                status="NOT_VETTED"))
+        errors.append(f"{_b}: {_detail} "
+                      "(producao longa bloqueada)")
     for _b in not_vetted_beats:
         if not any(x.get("beat") == _b for x in problem_beats):
             _diag = next((d for d in diagnostics
@@ -1908,6 +1982,10 @@ def contact_sheet_vetting(
             "approved_ids": approved_by_beat if vetted_beats else None,
             "rejected_ids": {b: sorted(v) for b, v in
                              rejected_by_beat.items()},
+            "needed_by_beat": needed_map,
+            "rounds_by_beat": rounds_by_beat,
+            "shown_by_beat": {b: sorted(v) for b, v in
+                              shown_by_beat.items()},
             "correspondence": [
                 {"beat": beat,
                  "approved_ids": sorted(ids),
@@ -2167,7 +2245,8 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
 
 
 def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
-                         *, remaining_calls, progress=None):
+                         *, remaining_calls, progress=None,
+                         needed_by_beat=None):
     """Veta candidatos de resgate antes da selecao.
 
     So aprovado com evidencia completa entra em approved_ids;
@@ -2195,7 +2274,8 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
         return sorted(all_new)
     rv = contact_sheet_vetting(new_by_beat, vision_provider,
                                max_calls=remaining_calls,
-                               progress=progress)
+                               progress=progress,
+                               needed_by_beat=needed_by_beat)
     vetting["calls_used"] = int(vetting.get("calls_used") or 0) \
         + int(rv.get("calls_used") or 0)
     vetting["http_calls_used"] = int(
@@ -2218,6 +2298,12 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
         cur[beat] = sorted(set(cur.get(beat) or []) | set(ids))
     vetting.setdefault("candidate_evidence", []).extend(
         rv.get("candidate_evidence") or [])
+    for beat, ids in (rv.get("shown_by_beat") or {}).items():
+        cur = vetting.setdefault("shown_by_beat", {})
+        cur[beat] = sorted(set(cur.get(beat) or []) | set(ids))
+    for beat, n in (rv.get("rounds_by_beat") or {}).items():
+        cur = vetting.setdefault("rounds_by_beat", {})
+        cur[beat] = int(cur.get(beat) or 0) + int(n or 0)
     excluded = sorted({
         f"{c.get('source')}:{c.get('source_asset_id')}"
         for beat, cs in new_by_beat.items() for c in cs
