@@ -68,6 +68,24 @@ def test_rejected_never_reshown_and_pool_exhausted():
     assert len(shown) == len(set(shown)) == 8
     assert len(r["approved_ids"]["hook"]) == 2
 
+
+def test_approved_not_in_shown_ids_never_reshown():
+    pool = {"hook": [cand(i) for i in range(1, 20)]}
+    seen = []
+    def provider(beat, cands):
+        picks = cands[:4]
+        ids = [f"pexels:{c['source_asset_id']}" for c in picks]
+        seen.append(list(ids))
+        # shown_ids omite o aprovado: nao pode reaparecer
+        return {"approved_ids": ids[:1], "rejected_ids": ids[1:],
+                "shown_ids": ids[1:], "evidence": [ev(ids[0])],
+                "meta": {"http_calls": 1}}
+    r = contact_sheet_vetting(pool, provider, max_calls=12,
+                              needed_by_beat={"hook": 3})
+    assert r["status"] == "ok", r["problem_beats"]
+    shown = [i for ids in seen for i in ids]
+    assert len(shown) == len(set(shown))
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

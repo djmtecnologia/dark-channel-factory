@@ -1858,9 +1858,9 @@ def contact_sheet_vetting(
         _pool_ids = {f"{c.get('source')}:"
                      f"{c.get('source_asset_id')}"
                      for c in candidates}
-        shown_now = ({str(i) for i in _shown_raw}
-                     if isinstance(_shown_raw, (list, tuple, set))
-                     else set()) & _pool_ids
+        shown_now = (({str(i) for i in _shown_raw}
+                      if isinstance(_shown_raw, (list, tuple, set))
+                      else set()) | beat_ids | evidenced) & _pool_ids
         if not shown_now:
             # Provider sem shown_ids: aprovado/rejeitado/evidencia
             # sao o minimo comprovadamente mostrado.
@@ -2258,7 +2258,7 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
     all_new = {f"{c.get('source')}:{c.get('source_asset_id')}"
                for cs in new_by_beat.values() for c in cs}
     if vision_provider is None or remaining_calls is None:
-        return sorted(all_new)
+        remaining_calls = 0
     if remaining_calls <= 0:
         vetting["status"] = "partial"
         for beat in new_by_beat:
@@ -2281,15 +2281,18 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
     vetting["http_calls_used"] = int(
         vetting.get("http_calls_used") or 0) + int(
         rv.get("http_calls_used") or 0)
-    evidenced = {str(e.get("candidate_id"))
-                 for e in rv.get("candidate_evidence") or []}
+    evidenced = {(str(e.get("beat")), str(e.get("candidate_id")))
+                 for e in rv.get("candidate_evidence") or []
+                 if isinstance(e, dict) and valid_vetting_evidence(e)
+                 and not vetting_description_blocked(
+                     e.get("description"), e.get("correspondence"))}
     approved = vetting.get("approved_ids")
     if not isinstance(approved, dict):
         approved = {}
         vetting["approved_ids"] = approved
     for beat, ids in (rv.get("approved_ids") or {}).items():
         approved.setdefault(beat, set()).update(
-            i for i in ids if i in evidenced)
+            i for i in ids if (str(beat), str(i)) in evidenced)
     for beat, ids in (rv.get("rejected_ids") or {}).items():
         cur = vetting.setdefault("rejected_ids", {})
         cur[beat] = sorted(set(cur.get(beat) or []) | set(ids))
@@ -2301,9 +2304,12 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
     for beat, n in (rv.get("rounds_by_beat") or {}).items():
         cur = vetting.setdefault("rounds_by_beat", {})
         cur[beat] = int(cur.get(beat) or 0) + int(n or 0)
-    approved_all = set().union(*approved.values()) if approved else set()
-    excluded = sorted(all_new - approved_all)
-    if rv.get("status") != "ok":
+    excluded = sorted({
+        f"{c.get('source')}:{c.get('source_asset_id')}"
+        for beat, cs in new_by_beat.items() for c in cs
+        if f"{c.get('source')}:{c.get('source_asset_id')}"
+        not in (approved.get(beat) or set())})
+    if rv.get("status") != "ok" or excluded:
         vetting["status"] = "partial"
         vetting.setdefault("problem_beats", []).extend(
             rv.get("problem_beats") or [])
