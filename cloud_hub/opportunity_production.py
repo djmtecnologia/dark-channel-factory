@@ -89,6 +89,7 @@ from cloud_hub.manual_dynamic import (
 from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
     plan_scene_mix, write_music_request, write_scene_requests)
+from cloud_hub.bofu_engine import build_bofu_plan, load_affiliates_config
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -2329,6 +2330,39 @@ class OpportunityProduction:
                     "nao chama API de imagem paga por padrao"}
         return base
 
+
+    def _bofu_plan(self, profile) -> Optional[Dict[str, Any]]:
+        """BoFu opt-in via OPP_BOFU_FORMAT; sem env, fluxo atual intacto.
+
+        So planeja roteiro/CTA/descricao/pinned e publish dry-run:
+        nao renderiza, nao publica, nao fixa comentario. Prova 60s e
+        vetagem fail-closed continuam valendo no caminho existente.
+        """
+        fmt = os.getenv("OPP_BOFU_FORMAT", "").strip().lower()
+        if not fmt:
+            return None
+        region = os.getenv("OPP_BOFU_REGION", "").strip() or {
+            "en": "en-US", "es": "es-ES", "fr": "fr-FR",
+            "de": "de-DE"}.get((profile.language or "en")[:2], "en-US")
+        try:
+            config = load_affiliates_config(
+                os.getenv("OPP_AFFILIATES_CONFIG") or None)
+            keys = [k.strip().lower() for k in os.getenv(
+                "OPP_BOFU_PRODUCTS", "semrush,make").split(",")
+                if k.strip()]
+            products = [{"key": k, "name": (
+                (config.get("products") or {}).get(k) or {}).get("name")
+                or k.title()} for k in keys]
+            return build_bofu_plan(
+                format=fmt, region=region, products=products,
+                config=config,
+                affiliate_product=os.getenv("OPP_BOFU_AFFILIATE")
+                or config.get("default_product"),
+                qr_available=self._qr_available())
+        except (ValueError, OSError) as exc:
+            return {"status": "bofu_config_error", "error": str(exc),
+                    "publishes": False, "upload_enabled": False}
+
     def _plan(self, opp: Dict[str, Any], rank: int,
               scenes: List[Dict[str, Any]],
               profile: MonitoringProfile,
@@ -2453,6 +2487,7 @@ class OpportunityProduction:
                     thumbnail_plan["openrouter"]["cap_usd"],
                 "youtube": 0},
             "upload_enabled": False, "publishes": False,
+            "bofu": self._bofu_plan(profile),
             "final_db_status": DB_STATUS_AWAITING,
             "review_status": REVIEW_STATUS,
             "note": "dry-run somente-leitura: nenhum job/asset/"
