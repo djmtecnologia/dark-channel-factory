@@ -122,7 +122,7 @@ DEFAULT_TIMEOUT_SECONDS = 420
 # Pos-#43: cache hit reaproveitou aprovacoes anteriores a
 # blocklist v3/v4 (CAD/codigo voltaram). Versao entra na chave
 # e no meta: bump invalida todo cache antigo e re-veta.
-VETTING_CACHE_VERSION = 3
+VETTING_CACHE_VERSION = 4  # resgate vetado/excluido
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:

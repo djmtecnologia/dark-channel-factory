@@ -75,11 +75,12 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, MIN_RELEVANCE_SCORE,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE,
     PHOTO_MAX_RATIO, WAYS,
     build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
     candidate_rank_score, candidate_relevance, contact_sheet_vetting,
+    merge_rescue_vetting,
     beat_visual_intent, graphic_fallback_budget, manual_title,
     proof_slice, valid_vetting_evidence,
     audit_manual_script, graphic_subtitle, hook_overlay_allowed, render_graphic_card,
@@ -1711,8 +1712,6 @@ _DESCRIPTION_TEXTS = {
 }
 
 
-
-
 class OpportunityProduction:
     """Produz (ou planeja) o piloto de UMA oportunidade aprovada."""
 
@@ -2344,15 +2343,14 @@ class OpportunityProduction:
         region = os.getenv("OPP_BOFU_REGION", "").strip() or {
             "en": "en-US", "es": "es-ES", "fr": "fr-FR",
             "de": "de-DE"}.get((profile.language or "en")[:2], "en-US")
+        config = load_affiliates_config(
+            os.getenv("OPP_AFFILIATES_CONFIG") or None)
+        keys = [k.strip().lower() for k in os.getenv(
+            "OPP_BOFU_PRODUCTS", "semrush,make").split(",") if k.strip()]
+        products = [{"key": k, "name": (
+            (config.get("products") or {}).get(k) or {}).get("name")
+            or k.title()} for k in keys]
         try:
-            config = load_affiliates_config(
-                os.getenv("OPP_AFFILIATES_CONFIG") or None)
-            keys = [k.strip().lower() for k in os.getenv(
-                "OPP_BOFU_PRODUCTS", "semrush,make").split(",")
-                if k.strip()]
-            products = [{"key": k, "name": (
-                (config.get("products") or {}).get(k) or {}).get("name")
-                or k.title()} for k in keys]
             return build_bofu_plan(
                 format=fmt, region=region, products=products,
                 config=config,
@@ -3314,10 +3312,33 @@ class OpportunityProduction:
                   "theme_relaxed_shots": 0}
 
         def _select(vetted, photo_cap_override=None):
+            if vetted is None and self._vision_provider is not None \
+                    and self.pconfig.dynamic_vision_max_calls > 0:
+                vetted = {}  # vetagem ligada sem aprovado: nada entra
             return select_shot_candidates(
                 shots, candidates_by_beat, vetted_ids=vetted,
                 excluded_ids=vetting.get("rejected_ids"),
                 photo_cap_override=photo_cap_override)
+
+        def _vet_rescue(new_by_beat):
+            new_by_beat = {b: c for b, c in new_by_beat.items() if c}
+            if not new_by_beat:
+                return
+            enabled = (self._vision_provider is not None and
+                       self.pconfig.dynamic_vision_max_calls > 0)
+            if not enabled:
+                rescue.setdefault("research_unvetted_ids", []).extend(
+                    f"{c.get('source')}:{c.get('source_asset_id')}"
+                    for cs in new_by_beat.values() for c in cs)
+                return
+            remaining = (self.pconfig.dynamic_vision_max_calls
+                         - int(vetting.get("calls_used") or 0))
+            excluded = merge_rescue_vetting(
+                vetting, new_by_beat, self._vision_provider,
+                remaining_calls=remaining, progress=self._emit)
+            rescue["research_unvetted_excluded_ids"] = sorted(set(
+                rescue.get("research_unvetted_excluded_ids") or [])
+                | set(excluded))
 
         def _fallbacks(sel):
             return [x for x in sel
@@ -3403,6 +3424,7 @@ class OpportunityProduction:
             generic_extra = ["software screen demonstration work",
                              "automation workflow screen",
                              "business report laptop desk"]
+            _rescue_new = {}
             for beat in affected:
                 pool = candidates_by_beat.get(beat) or []
                 variants = [q for q in
@@ -3459,53 +3481,17 @@ class OpportunityProduction:
                                 continue
                             seen.add(key)
                             pool.append(candidate)
-                            approved = vetting.get("approved_ids")
-                            if isinstance(approved, dict) and \
-                                    _relevant(candidate, beat):
-                                approved.setdefault(
-                                    beat, set()).add(key)
-                                rescue.setdefault(
-                                    "research_unvetted_ids",
-                                    []).append(key)
+                            if _relevant(candidate, beat):
+                                _rescue_new.setdefault(
+                                    beat, []).append(candidate)
                 candidates_by_beat[beat] = pool
             if rescue["research_calls"]:
-                if rescue.get("research_unvetted_ids"):
-                    # Candidato de resgate NAO foi vetado: nao pode
-                    # constar como vetagem ok/aprovada (review #37).
-                    vetting["status"] = "partial"
-                    vetting.setdefault("errors", []).append(
-                        "candidatos de rebusca sem vetagem visual: "
-                        + ", ".join(
-                            rescue["research_unvetted_ids"][:10])
-                        + " (selecao por relevancia/licenca)")
+                _vet_rescue(_rescue_new)
                 selected, missing = _select(
                     vetting.get("approved_ids"))
-        # 2) Vetagem que reprova quase tudo de uma batida nao
-        #    bloqueia sozinha: llava so veta incompativel claro;
-        #    batida com aprovados < planos necessarios segue por
-        #    relevancia/licenca, parcial honesto registrado.
-        if (len(_fallbacks(selected)) > _budget(selected)
-                or missing) and isinstance(
-                    vetting.get("approved_ids"), dict):
-            relaxed = dict(vetting["approved_ids"])
-            for beat in list(relaxed):
-                if len(relaxed[beat]) < needed.get(beat, 0):
-                    rescue["vetting_relaxed_beats"].append(beat)
-                    del relaxed[beat]
-            if rescue["vetting_relaxed_beats"]:
-                vetting["status"] = "partial"
-                vetting.setdefault("errors", []).append(
-                    "vetagem relaxada nas batidas "
-                    + ", ".join(rescue["vetting_relaxed_beats"])
-                    + " (aprovados insuficientes p/ os planos; "
-                    "selecao por relevancia/licenca registrada)")
-                self._emit(
-                    "vetagem relaxada nas batidas "
-                    + ", ".join(rescue["vetting_relaxed_beats"])
-                    + ": aprovados insuficientes, seguindo por "
-                    "relevancia/licenca (parcial honesto)")
-                selected, missing = _select(relaxed)
-                vetting["approved_ids"] = relaxed
+        # 2) Sem relaxamento: vetagem ligada, nao vetado nunca
+        #    entra por relevancia (mascara 25/12). Falta vira
+        #    grafico declarado dentro do teto ou bloqueio honesto.
         # 3) Resgate video-primeiro (bloqueio 2026-12-19 fotos
         #    5/10): foto real selecionada dispara rebusca de
         #    VIDEO nas batidas afetadas dentro do teto de busca
@@ -3543,6 +3529,7 @@ class OpportunityProduction:
             generic_extra = ["software screen demonstration work",
                              "automation workflow screen",
                              "business report laptop desk"]
+            _photo_new = {}
             for beat in photo_beats:
                 pool = candidates_by_beat.get(beat) or []
                 variants = [q for q in
@@ -3603,15 +3590,11 @@ class OpportunityProduction:
                                 continue
                             seen.add(key)
                             pool.append(candidate)
-                            approved = vetting.get("approved_ids")
-                            if isinstance(approved, dict) and \
-                                    _relevant(candidate, beat):
-                                approved.setdefault(
-                                    beat, set()).add(key)
-                                rescue.setdefault(
-                                    "research_unvetted_ids",
-                                    []).append(key)
+                            if _relevant(candidate, beat):
+                                _photo_new.setdefault(
+                                    beat, []).append(candidate)
                 candidates_by_beat[beat] = pool
+            _vet_rescue(_photo_new)
             # Tenta zerar foto; aceita so se nao piorar fallback/
             # falta e reduzir foto de verdade.
             for cap_try in (0, _photo_count(selected) - 1):
@@ -3627,7 +3610,7 @@ class OpportunityProduction:
                     selected, missing = trial, trial_missing
                     break
             _unvetted = set(rescue.get(
-                "research_unvetted_ids") or [])
+                "research_unvetted_excluded_ids") or [])
             _used_unvetted = sorted(
                 f"{(x.get('selected_asset') or {}).get('source')}:"
                 f"{(x.get('selected_asset') or {}).get('source_asset_id')}"
@@ -3963,27 +3946,6 @@ class OpportunityProduction:
                 f"gerada(s), {_static_used} static_fallback jpg, "
                 f"{_scene_req['pending_count']} pedido(s) pendente(s) "
                 "no scene-requests (resto licenciado/grafico)")
-        # Partial nunca sem batida/motivo (prova 25/12:
-        # partial com not_vetted=[] confundiu diagnostico).
-        if vetting.get("status") != "ok":
-            _pb = list(vetting.get("problem_beats") or [])
-            _beats = sorted({str(m.get("beat")) for m in materialized
-                             if m.get("beat")})
-            for _b in vetting.get("not_vetted_beats") or []:
-                if not any(x.get("beat") == _b for x in _pb):
-                    _pb.append({"beat": _b, "status": "NOT_VETTED",
-                                "kind": "not_vetted",
-                                "detail": "batida sem vetagem "
-                                          "completa"})
-            if not _pb:
-                _detail = "; ".join(
-                    str(e) for e in vetting.get("errors") or [])[:300] \
-                    or "evidencia de vetagem incompleta"
-                _pb = [{"beat": _b, "status": "PARTIAL",
-                        "kind": "incomplete_evidence",
-                        "detail": _detail} for _b in _beats]
-            vetting["problem_beats"] = _pb
-            vetting["long_production_auto_approval_blocked"] = True
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -5514,8 +5476,7 @@ class OpportunityProduction:
             # segue bloqueado pelo gate fail-closed.
             _msg = ("VETAGEM VISUAL NAO OK "
                     f"(status={_vet.get('status')!r}, "
-                    f"not_vetted={_vet.get('not_vetted_beats')}, "
-                    f"problem_beats={_vet.get('problem_beats')}); "
+                    f"not_vetted={_vet.get('not_vetted_beats')}); "
                     "prova e so diagnostico, render longo "
                     "BLOQUEADO ate vetagem ok/override auditavel")
             warnings.append(_msg)
@@ -5585,9 +5546,6 @@ class OpportunityProduction:
                 .get("fulfilled") else None),
             "affiliate_qr_path": (qr.get("path") if qr.get("status")
                                   == "generated" else None),
-            "affiliate_qr_windows": (
-                affiliate_qr_windows(script_scenes, proof_seconds)
-                if qr.get("status") == "generated" else []),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}
