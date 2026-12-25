@@ -2049,7 +2049,7 @@ def _filter_piece_type(piece):
 QR_OVERLAY_SIZE = 220
 QR_OVERLAY_MARGIN = 48
 
-def qr_overlay_filter(qr_path, width=1920, height=1080):
+def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None):
     """Filtro queima QR canto inferior direito seguro: pad
     termina y=800 em 1080p, acima da legenda (zona y>=820),
     sem cobrir card WAY (y648-784 x480-1440: QR x>=width-268).
@@ -2080,9 +2080,24 @@ def qr_overlay_filter(qr_path, width=1920, height=1080):
     size = QR_OVERLAY_SIZE if height >= 1080 else 160
     x = width - size - QR_OVERLAY_MARGIN
     y = int(height * 800 / 1080) - size - 12
+    enable = ""
+    if windows is not None and not windows:
+        return None
+    if windows:
+        parts = []
+        for win in windows:
+            try:
+                start, end = float(win[0]), float(win[1])
+            except Exception:
+                continue
+            if end > start >= 0:
+                parts.append(f"between(t,{start:.2f},{end:.2f})")
+        if not parts:
+            return None
+        enable = ":enable='" + "+".join(parts) + "'"
     return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
-            f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}[vqr];"
-            f"[vqr]")
+            f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}"
+            f"{enable}[vqr];[vqr]")
 
 def validate_filter_complex_media_types(filter_complex):
     """Valida tipos (vídeo/áudio) das cadeias do filter_complex.
@@ -2744,7 +2759,8 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         print("🎬 [PILOTO] Shorts derivados pulados; queimando legendas no longo...")
         best_enc = detect_best_encoder()
         _qr_fx = qr_overlay_filter(
-            (job_data or {}).get("affiliate_qr_path"), w, h)
+            (job_data or {}).get("affiliate_qr_path"), w, h,
+            windows=(job_data or {}).get("affiliate_qr_windows"))
         if _qr_fx:
             args_burn = [
                 ffmpeg_exe, "-i", output_long_clean,

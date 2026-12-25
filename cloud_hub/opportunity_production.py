@@ -75,7 +75,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, MIN_RELEVANCE_SCORE,
     PHOTO_MAX_RATIO, WAYS,
     build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
@@ -1708,6 +1708,8 @@ _DESCRIPTION_TEXTS = {
             "clients_sales": "conseguir clientes e vendas",
             "general": "negócios com IA"}},
 }
+
+
 
 
 class OpportunityProduction:
@@ -3926,6 +3928,27 @@ class OpportunityProduction:
                 f"gerada(s), {_static_used} static_fallback jpg, "
                 f"{_scene_req['pending_count']} pedido(s) pendente(s) "
                 "no scene-requests (resto licenciado/grafico)")
+        # Partial nunca sem batida/motivo (prova 25/12:
+        # partial com not_vetted=[] confundiu diagnostico).
+        if vetting.get("status") != "ok":
+            _pb = list(vetting.get("problem_beats") or [])
+            _beats = sorted({str(m.get("beat")) for m in materialized
+                             if m.get("beat")})
+            for _b in vetting.get("not_vetted_beats") or []:
+                if not any(x.get("beat") == _b for x in _pb):
+                    _pb.append({"beat": _b, "status": "NOT_VETTED",
+                                "kind": "not_vetted",
+                                "detail": "batida sem vetagem "
+                                          "completa"})
+            if not _pb:
+                _detail = "; ".join(
+                    str(e) for e in vetting.get("errors") or [])[:300] \
+                    or "evidencia de vetagem incompleta"
+                _pb = [{"beat": _b, "status": "PARTIAL",
+                        "kind": "incomplete_evidence",
+                        "detail": _detail} for _b in _beats]
+            vetting["problem_beats"] = _pb
+            vetting["long_production_auto_approval_blocked"] = True
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -5456,7 +5479,8 @@ class OpportunityProduction:
             # segue bloqueado pelo gate fail-closed.
             _msg = ("VETAGEM VISUAL NAO OK "
                     f"(status={_vet.get('status')!r}, "
-                    f"not_vetted={_vet.get('not_vetted_beats')}); "
+                    f"not_vetted={_vet.get('not_vetted_beats')}, "
+                    f"problem_beats={_vet.get('problem_beats')}); "
                     "prova e so diagnostico, render longo "
                     "BLOQUEADO ate vetagem ok/override auditavel")
             warnings.append(_msg)
@@ -5526,6 +5550,9 @@ class OpportunityProduction:
                 .get("fulfilled") else None),
             "affiliate_qr_path": (qr.get("path") if qr.get("status")
                                   == "generated" else None),
+            "affiliate_qr_windows": (
+                affiliate_qr_windows(script_scenes, proof_seconds)
+                if qr.get("status") == "generated" else []),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}
