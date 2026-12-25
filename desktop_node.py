@@ -2050,16 +2050,36 @@ QR_OVERLAY_SIZE = 220
 QR_OVERLAY_MARGIN = 48
 
 def qr_overlay_filter(qr_path, width=1920, height=1080):
-    """Filtro queima QR canto inferior direito seguro: acima da
-    legenda (MarginV30, zona y>=820 em 1080p -> QR termina
-    y=height-140), sem cobrir card WAY (y648-784 x480-1440:
-    QR x>=width-268). Sem arquivo valido = None, nunca promete."""
+    """Filtro queima QR canto inferior direito seguro: pad
+    termina y=800 em 1080p, acima da legenda (zona y>=820),
+    sem cobrir card WAY (y648-784 x480-1440: QR x>=width-268).
+    Sem PNG valido = None (nunca promete, nunca derruba burn)."""
     if not qr_path or os.path.islink(qr_path) or \
             not os.path.isfile(qr_path):
         return None
+    _parent = os.path.dirname(os.path.abspath(qr_path))
+    while True:
+        if os.path.islink(_parent):
+            return None
+        _up = os.path.dirname(_parent)
+        if _up == _parent:
+            break
+        _parent = _up
+    try:
+        if not 0 < os.path.getsize(qr_path) <= 2_000_000:
+            return None
+        with open(qr_path, "rb") as _f:
+            _head = _f.read(24)
+    except OSError:
+        return None
+    if len(_head) < 24 or _head[:8] != b"\x89PNG\r\n\x1a\n" or \
+            _head[12:16] != b"IHDR" or \
+            int.from_bytes(_head[16:20], "big") < 64 or \
+            int.from_bytes(_head[20:24], "big") < 64:
+        return None
     size = QR_OVERLAY_SIZE if height >= 1080 else 160
     x = width - size - QR_OVERLAY_MARGIN
-    y = height - size - 140
+    y = int(height * 800 / 1080) - size - 12
     return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
             f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}[vqr];"
             f"[vqr]")

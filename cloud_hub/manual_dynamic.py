@@ -789,6 +789,9 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "asana logo", "notion logo", "slack logo",
                     "jira logo", "monday logo", "clickup logo",
                     "tool logo screen", "app logo screen",
+                    "asana app screen", "notion app screen",
+                    "slack app screen", "jira app screen",
+                    "trello app screen",
                     "software logo screen", "kanban board screen",
                     "code screen", "screen with code",
                     "laptop with code", "monitor with code",
@@ -845,6 +848,8 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     meta = " ".join(str(candidate.get(k) or "") for k in
                     ("tags_text", "page_url", "title", "name",
                      "download_url", "preview_url"))
+    # QR code na tela e afiliado legitimo, nao codigo de programacao
+    meta = re.sub(r"\bqr[ -]?code\b", "qrcode", meta.lower())
     tokens = _tokens(meta.replace("-", " "))
     hit = sorted(_BLOCKED_TOKENS & tokens)
     if hit:
@@ -852,7 +857,7 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     text = " " + " ".join(sorted(tokens)) + " "
     flat = " " + re.sub(r"[^a-z0-9]+", " ", meta.lower()) + " "
     for phrase in _BLOCKED_PHRASES:
-        if f" {phrase} " in flat or phrase in text:
+        if f" {phrase} " in flat or f" {phrase} " in text:
             return f"blocklist:{phrase}"
     for token, context in _CONTEXTUAL_BLOCK.items():
         if token in tokens and tokens & context:
@@ -914,6 +919,7 @@ def vetting_description_blocked(description: Any,
     descreve logo/fumaca/candlestick/tela borrada, APPROVE dele
     nao vale. Negacao explicita ("no logo visible") nao veta."""
     text = f"{description or ''} {correspondence or ''}".lower()
+    text = re.sub(r"\bqr[ -]?code\b", "qrcode", text)
     for phrase in _VETTING_BLOCKED_PHRASES:
         for m in re.finditer(r"\b" + re.escape(phrase) + r"\b",
                              text):

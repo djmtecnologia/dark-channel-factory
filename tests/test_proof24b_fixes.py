@@ -19,6 +19,12 @@ def test_blocklist_v6_trello_code():
         "dashboard report, no logo visible", "weekly report")
     assert vetting_description_blocked(
         "no logo, but Trello board visible", "planning")
+    assert not blocked_candidate_reason(
+        {"tags_text": "qr code screen laptop person"})
+    assert blocked_candidate_reason(
+        {"tags_text": "asana app screen laptop"})
+    assert not vetting_description_blocked(
+        "person scanning a QR code on screen", "affiliate")
 
 def test_normalize_single_evaluation():
     single = {"index": 1, "description": "person laptop",
@@ -30,6 +36,11 @@ def test_normalize_single_evaluation():
         contact_sheet_schema()) == {"evaluations": [single]}
     assert normalize_evaluations({"foo": 1},
         contact_sheet_schema()) == {"foo": 1}
+    # incompleta nao vira evaluations: NOT_VETTED, nao rejeicao
+    incomplete = {"index": 1, "description": "x",
+                  "decision": "APPROVE"}
+    assert normalize_evaluations(incomplete,
+        contact_sheet_schema()) == incomplete
 
 def test_qr_overlay_filter():
     # desktop_node importa runtime pesado; extrai so a funcao QR
@@ -54,11 +65,21 @@ def test_qr_overlay_filter():
     assert dn.qr_overlay_filter(None) is None
     assert dn.qr_overlay_filter("/nonexistent/qr.png") is None
     with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as f:
-        f.write(b"\x89PNG"); path = f.name
+        f.write(b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR"
+                + (220).to_bytes(4, "big")
+                + (220).to_bytes(4, "big") + b"\x08\x02\x00\x00\x00")
+        path = f.name
     try:
         fx = dn.qr_overlay_filter(path, 1920, 1080)
-        assert fx and "overlay=1640:708" in fx and "scale=220:220" in fx
-        # QR termina y=940-12.. acima legenda? faixa inferior direita
+        assert fx and "overlay=1640:556" in fx and "scale=220:220" in fx
+        # pad 244px termina y=800, acima da legenda (820)
+        with tempfile.NamedTemporaryFile(suffix=".png",
+                                         delete=False) as g:
+            g.write(b"not a png"); bad = g.name
+        try:
+            assert dn.qr_overlay_filter(bad, 1920, 1080) is None
+        finally:
+            os.unlink(bad)
     finally:
         os.unlink(path)
 

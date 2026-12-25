@@ -183,7 +183,8 @@ def normalize_evaluations(parsed, schema):
     if isinstance(parsed, list):
         return {"evaluations": parsed}
     if isinstance(parsed, dict) and "evaluations" not in parsed \
-            and {"index", "description", "decision"} <= set(parsed):
+            and {"index", "description", "correspondence",
+                 "relevance_score", "decision"} <= set(parsed):
         return {"evaluations": [parsed]}
     return parsed
 
