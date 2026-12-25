@@ -36,3 +36,26 @@ def test_partial_problem_beats():
  assert r["problem_beats"][0]["beat"]=="hook"
  assert r["problem_beats"][0]["kind"]=="incomplete_evidence"
  assert r["long_production_auto_approval_blocked"]
+
+def test_blocklist_v7_no_false_positive():
+ assert not blocked_candidate_reason({"tags_text":"developer reviewing dashboard on monitor"})
+ assert not blocked_candidate_reason({"tags_text":"person using google screen research"})
+ assert not blocked_candidate_reason({"tags_text":"dashboard icons screen"})
+ assert not blocked_candidate_reason({"tags_text":"woman face mask skincare"})
+ assert not vetting_description_blocked("dashboard with generic icons on screen")
+ assert not vetting_description_blocked("woman applying face mask skincare")
+
+def test_qr_windows_robust_and_scaled():
+ assert affiliate_qr_windows([{"duration_seconds":"60","way_number":"4"},{"duration_seconds":float("nan")},{"duration_seconds":30,"section":"cta_affiliate"}])==[[0,90]]
+ assert affiliate_qr_windows([{"duration_seconds":"abc","way_number":4}])==[]
+
+def test_incompatible_rejected_rest_ok():
+ cand={"hook":[{"source":"x","source_asset_id":"1"},{"source":"x","source_asset_id":"2"}]}
+ def ev(cid,desc): return {"candidate_id":cid,"description":desc,"correspondence":"matches","relevance_score":90,"decision":"APPROVE","model":"llava","image_sha256_sent":"a"*64,"preview_sha256":"b"*64}
+ def prov(b,c): return {"approved_ids":["x:1","x:2"],"evidence":[ev("x:1","masked person"),ev("x:2","person dashboard")]}
+ r=contact_sheet_vetting(cand,prov,max_calls=2)
+ assert r["status"]=="ok" and r["problem_beats"]==[] and r["rejected_ids"]["hook"]==["x:1"]
+ def prov2(b,c): return {"approved_ids":["x:1"],"evidence":[ev("x:1","masked person")]}
+ r=contact_sheet_vetting(cand,prov2,max_calls=2)
+ assert r["status"]=="partial" and r["problem_beats"][0]["kind"]=="no_approved_evidence"
+ assert r["long_production_auto_approval_blocked"]

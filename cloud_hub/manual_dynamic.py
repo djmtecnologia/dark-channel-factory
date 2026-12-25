@@ -805,7 +805,7 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "face mask person", "medical mask person",
                     "google icons", "google icon", "google logo",
                     "google apps screen", "app icons screen",
-                    "icons on screen", "app icons on screen",
+                    "app icons on screen",
                     "smartphone app icons", "phone app icons",
                     "application icons screen",
                     "desktop icons screen")
@@ -850,11 +850,11 @@ _CONTEXTUAL_BLOCK = {
     "crowd": {"street", "protest", "people", "busy"},
     "graph": {"random", "abstract", "animated", "numbers"},
     "numbers": {"random", "graph", "abstract"},
-    "mask": {"person", "face", "medical", "wearing"},
+    "mask": {"person", "medical", "wearing"},
     "masked": {"person", "man", "woman", "face"},
-    "google": {"icon", "icons", "logo", "apps", "screen"},
-    "icons": {"app", "application", "google", "desktop", "screen"},
-    "monitor": {"code", "programming", "developer"},
+    "google": {"icon", "icons", "logo", "apps"},
+    "icons": {"app", "application", "google", "desktop"},
+    "monitor": {"code", "programming"},
 }
 
 
@@ -929,10 +929,9 @@ _VETTING_BLOCKED_PHRASES = (
     "programming code on screen", "lines of programming",
     "code on monitor", "monitor with programming code",
     "person wearing a mask", "person wearing mask",
-    "masked person", "wearing a face mask", "face mask",
+    "masked person", "wearing a face mask", "medical mask",
     "google icons", "google icon", "google logo",
-    "app icons", "application icons", "icons on the screen",
-    "icons on screen", "desktop icons")
+    "app icons", "application icons", "desktop icons")
 
 
 def vetting_description_blocked(description: Any,
@@ -1829,17 +1828,29 @@ def contact_sheet_vetting(
                 beat_ids.discard(entry["candidate_id"])
                 rejected_by_beat[str(beat)].add(
                     entry["candidate_id"])
-                errors.append(
-                    f"{beat}: aprovado com descricao incompativel "
-                    f"rejeitado ({entry['candidate_id']})")
-                problem_beats.append({
-                    "beat": str(beat), "status": "PARTIAL",
+                # Rejeitado explicito nao contamina a batida se
+                # restarem aprovados com evidencia completa; sem
+                # restante, missing/no-approved abaixo bloqueia.
+                diagnostics.append({
+                    "beat": str(beat), "status": "REJECTED",
                     "kind": "incompatible_description",
                     "detail": "descricao da vetagem denuncia "
                               "visual incompativel; aprovado "
                               "rejeitado",
                     "candidate_ids": [entry["candidate_id"]]})
         missing_evidence = sorted(beat_ids - evidenced)
+        if not beat_ids:
+            problem_beats.append({
+                "beat": str(beat), "status": "PARTIAL",
+                "kind": "no_approved_evidence",
+                "detail": "nenhum aprovado com evidencia "
+                          "completa restou na batida",
+                "candidate_ids": []})
+            diagnostics.append(dict(problem_beats[-1],
+                                    status="NOT_VETTED"))
+            errors.append(
+                f"{beat}: nenhum aprovado com evidencia "
+                "completa (producao longa bloqueada)")
         if missing_evidence:
             problem_beats.append({
                 "beat": str(beat), "status": "PARTIAL",
@@ -2125,9 +2136,21 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
     batidas mostra so ultimos 12s, nunca video todo."""
     windows, cursor, total = [], 0.0, 0.0
     for scene in script_scenes or []:
-        duration = float(scene.get("duration_seconds") or 0)
-        if scene.get("way_number") == 4 or \
-                scene.get("section") == "cta_affiliate":
+        if not isinstance(scene, dict):
+            continue
+        try:
+            duration = float(scene.get("duration_seconds") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        if not math.isfinite(duration) or duration < 0:
+            duration = 0.0
+        way = scene.get("way_number")
+        try:
+            way = int(way) if way is not None else None
+        except (TypeError, ValueError):
+            way = None
+        if duration > 0 and (way == 4 or
+                scene.get("section") == "cta_affiliate"):
             windows.append([round(cursor, 2),
                             round(cursor + duration, 2)])
         cursor += duration; total = cursor
