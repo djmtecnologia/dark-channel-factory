@@ -58,7 +58,7 @@ OVERLAY_BAND = (480, 648, 1440, 784)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 5
+BLOCKLIST_VERSION = 6
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -782,7 +782,20 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "heart monitor", "heart rate monitor",
                     "crowd street", "street crowd",
                     "crowd protest", "protest crowd",
-                    "busy street crowd", "people crowd street")
+                    "busy street crowd", "people crowd street",
+                    # Prova 2026-12-24 noite: codigo na tela e
+                    # logo Trello/ferramenta visivel passaram.
+                    "trello", "trello board", "trello logo",
+                    "asana logo", "notion logo", "slack logo",
+                    "jira logo", "monday logo", "clickup logo",
+                    "tool logo screen", "app logo screen",
+                    "asana app screen", "notion app screen",
+                    "slack app screen", "jira app screen",
+                    "trello app screen",
+                    "software logo screen", "kanban board screen",
+                    "code screen", "screen with code",
+                    "laptop with code", "monitor with code",
+                    "programming language code")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -835,6 +848,8 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     meta = " ".join(str(candidate.get(k) or "") for k in
                     ("tags_text", "page_url", "title", "name",
                      "download_url", "preview_url"))
+    # QR code na tela e afiliado legitimo, nao codigo de programacao
+    meta = re.sub(r"\bqr[ -]?code\b", "qrcode", meta.lower())
     tokens = _tokens(meta.replace("-", " "))
     hit = sorted(_BLOCKED_TOKENS & tokens)
     if hit:
@@ -842,7 +857,7 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     text = " " + " ".join(sorted(tokens)) + " "
     flat = " " + re.sub(r"[^a-z0-9]+", " ", meta.lower()) + " "
     for phrase in _BLOCKED_PHRASES:
-        if f" {phrase} " in flat or phrase in text:
+        if f" {phrase} " in flat or f" {phrase} " in text:
             return f"blocklist:{phrase}"
     for token, context in _CONTEXTUAL_BLOCK.items():
         if token in tokens and tokens & context:
@@ -887,7 +902,13 @@ _VETTING_BLOCKED_PHRASES = (
     "medical heart", "ecg", "electrocardiogram",
     "heartbeat line", "heart monitor", "street crowd",
     "crowd on the street", "crowd of people on the street",
-    "protest crowd", "protest march", "people on the street")
+    "protest crowd", "protest march", "people on the street",
+    "trello", "asana logo", "notion logo", "slack logo",
+    "jira logo", "tool logo", "app logo", "software logo",
+    "kanban board", "code on a laptop", "code on the laptop",
+    "screen showing code", "screen with code",
+    "laptop showing code", "monitor showing code",
+    "programming code on screen", "lines of programming")
 
 
 def vetting_description_blocked(description: Any,
@@ -898,6 +919,7 @@ def vetting_description_blocked(description: Any,
     descreve logo/fumaca/candlestick/tela borrada, APPROVE dele
     nao vale. Negacao explicita ("no logo visible") nao veta."""
     text = f"{description or ''} {correspondence or ''}".lower()
+    text = re.sub(r"\bqr[ -]?code\b", "qrcode", text)
     for phrase in _VETTING_BLOCKED_PHRASES:
         for m in re.finditer(r"\b" + re.escape(phrase) + r"\b",
                              text):

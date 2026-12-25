@@ -2943,7 +2943,7 @@ class OpportunityProduction:
         # NOT_VETTED, nunca aprovacao.
         picks = vetting_picks(
             candidates, beat, self._asset_url_allowed,
-            limit=4 if str(beat) == "hook" else 6)
+            limit=4)  # folha menor todas batidas: 6 estourou/invalidou way_1
         if not picks:
             raise VisionVettingError(
                 "no_preview", "sem preview licenciado p/ vetagem",
@@ -3007,6 +3007,7 @@ class OpportunityProduction:
             "trading/forex/crypto charts, blurred or unreadable "
             "inbox/email screens, "
             "unreadable programming code, code on a laptop screen, "
+            "Trello/Asana/Notion/Slack/Jira or any tool/app logo, "
             "CAD/3D rendering or architectural models, blurred "
             "hands, abstract/random-number graphs, cartoon or "
             "flat/2D animation characters, medical heart/ECG "
@@ -5523,6 +5524,8 @@ class OpportunityProduction:
                 MUSIC_PROVENANCE if (getattr(
                     self, "_music_request", {}) or {})
                 .get("fulfilled") else None),
+            "affiliate_qr_path": (qr.get("path") if qr.get("status")
+                                  == "generated" else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}
