@@ -2046,6 +2046,24 @@ def _filter_piece_type(piece):
     return name, None
 
 
+QR_OVERLAY_SIZE = 220
+QR_OVERLAY_MARGIN = 48
+
+def qr_overlay_filter(qr_path, width=1920, height=1080):
+    """Filtro queima QR canto inferior direito seguro: acima da
+    legenda (MarginV30, zona y>=820 em 1080p -> QR termina
+    y=height-140), sem cobrir card WAY (y648-784 x480-1440:
+    QR x>=width-268). Sem arquivo valido = None, nunca promete."""
+    if not qr_path or os.path.islink(qr_path) or \
+            not os.path.isfile(qr_path):
+        return None
+    size = QR_OVERLAY_SIZE if height >= 1080 else 160
+    x = width - size - QR_OVERLAY_MARGIN
+    y = height - size - 140
+    return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
+            f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}[vqr];"
+            f"[vqr]")
+
 def validate_filter_complex_media_types(filter_complex):
     """Valida tipos (vídeo/áudio) das cadeias do filter_complex.
 
@@ -2705,23 +2723,42 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # Shorts); só queima a legenda amarela no longo, como abaixo.
         print("🎬 [PILOTO] Shorts derivados pulados; queimando legendas no longo...")
         best_enc = detect_best_encoder()
-        args_burn = [
-            ffmpeg_exe, "-i", output_long_clean,
-            "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
-            "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
-            "-pix_fmt", best_enc["pix_fmt"]
-        ]
+        _qr_fx = qr_overlay_filter(
+            (job_data or {}).get("affiliate_qr_path"), w, h)
+        if _qr_fx:
+            args_burn = [
+                ffmpeg_exe, "-i", output_long_clean,
+                "-loop", "1", "-i",
+                (job_data or {}).get("affiliate_qr_path"),
+                "-filter_complex",
+                _qr_fx + f"subtitles='{safe_srt}':force_style="
+                f"'Alignment=2,FontSize=18,Outline=2,Shadow=1,"
+                f"MarginV={LONG_SUBTITLE_MARGIN_V},"
+                "PrimaryColour=&H00FFFF&'[vout]",
+                "-map", "[vout]", "-map", "0:a",
+                "-c:v", best_enc["encoder"],
+                "-preset", best_enc["preset"],
+                "-pix_fmt", best_enc["pix_fmt"], "-shortest"]
+        else:
+            args_burn = [
+                ffmpeg_exe, "-i", output_long_clean,
+                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
+                "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
+                "-pix_fmt", best_enc["pix_fmt"]
+            ]
         if best_enc["args"]:
             args_burn.extend(best_enc["args"])
         args_burn.extend(["-c:a", "copy", output_long, "-y"])
         res_burn = run_monitored_subprocess(to_relative_args(args_burn), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
         if res_burn.returncode != 0:
-            args_burn_cpu = [
-                ffmpeg_exe, "-i", output_long_clean,
-                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
-                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-                "-c:a", "copy", output_long, "-y"
-            ]
+            args_burn_cpu = list(args_burn)
+            _i = args_burn_cpu.index("-c:v")
+            args_burn_cpu[_i+1] = "libx264"
+            _i = args_burn_cpu.index("-preset")
+            args_burn_cpu[_i+1] = "ultrafast"
+            _i = args_burn_cpu.index("-pix_fmt")
+            args_burn_cpu[_i+1] = "yuv420p"
+            # args_burn ja traz -c:a copy/output/-y
             res_burn = run_monitored_subprocess(to_relative_args(args_burn_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
             if res_burn.returncode != 0:
                 _record_render_failure(

@@ -58,7 +58,7 @@ OVERLAY_BAND = (480, 648, 1440, 784)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 5
+BLOCKLIST_VERSION = 6
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -782,7 +782,17 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "heart monitor", "heart rate monitor",
                     "crowd street", "street crowd",
                     "crowd protest", "protest crowd",
-                    "busy street crowd", "people crowd street")
+                    "busy street crowd", "people crowd street",
+                    # Prova 2026-12-24 noite: codigo na tela e
+                    # logo Trello/ferramenta visivel passaram.
+                    "trello", "trello board", "trello logo",
+                    "asana logo", "notion logo", "slack logo",
+                    "jira logo", "monday logo", "clickup logo",
+                    "tool logo screen", "app logo screen",
+                    "software logo screen", "kanban board screen",
+                    "code screen", "screen with code",
+                    "laptop with code", "monitor with code",
+                    "programming language code")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -887,7 +897,13 @@ _VETTING_BLOCKED_PHRASES = (
     "medical heart", "ecg", "electrocardiogram",
     "heartbeat line", "heart monitor", "street crowd",
     "crowd on the street", "crowd of people on the street",
-    "protest crowd", "protest march", "people on the street")
+    "protest crowd", "protest march", "people on the street",
+    "trello", "asana logo", "notion logo", "slack logo",
+    "jira logo", "tool logo", "app logo", "software logo",
+    "kanban board", "code on a laptop", "code on the laptop",
+    "screen showing code", "screen with code",
+    "laptop showing code", "monitor showing code",
+    "programming code on screen", "lines of programming")
 
 
 def vetting_description_blocked(description: Any,

@@ -122,7 +122,7 @@ DEFAULT_TIMEOUT_SECONDS = 420
 # Pos-#43: cache hit reaproveitou aprovacoes anteriores a
 # blocklist v3/v4 (CAD/codigo voltaram). Versao entra na chave
 # e no meta: bump invalida todo cache antigo e re-veta.
-VETTING_CACHE_VERSION = 2
+VETTING_CACHE_VERSION = 3
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -170,6 +170,22 @@ def _valid_score(value: Any, minimum: Any = None,
     if isinstance(maximum, (int, float)) and value > maximum:
         return False
     return True
+
+
+def normalize_evaluations(parsed, schema):
+    """llava as vezes devolve 1 avaliacao solta (way_1 24/12:
+    objeto unico sem evaluations, 272s jogados fora) ou lista
+    no topo. Normaliza p/ {"evaluations": [...]} sem inventar
+    evidencia: campos continuam validados depois."""
+    if not isinstance(schema, dict) or "evaluations" not in \
+            (schema.get("required") or []):
+        return parsed
+    if isinstance(parsed, list):
+        return {"evaluations": parsed}
+    if isinstance(parsed, dict) and "evaluations" not in parsed \
+            and {"index", "description", "decision"} <= set(parsed):
+        return {"evaluations": [parsed]}
+    return parsed
 
 
 class OllamaVisionClient:
@@ -397,6 +413,7 @@ class OllamaVisionClient:
                 text = data.get("response") if isinstance(data, dict) else None
                 try:
                     parsed = parse_json_object(text)
+                    parsed = normalize_evaluations(parsed, schema)
                 except VisionVettingError as exc:
                     exc.diagnostic.update(
                         model=self.model, duration_seconds=round(duration, 2),
