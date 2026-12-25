@@ -1567,9 +1567,9 @@ def select_shot_candidates(
             if key in used_ids or (sha and sha in used_sha):
                 continue
             if isinstance(vetted_ids, dict):
-                beat_approved = vetted_ids.get(str(shot.get("beat")))
-                if beat_approved is not None and \
-                        key not in beat_approved:
+                beat_approved = vetted_ids.get(
+                    str(shot.get("beat"))) or set()
+                if key not in beat_approved:
                     continue
             elif vetted_ids is not None and key not in vetted_ids:
                 continue
@@ -2164,3 +2164,70 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
         else:
             merged.append(list(win))
     return merged
+
+
+def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
+                         *, remaining_calls, progress=None):
+    """Veta candidatos de resgate antes da selecao.
+
+    So aprovado com evidencia completa entra em approved_ids;
+    rejeitado/incompleto/sem teto fica excluido, partial e
+    longo fail-closed. Retorna ids excluidos."""
+    new_by_beat = {b: c for b, c in (new_by_beat or {}).items() if c}
+    if not new_by_beat:
+        return []
+    all_new = {f"{c.get('source')}:{c.get('source_asset_id')}"
+               for cs in new_by_beat.values() for c in cs}
+    if vision_provider is None or remaining_calls is None:
+        remaining_calls = 0
+    if remaining_calls <= 0:
+        vetting["status"] = "partial"
+        for beat in new_by_beat:
+            vetting.setdefault("problem_beats", []).append({
+                "beat": beat, "status": "NOT_VETTED",
+                "kind": "rescue_unvetted_excluded",
+                "detail": "teto de vetagem esgotado; candidatos "
+                          "de resgate excluidos"})
+        vetting.setdefault("errors", []).append(
+            "resgate sem teto de vetagem: candidatos excluidos, "
+            "longo bloqueado")
+        vetting["long_production_auto_approval_blocked"] = True
+        return sorted(all_new)
+    rv = contact_sheet_vetting(new_by_beat, vision_provider,
+                               max_calls=remaining_calls,
+                               progress=progress)
+    vetting["calls_used"] = int(vetting.get("calls_used") or 0) \
+        + int(rv.get("calls_used") or 0)
+    vetting["http_calls_used"] = int(
+        vetting.get("http_calls_used") or 0) + int(
+        rv.get("http_calls_used") or 0)
+    evidenced = {(str(e.get("beat")), str(e.get("candidate_id")))
+                 for e in rv.get("candidate_evidence") or []
+                 if isinstance(e, dict) and valid_vetting_evidence(e)
+                 and not vetting_description_blocked(
+                     e.get("description"), e.get("correspondence"))}
+    approved = vetting.get("approved_ids")
+    if not isinstance(approved, dict):
+        approved = {}
+        vetting["approved_ids"] = approved
+    for beat, ids in (rv.get("approved_ids") or {}).items():
+        approved.setdefault(beat, set()).update(
+            i for i in ids if (str(beat), str(i)) in evidenced)
+    for beat, ids in (rv.get("rejected_ids") or {}).items():
+        cur = vetting.setdefault("rejected_ids", {})
+        cur[beat] = sorted(set(cur.get(beat) or []) | set(ids))
+    vetting.setdefault("candidate_evidence", []).extend(
+        rv.get("candidate_evidence") or [])
+    excluded = sorted({
+        f"{c.get('source')}:{c.get('source_asset_id')}"
+        for beat, cs in new_by_beat.items() for c in cs
+        if f"{c.get('source')}:{c.get('source_asset_id')}"
+        not in (approved.get(beat) or set())})
+    if rv.get("status") != "ok" or excluded:
+        vetting["status"] = "partial"
+        vetting.setdefault("problem_beats", []).extend(
+            rv.get("problem_beats") or [])
+        vetting.setdefault("errors", []).extend(rv.get("errors") or [])
+    vetting["long_production_auto_approval_blocked"] = \
+        vetting.get("status") != "ok"
+    return excluded
