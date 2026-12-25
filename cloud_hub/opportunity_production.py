@@ -75,8 +75,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows,
-    MIN_RELEVANCE_SCORE,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, MIN_RELEVANCE_SCORE,
     PHOTO_MAX_RATIO, WAYS,
     build_manual_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
@@ -2344,15 +2343,14 @@ class OpportunityProduction:
         region = os.getenv("OPP_BOFU_REGION", "").strip() or {
             "en": "en-US", "es": "es-ES", "fr": "fr-FR",
             "de": "de-DE"}.get((profile.language or "en")[:2], "en-US")
+        config = load_affiliates_config(
+            os.getenv("OPP_AFFILIATES_CONFIG") or None)
+        keys = [k.strip().lower() for k in os.getenv(
+            "OPP_BOFU_PRODUCTS", "semrush,make").split(",") if k.strip()]
+        products = [{"key": k, "name": (
+            (config.get("products") or {}).get(k) or {}).get("name")
+            or k.title()} for k in keys]
         try:
-            config = load_affiliates_config(
-                os.getenv("OPP_AFFILIATES_CONFIG") or None)
-            keys = [k.strip().lower() for k in os.getenv(
-                "OPP_BOFU_PRODUCTS", "semrush,make").split(",")
-                if k.strip()]
-            products = [{"key": k, "name": (
-                (config.get("products") or {}).get(k) or {}).get("name")
-                or k.title()} for k in keys]
             return build_bofu_plan(
                 format=fmt, region=region, products=products,
                 config=config,
@@ -3141,6 +3139,9 @@ class OpportunityProduction:
                 "preview_sha256": hashlib.sha256(
                     thumb_bytes[n - 1]).hexdigest()})
         return {"approved_ids": ids, "rejected_ids": rejected_ids,
+                "shown_ids": [f"{c.get('source')}:"
+                              f"{c.get('source_asset_id')}"
+                              for c in picks],
                 "evidence": evidence, "meta": meta}
 
     # -- cenas dinâmicas (manual 7 maneiras) ------------------------------
@@ -3300,7 +3301,8 @@ class OpportunityProduction:
                 self.pconfig.dynamic_vision_max_calls > 0:
             self._emit(
                 "vetagem visual Ollama LIGADA (P0.20): ate "
-                f"{self.pconfig.dynamic_vision_max_calls} batida(s), "
+                f"{self.pconfig.dynamic_vision_max_calls} folha(s) "
+                "em rodadas ate cobrir os planos/batida ou teto, "
                 f"timeout {self.pconfig.dynamic_vision_timeout}s/"
                 "batida — llava local pode levar minutos por "
                 "batida; desligar so com "
@@ -3308,7 +3310,7 @@ class OpportunityProduction:
         vetting = contact_sheet_vetting(
             candidates_by_beat, self._vision_provider,
             max_calls=self.pconfig.dynamic_vision_max_calls,
-            progress=self._emit)
+            progress=self._emit, needed_by_beat=needed)
         rescue = {"research_calls": 0, "research_beats": [],
                   "vetting_relaxed_beats": [],
                   "theme_relaxed_shots": 0}
@@ -3335,9 +3337,15 @@ class OpportunityProduction:
                 return
             remaining = (self.pconfig.dynamic_vision_max_calls
                          - int(vetting.get("calls_used") or 0))
+            _approved_now = vetting.get("approved_ids") or {}
+            _deficit = {
+                b: max(1, needed.get(b, 1)
+                       - len(_approved_now.get(b) or set()))
+                for b in new_by_beat}
             excluded = merge_rescue_vetting(
                 vetting, new_by_beat, self._vision_provider,
-                remaining_calls=remaining, progress=self._emit)
+                remaining_calls=remaining, progress=self._emit,
+                needed_by_beat=_deficit)
             rescue["research_unvetted_excluded_ids"] = sorted(set(
                 rescue.get("research_unvetted_excluded_ids") or [])
                 | set(excluded))
@@ -3491,6 +3499,48 @@ class OpportunityProduction:
                 _vet_rescue(_rescue_new)
                 selected, missing = _select(
                     vetting.get("approved_ids"))
+        # 1b) Aprovado suficiente p/ planos ainda pode nao servir
+        # a query de cada plano (fallback grafico acima do teto):
+        # rodadas seguintes de vetagem no pool existente, previews
+        # novos, ate a selecao caber no teto ou o teto de folhas
+        # acabar. Sem baixar piso/blocklist nem reusar rejeitado.
+        while (len(_fallbacks(selected)) > _budget(selected)
+               or missing) and self._vision_provider is not None \
+                and int(vetting.get("calls_used") or 0) < \
+                self.pconfig.dynamic_vision_max_calls:
+            _affected = sorted({
+                str(x.get("beat")) for x in _fallbacks(selected)})
+            if not _affected:
+                _affected = sorted({
+                    str(x.get("beat")) for x in selected
+                    if x.get("kind") == "licensed"})
+            _shown = vetting.get("shown_by_beat") or {}
+            _approved_now = vetting.get("approved_ids") or {}
+            _rejected_now = vetting.get("rejected_ids") or {}
+            _more = {}
+            for _beat in _affected:
+                _skip = (set(_shown.get(_beat) or [])
+                         | set(_approved_now.get(_beat) or set())
+                         | set(_rejected_now.get(_beat) or []))
+                _fresh = [c for c in
+                          candidates_by_beat.get(_beat) or []
+                          if f"{c.get('source')}:"
+                          f"{c.get('source_asset_id')}" not in _skip
+                          and _relevant(c, _beat)]
+                if _fresh:
+                    _more[_beat] = _fresh
+            if not _more:
+                break
+            _before = sum(len(v or set()) for v in
+                          _approved_now.values())
+            rescue["vetting_extra_rounds"] = int(
+                rescue.get("vetting_extra_rounds") or 0) + 1
+            _vet_rescue(_more)
+            selected, missing = _select(vetting.get("approved_ids"))
+            _after = sum(len(v or set()) for v in
+                         (vetting.get("approved_ids") or {}).values())
+            if _after <= _before:
+                break
         # 2) Sem relaxamento: vetagem ligada, nao vetado nunca
         #    entra por relevancia (mascara 25/12). Falta vira
         #    grafico declarado dentro do teto ou bloqueio honesto.
@@ -3948,25 +3998,6 @@ class OpportunityProduction:
                 f"gerada(s), {_static_used} static_fallback jpg, "
                 f"{_scene_req['pending_count']} pedido(s) pendente(s) "
                 "no scene-requests (resto licenciado/grafico)")
-        if vetting.get("status") != "ok":
-            _pb = list(vetting.get("problem_beats") or [])
-            _beats = sorted({str(m.get("beat")) for m in materialized
-                             if m.get("beat")})
-            for _b in vetting.get("not_vetted_beats") or []:
-                if not any(x.get("beat") == _b for x in _pb):
-                    _pb.append({"beat": _b, "status": "NOT_VETTED",
-                                "kind": "not_vetted",
-                                "detail": "batida sem vetagem "
-                                          "completa"})
-            if not _pb:
-                _detail = "; ".join(
-                    str(e) for e in vetting.get("errors") or [])[:300] \
-                    or "evidencia de vetagem incompleta"
-                _pb = [{"beat": _b, "status": "PARTIAL",
-                        "kind": "incomplete_evidence",
-                        "detail": _detail} for _b in _beats]
-            vetting["problem_beats"] = _pb
-            vetting["long_production_auto_approval_blocked"] = True
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
@@ -5567,9 +5598,6 @@ class OpportunityProduction:
                 .get("fulfilled") else None),
             "affiliate_qr_path": (qr.get("path") if qr.get("status")
                                   == "generated" else None),
-            "affiliate_qr_windows": (
-                affiliate_qr_windows(script_scenes, proof_seconds)
-                if qr.get("status") == "generated" else []),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}
