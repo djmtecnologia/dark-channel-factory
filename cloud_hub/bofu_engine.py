@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 from urllib.parse import urlparse
@@ -113,7 +114,9 @@ _PHRASES = {
 _FORBIDDEN = re.compile(
     r"(?i)guaranteed income|renda garantida|ingresos garantizados|"
     r"revenu garanti|garantiertes einkommen|get rich|secret trick")
-_PLACEHOLDER = re.compile(r"(?i)SEU_LINK|YOUR_LINK|placeholder|example\.")
+_PLACEHOLDER = re.compile(
+    r"(?i)SEU[_-]?LINK|YOUR[_-]?LINK|placeholder|example\.|"
+    r"localhost|todo|change[_-]?me|insert[_-]?link")
 
 
 def _clean(value: Any, limit: int = 300) -> str:
@@ -204,7 +207,13 @@ def _price_line(product_info: Dict[str, Any], region: str) -> str:
     amount = _clean(evidence.get("amount"), 40)
     source = _clean(evidence.get("source"), 120)
     checked = _clean(evidence.get("checked_at"), 20)
-    if amount and source and re.match(r"^\d{4}-\d{2}-\d{2}$", checked):
+    try:
+        checked_date = date.fromisoformat(checked)
+    except ValueError:
+        checked_date = None
+    if (amount and re.fullmatch(r"[0-9][0-9., ]{0,20}", amount)
+            and source and checked_date
+            and checked_date <= date.today()):
         return (f"{amount} ({REGIONS[region]['currency']}, "
                 f"{source}, {checked})")
     return _PHRASES[region][4]
@@ -227,6 +236,8 @@ def build_bofu_script(*, format: str, region: str,
         raise ValueError(f"regiao invalida: {region}")
     presented = [str(p.get("key") or "").strip().lower()
                  for p in products if p.get("key")]
+    if len(set(presented)) != len(presented):
+        raise ValueError("ferramenta apresentada duplicada")
     if format == "comparison" and len(presented) < 2:
         raise ValueError("comparison exige 2+ ferramentas apresentadas")
     if not presented:
@@ -234,12 +245,16 @@ def build_bofu_script(*, format: str, region: str,
     hook, criteria, worth, skip, _price, verdict, next_video = \
         _PHRASES[region]
     names = [_clean(p.get("name"), 60) or p["key"] for p in products]
+    title_words = {"en-US": ("vs", "alternative", "review"),
+                   "es-ES": ("vs", "alternativa a", "reseña de"),
+                   "fr-FR": ("vs", "alternative à", "avis sur"),
+                   "de-DE": ("vs", "Alternative zu", "Test:")}[region]
     if format == "comparison":
-        title = f"{names[0]} vs {names[1]}"
+        title = f"{names[0]} {title_words[0]} {names[1]}"
     elif format == "alternative":
-        title = f"{names[0]} alternative"
+        title = f"{title_words[1]} {names[0]}"
     else:
-        title = f"{names[0]} review"
+        title = f"{title_words[2]} {names[0]}"
     beats: List[Dict[str, Any]] = [
         {"beat": "hook", "narration": hook},
         {"beat": "criteria", "narration": criteria}]
@@ -267,7 +282,11 @@ def build_bofu_script(*, format: str, region: str,
         cta_text = _localized(product_cfg, "cta_hooks", region,
                               _CTA_DEFAULT)
         if qr_available:
-            cta_text += " QR code on screen."
+            cta_text += " " + {
+                "en-US": "QR code on screen.",
+                "es-ES": "Código QR en pantalla.",
+                "fr-FR": "Code QR à l'écran.",
+                "de-DE": "QR-Code auf dem Bildschirm."}[region]
         disclosure = _localized(product_cfg, "disclosure", region,
                                 _DISCLOSURE_DEFAULT)
         beats.append({"beat": "cta_affiliate", "scene": "dedicated_cta",
@@ -317,7 +336,7 @@ def build_description_and_pinned(script: Dict[str, Any],
     disclosure = _localized(product_cfg, "disclosure", region,
                             _DISCLOSURE_DEFAULT)
     lines = [script["title"], "",
-             f"Currency: {script['currency']}. "
+             f"{script['currency']}. "
              f"{_PHRASES[region][4]}"]
     pinned = None
     if affiliate.get("status") == "configured" and affiliate.get("url"):
@@ -325,8 +344,7 @@ def build_description_and_pinned(script: Dict[str, Any],
                   disclosure]
         pinned = (f"{affiliate['product_name']}: {affiliate['url']} "
                   f"— {disclosure}")
-    else:
-        lines += ["", disclosure]
+    # Sem afiliado configurado, sem disclosure de link inexistente.
     return {"description": "\n".join(lines),
             "pinned_comment": pinned,
             "affiliate_status": affiliate.get("status",

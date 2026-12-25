@@ -2342,14 +2342,15 @@ class OpportunityProduction:
         region = os.getenv("OPP_BOFU_REGION", "").strip() or {
             "en": "en-US", "es": "es-ES", "fr": "fr-FR",
             "de": "de-DE"}.get((profile.language or "en")[:2], "en-US")
-        config = load_affiliates_config(
-            os.getenv("OPP_AFFILIATES_CONFIG") or None)
-        keys = [k.strip().lower() for k in os.getenv(
-            "OPP_BOFU_PRODUCTS", "semrush,make").split(",") if k.strip()]
-        products = [{"key": k, "name": (
-            (config.get("products") or {}).get(k) or {}).get("name")
-            or k.title()} for k in keys]
         try:
+            config = load_affiliates_config(
+                os.getenv("OPP_AFFILIATES_CONFIG") or None)
+            keys = [k.strip().lower() for k in os.getenv(
+                "OPP_BOFU_PRODUCTS", "semrush,make").split(",")
+                if k.strip()]
+            products = [{"key": k, "name": (
+                (config.get("products") or {}).get(k) or {}).get("name")
+                or k.title()} for k in keys]
             return build_bofu_plan(
                 format=fmt, region=region, products=products,
                 config=config,

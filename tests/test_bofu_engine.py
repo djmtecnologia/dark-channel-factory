@@ -109,3 +109,25 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn(); print("ok", name)
     print("bofu tests passed")
+
+def test_review_price_date_qr_localized_placeholder_variants():
+    assert validate_affiliate_link("https://seu-link.com/x")
+    assert validate_affiliate_link("https://localhost/x")
+    for checked in ("9999-99-99", "2999-01-01"):
+        plan = build_bofu_plan(
+            format="review", region="es-ES", products=[{
+                "key": "make", "name": "Make",
+                "price_evidence": {"amount": "10", "source": "site",
+                                   "checked_at": checked}}],
+            config=CONFIG, affiliate_product="make", qr_available=True)
+        text = " ".join(b["narration"] for b in plan["script"]["beats"])
+        assert "10 (EUR" not in text
+    cfg = __import__("copy").deepcopy(CONFIG)
+    cfg["products"]["make"]["links"]["es-ES"] = "https://make.com/x"
+    plan = build_bofu_plan(format="review", region="es-ES",
+                           products=[PRODUCTS[1]], config=cfg,
+                           affiliate_product="make", qr_available=True)
+    text = " ".join(b["narration"] for b in plan["script"]["beats"])
+    assert "Código QR en pantalla" in text
+    assert "QR code on screen" not in text
+    assert plan["script"]["title"].startswith("reseña de")
