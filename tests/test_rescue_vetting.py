@@ -55,3 +55,19 @@ def test_no_approved_graphic_fallback_declared():
 if __name__=="__main__":
     for n,f in sorted(globals().items()):
         if n.startswith("test_"): f(); print(n,"ok")
+
+def test_rescue_no_provider_partial_blocked():
+    v=base(); excluded=merge_rescue_vetting(
+        v,{"hook":[cand(7)]},None,remaining_calls=None)
+    assert excluded==["pexels:7"] and v["status"]=="partial"
+    assert v["long_production_auto_approval_blocked"] is True
+    assert v["problem_beats"]
+
+def test_rescue_approved_other_beat_still_excluded():
+    v=base(); v["approved_ids"]={"way_1":{"pexels:8"}}
+    def provider(beat,cands):
+        return {"approved_ids":[],"evidence":[],
+                "meta":{"http_calls":1}}
+    excluded=merge_rescue_vetting(
+        v,{"hook":[cand(8)]},provider,remaining_calls=1)
+    assert excluded==["pexels:8"] and v["status"]=="partial"
