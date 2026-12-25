@@ -58,7 +58,7 @@ OVERLAY_BAND = (480, 648, 1440, 784)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 6
+BLOCKLIST_VERSION = 7
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -795,7 +795,20 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "software logo screen", "kanban board screen",
                     "code screen", "screen with code",
                     "laptop with code", "monitor with code",
-                    "programming language code")
+                    "programming language code",
+                    # Prova 2026-12-25: codigo no monitor final,
+                    # pessoa de mascara e icones Google/app.
+                    "code on monitor", "monitor code",
+                    "programming on monitor", "developer monitor code",
+                    "masked person", "person wearing mask",
+                    "man wearing mask", "woman wearing mask",
+                    "face mask person", "medical mask person",
+                    "google icons", "google icon", "google logo",
+                    "google apps screen", "app icons screen",
+                    "app icons on screen",
+                    "smartphone app icons", "phone app icons",
+                    "application icons screen",
+                    "desktop icons screen")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -837,6 +850,11 @@ _CONTEXTUAL_BLOCK = {
     "crowd": {"street", "protest", "people", "busy"},
     "graph": {"random", "abstract", "animated", "numbers"},
     "numbers": {"random", "graph", "abstract"},
+    "mask": {"person", "medical", "wearing"},
+    "masked": {"person", "man", "woman", "face"},
+    "google": {"icon", "icons", "logo", "apps"},
+    "icons": {"app", "application", "google", "desktop"},
+    "monitor": {"code", "programming"},
 }
 
 
@@ -908,7 +926,12 @@ _VETTING_BLOCKED_PHRASES = (
     "kanban board", "code on a laptop", "code on the laptop",
     "screen showing code", "screen with code",
     "laptop showing code", "monitor showing code",
-    "programming code on screen", "lines of programming")
+    "programming code on screen", "lines of programming",
+    "code on monitor", "monitor with programming code",
+    "person wearing a mask", "person wearing mask",
+    "masked person", "wearing a face mask", "medical mask",
+    "google icons", "google icon", "google logo",
+    "app icons", "application icons", "desktop icons")
 
 
 def vetting_description_blocked(description: Any,
@@ -1647,6 +1670,11 @@ def contact_sheet_vetting(
                 "http_calls_used": 0, "vetted_beats": 0,
                 "beats": beats_with_candidates,
                 "not_vetted_beats": list(beats_with_candidates),
+                "problem_beats": [{"beat": b,
+                                   "status": "NOT_VETTED",
+                                   "kind": "skipped",
+                                   "detail": reason}
+                                  for b in beats_with_candidates],
                 "long_production_auto_approval_blocked": True,
                 "approved_ids": None,
                 "rejected_ids": {},
@@ -1669,6 +1697,7 @@ def contact_sheet_vetting(
     http_calls = 0
     errors: List[str] = []
     diagnostics: List[Dict[str, Any]] = []
+    problem_beats: List[Dict[str, Any]] = []
     not_vetted_beats: List[str] = []
     vetted_beats = 0
     _beat_items = list(candidates_by_beat.items())
@@ -1799,11 +1828,38 @@ def contact_sheet_vetting(
                 beat_ids.discard(entry["candidate_id"])
                 rejected_by_beat[str(beat)].add(
                     entry["candidate_id"])
-                errors.append(
-                    f"{beat}: aprovado com descricao incompativel "
-                    f"rejeitado ({entry['candidate_id']})")
+                # Rejeitado explicito nao contamina a batida se
+                # restarem aprovados com evidencia completa; sem
+                # restante, missing/no-approved abaixo bloqueia.
+                diagnostics.append({
+                    "beat": str(beat), "status": "REJECTED",
+                    "kind": "incompatible_description",
+                    "detail": "descricao da vetagem denuncia "
+                              "visual incompativel; aprovado "
+                              "rejeitado",
+                    "candidate_ids": [entry["candidate_id"]]})
         missing_evidence = sorted(beat_ids - evidenced)
+        if not beat_ids:
+            problem_beats.append({
+                "beat": str(beat), "status": "PARTIAL",
+                "kind": "no_approved_evidence",
+                "detail": "nenhum aprovado com evidencia "
+                          "completa restou na batida",
+                "candidate_ids": []})
+            diagnostics.append(dict(problem_beats[-1],
+                                    status="NOT_VETTED"))
+            errors.append(
+                f"{beat}: nenhum aprovado com evidencia "
+                "completa (producao longa bloqueada)")
         if missing_evidence:
+            problem_beats.append({
+                "beat": str(beat), "status": "PARTIAL",
+                "kind": "incomplete_evidence",
+                "detail": "aprovados sem evidencia semantica "
+                          "individual completa",
+                "candidate_ids": missing_evidence[:10]})
+            diagnostics.append(dict(problem_beats[-1],
+                                    status="NOT_VETTED"))
             errors.append(
                 f"{beat}: aprovados sem evidência semântica "
                 "individual: " + ", ".join(missing_evidence[:10])
@@ -1816,7 +1872,25 @@ def contact_sheet_vetting(
                 f"{len(beat_ids)} aprovado(s), "
                 f"{max(0, len(candidates) - len(beat_ids))} "
                 "vetado(s)/nao aprovado(s)")
+    for _b in not_vetted_beats:
+        if not any(x.get("beat") == _b for x in problem_beats):
+            _diag = next((d for d in diagnostics
+                          if d.get("beat") == _b), {})
+            problem_beats.append({
+                "beat": _b, "status": "NOT_VETTED",
+                "kind": _diag.get("kind") or "not_vetted",
+                "detail": _diag.get("detail") or
+                          "batida sem vetagem completa"})
+    if errors and not problem_beats:
+        # Partial nunca sem batida/motivo: erro sem batida
+        # identificada vira problema explicito de todas.
+        for _b in beats_with_candidates:
+            problem_beats.append({
+                "beat": _b, "status": "PARTIAL",
+                "kind": "incomplete_evidence",
+                "detail": "; ".join(errors)[:300]})
     status = ("ok" if not errors and not not_vetted_beats
+              and not problem_beats
               and vetted_beats >= len(beats_with_candidates)
               else "partial")
     return {"status": status,
@@ -1824,6 +1898,7 @@ def contact_sheet_vetting(
             "vetted_beats": vetted_beats,
             "beats": beats_with_candidates,
             "not_vetted_beats": not_vetted_beats,
+            "problem_beats": problem_beats,
             "diagnostics": diagnostics,
             "candidate_evidence": candidate_evidence,
             # P0.22 fail-closed: qualquer coisa diferente de ok
@@ -2055,3 +2130,37 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
 
 def shot_sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+def affiliate_qr_windows(script_scenes, proof_seconds=None):
+    """Janelas QR: way_4 afiliado + CTA final; prova sem essas
+    batidas mostra so ultimos 12s, nunca video todo."""
+    windows, cursor, total = [], 0.0, 0.0
+    for scene in script_scenes or []:
+        if not isinstance(scene, dict):
+            continue
+        try:
+            duration = float(scene.get("duration_seconds") or 0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        if not math.isfinite(duration) or duration < 0:
+            duration = 0.0
+        way = scene.get("way_number")
+        try:
+            way = int(way) if way is not None else None
+        except (TypeError, ValueError):
+            way = None
+        if duration > 0 and (way == 4 or
+                scene.get("section") == "cta_affiliate"):
+            windows.append([round(cursor, 2),
+                            round(cursor + duration, 2)])
+        cursor += duration; total = cursor
+    if not windows and total > 0:
+        windows = [[round(max(0.0, total - 12.0), 2),
+                    round(total, 2)]]
+    merged = []
+    for win in windows:
+        if merged and win[0] <= merged[-1][1] + 0.01:
+            merged[-1][1] = max(merged[-1][1], win[1])
+        else:
+            merged.append(list(win))
+    return merged
