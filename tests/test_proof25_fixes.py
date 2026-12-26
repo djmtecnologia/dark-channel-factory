@@ -8,7 +8,7 @@ _consts=[n for n in _tree.body if isinstance(n,ast.Assign) and getattr(n.targets
 _ns={"os":os};exec(compile(ast.Module(body=_consts+_nodes,type_ignores=[]),"qr","exec"),_ns)
 class desktop_node: qr_overlay_filter=staticmethod(_ns["qr_overlay_filter"])
 def test_blocklist_v7():
- assert BLOCKLIST_VERSION==7
+ assert BLOCKLIST_VERSION==8
  for meta in ["code on monitor developer","masked person office","google icons screen","app icons on screen"]:
   assert blocked_candidate_reason({"tags_text":meta}),meta
  assert not blocked_candidate_reason({"tags_text":"person reviewing dashboard results"})
