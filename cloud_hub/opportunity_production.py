@@ -94,6 +94,7 @@ from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
     plan_scene_mix, write_music_request, write_scene_requests)
 from cloud_hub.bofu_engine import build_bofu_plan, load_affiliates_config
+from cloud_hub.playbook_integration import playbook_report, queue_order
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -1817,6 +1818,10 @@ class OpportunityProduction:
                             and not item.get("evidence_expired"):
                         continue
                     visible.append(item)
+                from cloud_hub.opportunity_engine import OpportunityEngine as _OE
+                visible = queue_order(
+                    [_OE._row_to_dict(v, now=now) for v in visible],
+                    now)
                 if rank is None or rank < 1 or rank > len(visible):
                     raise OpportunityBlocked(
                         f"rank {rank} fora da lista do perfil "
@@ -1825,6 +1830,8 @@ class OpportunityProduction:
                 rows = [visible[rank - 1]]
                 resolved_rank = rank
         from cloud_hub.opportunity_engine import OpportunityEngine
+        if rows and isinstance(rows[0].get("brief"), dict):
+            return rows[0], resolved_rank
         return OpportunityEngine._row_to_dict(rows[0], now=now), \
             resolved_rank
 
@@ -2490,6 +2497,21 @@ class OpportunityProduction:
                 "youtube": 0},
             "upload_enabled": False, "publishes": False,
             "bofu": self._bofu_plan(profile),
+            "playbook": playbook_report(
+                opp=opp, brief=opp.get("brief") or {},
+                profile_key=opp["profile_key"],
+                language=(profile.language or "en"),
+                handle=profile.channel_handle,
+                title=manual_title(opp.get("brief") or {}),
+                affiliate=affiliate,
+                shots=[{"index": 1, "section": "way_4",
+                        "way_number": 4,
+                        "duration_seconds": 6.5}]
+                if affiliate.get("product") else [],
+                production_dir=production_dir,
+                proof_seconds=proof_seconds,
+                bofu_plan=self._bofu_plan(profile),
+                write_demo_request=False),
             "final_db_status": DB_STATUS_AWAITING,
             "review_status": REVIEW_STATUS,
             "note": "dry-run somente-leitura: nenhum job/asset/"
@@ -5560,6 +5582,7 @@ class OpportunityProduction:
                 for sc in script.get("scenes") or []) + "\n",
             encoding="utf-8")
         shots = build_shot_list(script)
+        full_shots = shots
         render_script = script
         if proof_seconds:
             render_script, shots = proof_slice(
@@ -5568,6 +5591,29 @@ class OpportunityProduction:
                 f"prova de {float(proof_seconds):.0f}s: "
                 f"{len(shots)} planos dinâmicos p/ Derik aprovar "
                 "o ritmo antes do render cheio; upload DESLIGADO")
+        self._playbook = playbook_report(
+            opp=opp, brief=brief, profile_key=opp["profile_key"],
+            language=(profile.language or "en"),
+            handle=profile.channel_handle, title=title,
+            affiliate=affiliate, shots=full_shots,
+            production_dir=production_dir,
+            proof_seconds=proof_seconds,
+            bofu_plan=self._bofu_plan(profile), now=now)
+        _demo = self._playbook.get("demo") or {}
+        if not _demo.get("ok"):
+            _msg = ("missing_demo: demo real da ferramenta "
+                    f"{_demo.get('tool')!r} ausente/invalida; "
+                    "request da Pipa em "
+                    f"{(_demo.get('pipa_request') or {}).get('request_json')}; "
+                    "B-roll generico nao substitui")
+            warnings.append(_msg)
+            self._emit(_msg)
+            if not proof_seconds:
+                raise OpportunityBlocked(
+                    _msg + "; render longo bloqueado antes de "
+                    "materializar/renderizar",
+                    diagnostic={"playbook": self._playbook,
+                                "demo": _demo})
         materialized = self._materialize_dynamic_shots(
             opp, shots, production_dir, language_code)
         self._write_contact_sheet(
@@ -5631,6 +5677,7 @@ class OpportunityProduction:
                 "thumbnail_text", "risks", "theme", "intent", "line")},
             "script": script, "script_info": script_info,
             "editorial_format": MANUAL_FORMAT,
+            "playbook": getattr(self, "_playbook", None),
             "dynamic": self._dynamic_info,
             "scene_requests": (self._dynamic_info or {}).get(
                 "scene_requests"),
@@ -5821,6 +5868,7 @@ class OpportunityProduction:
             "title_approved_original": opp.get("title_final")
             or opp.get("title_suggested"),
             "editorial_format": MANUAL_FORMAT,
+            "playbook": getattr(self, "_playbook", None),
             "dynamic_shots": {
                 "target_shot_seconds": [5, 8],
                 "expected_shots_full": [80, 100],
