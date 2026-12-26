@@ -5,8 +5,9 @@ inventa data, link, retenção, CTR ou venda: dado ausente vira
 ``None`` + motivo explícito, nunca um número plausível.
 
 6. ``prioritize_queue(items, now)``
-   Lançamento/update a <=72h do ``now`` primeiro (janela inclusiva,
-   passado recente ou lançamento iminente); evergreen preenche em
+   Lançamento/update já ocorrido a <=72h do ``now`` primeiro (janela
+   inclusiva; evento futuro NÃO é promovido a urgente); evergreen
+   preenche em
    seguida; depois datados fora da janela; por último sem data
    (data NÃO é inventada). Empate = ordem original (estável).
 
@@ -25,6 +26,7 @@ inventa data, link, retenção, CTR ou venda: dado ausente vira
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from datetime import date, datetime, timezone
@@ -41,25 +43,31 @@ _EVENT_FIELDS = ("event_at", "launched_at", "launch_at", "updated_at",
                  "data", "event_date")
 _BOFU_FORMATS = {"comparison", "review", "alternative",
                  "comparacao", "alternativa"}
+# Regex sobre texto normalizado (sem acento, minúsculo).
 _FORBIDDEN = re.compile(
-    r"(?i)guaranteed\s+(income|profit|returns?|money)|"
-    r"renda\s+garantida|lucro\s+garantido|retorno\s+garantido|"
-    r"ingresos\s+garantizados|ganancias\s+garantizadas|"
-    r"revenu\s+garanti|gains?\s+garantis|"
-    r"garantiertes\s+einkommen|garantierter\s+gewinn|"
+    r"guaranteed\s+(income|profit|returns?|money|sales|earnings)|"
+    r"(renda|lucro|retorno|ganho|ganhos)\s+garantid[oa]s?|"
+    r"garantia\s+de\s+(renda|lucro|retorno|ganho)|"
+    r"(ingresos?|ganancias?)\s+garantizad[oa]s?|"
+    r"revenus?\s+garantis?|gains?\s+garantis?|"
+    r"garantiert(e|es|er)?\s+(einkommen|einnahmen|gewinn|gewinne)|"
     r"get\s+rich|fique\s+rico|hazte\s+rico|secret\s+trick")
-_PLACEHOLDER = re.compile(r"(?i)SEU_LINK|YOUR_LINK|placeholder|example\.")
+_PLACEHOLDER = re.compile(
+    r"(?i)SEU[-_]LINK|YOUR[-_]LINK|LINK[-_]AQUI|placeholder|"
+    r"example\.(com|org|net)|TODO[-_]LINK|lorem\s+ipsum")
 # Marcadores mínimos de disclosure por idioma (validação de presença
 # localizada, não tradução automática).
 _DISCLOSURE_MARKERS = {
     # Frases distintivas (alinhadas aos defaults do bofu_engine):
     # "affiliate" solto não prova localização — aparece em en e de.
-    "en": ("affiliate disclosure", "affiliate links", "commission"),
-    "es": ("aviso de afiliados", "enlaces de afiliado", "comisión"),
+    # Só frases distintivas do idioma: palavra solta compartilhada
+    # ("commission"/"affiliate-links") não prova localização.
+    "en": ("affiliate disclosure", "affiliate links"),
+    "es": ("aviso de afiliados", "enlaces de afiliado"),
     "fr": ("transparence affiliation", "liens d'affiliation",
            "liens d’affiliation"),
-    "de": ("transparenzhinweis", "affiliate-links", "provision"),
-    "pt": ("links de afiliado", "divulgação de afiliado", "comissão"),
+    "de": ("transparenzhinweis", "keine zusätzlichen kosten"),
+    "pt": ("links de afiliado", "divulgação de afiliado"),
 }
 
 
@@ -74,40 +82,57 @@ def _text(value: Any) -> str:
 
 
 def _parse_datetime(value: Any) -> Optional[datetime]:
-    """Datetime aware em UTC, ou None. Nunca inventa uma data."""
+    """Datetime aware em UTC, ou None. Nunca inventa data/hora/fuso.
+
+    Naive, só-data e string com hora inválida são recusados: assumir
+    UTC ou meia-noite inventaria timezone/horário não declarados.
+    """
     if isinstance(value, datetime):
         parsed = value
-    elif isinstance(value, date):
-        parsed = datetime(value.year, value.month, value.day)
     elif isinstance(value, str) and value.strip():
-        raw = value.strip().replace("Z", "+00:00")
+        raw = value.strip()
+        if raw.endswith(("Z", "z")):
+            raw = raw[:-1] + "+00:00"
         try:
             parsed = datetime.fromisoformat(raw)
         except ValueError:
-            try:
-                only = date.fromisoformat(raw[:10])
-            except ValueError:
-                return None
-            parsed = datetime(only.year, only.month, only.day)
+            return None
     else:
         return None
-    if parsed.tzinfo is None:  # convenção documentada: naive = UTC
-        parsed = parsed.replace(tzinfo=timezone.utc)
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
     return parsed.astimezone(timezone.utc)
+
+
+def _parse_date(value: Any) -> Optional[date]:
+    """Data de calendário exata YYYY-MM-DD (evidência de custo)."""
+    if isinstance(value, datetime):
+        return None
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}", value.strip()):
+        try:
+            return date.fromisoformat(value.strip())
+        except ValueError:
+            return None
+    return None
 
 
 def _number(value: Any) -> Optional[float]:
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
+        number = float(value)
+    elif isinstance(value, str):
         raw = value.strip().replace("%", "").replace(",", ".")
         try:
-            return float(raw)
+            number = float(raw)
         except ValueError:
             return None
-    return None
+    else:
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _rate(value: Any) -> Optional[float]:
@@ -133,27 +158,32 @@ def _item_kind(item: Dict[str, Any]) -> str:
 
 def _item_event(item: Dict[str, Any]) -> Tuple[Optional[datetime], bool]:
     """(evento, campo_presente_mas_invalido)."""
-    for field in _EVENT_FIELDS:
-        if item.get(field) not in (None, ""):
-            parsed = _parse_datetime(item.get(field))
-            return parsed, parsed is None
-    return None, False
+    present = [item[field] for field in _EVENT_FIELDS
+               if item.get(field) not in (None, "")]
+    if not present:
+        return None, False
+    parsed = [_parse_datetime(value) for value in present]
+    if any(value is None for value in parsed):
+        return None, True  # evidência conflitante/inválida: fail-closed
+    return parsed[0], False
 
 
 def prioritize_queue(items: Iterable[Dict[str, Any]],
                      now: Any) -> List[Dict[str, Any]]:
     """Ordena a fila sem mutar a entrada e sem inventar datas.
 
-    Tiers: 0 lançamento/update a <=72h de ``now`` (mais antigo da
-    janela primeiro — é o que expira antes); 1 evergreen (preenche,
-    com ou sem data); 2 datado fora da janela/desconhecido;
+    Tiers: 0 lançamento/update já ocorrido a <=72h de ``now`` (mais
+    antigo da janela primeiro — é o que expira antes; futuro não é
+    urgente); 1 evergreen (preenche, com ou sem data); 2 datado fora
+    da janela/futuro/desconhecido;
     3 sem data válida (``event_age_hours=None``).
     Cada cópia ganha ``queue_tier``, ``queue_reason``,
     ``event_at_normalized`` e ``event_age_hours``.
     """
     moment = _parse_datetime(now)
     if moment is None:
-        raise ValueError("now invalido: informe datetime ou ISO 8601")
+        raise ValueError("now invalido: informe datetime aware ou "
+                         "ISO 8601 com timezone")
     decorated = []
     for index, raw in enumerate(items or []):
         if not isinstance(raw, dict):
@@ -164,15 +194,18 @@ def prioritize_queue(items: Iterable[Dict[str, Any]],
         age_hours = ((moment - event).total_seconds() / 3600.0
                      if event else None)
         if (kind in ("launch", "update") and age_hours is not None
-                and abs(age_hours) <= URGENT_WINDOW_HOURS):
+                and 0 <= age_hours <= URGENT_WINDOW_HOURS):
             tier, reason = 0, f"{kind}_dentro_de_72h"
         elif kind == "evergreen":
             tier, reason = 1, "evergreen_preenche"
         elif event is not None:
             tier = 2
-            reason = (f"{kind}_fora_da_janela_72h"
-                      if kind in ("launch", "update")
-                      else "datado_sem_urgencia")
+            if kind in ("launch", "update") and age_hours < 0:
+                reason = f"{kind}_futuro_nao_promovido"
+            elif kind in ("launch", "update"):
+                reason = f"{kind}_fora_da_janela_72h"
+            else:
+                reason = "datado_sem_urgencia"
         else:
             tier = 3
             reason = ("data_invalida_nao_inventada" if invalid
@@ -193,9 +226,11 @@ def prioritize_queue(items: Iterable[Dict[str, Any]],
 
 # ---------------------------------------------------------------- 7
 def _products(plan: Dict[str, Any]) -> List[Dict[str, Any]]:
-    raw = plan.get("products") or plan.get("ferramentas") or []
-    return [p for p in raw if isinstance(p, dict)] \
-        if isinstance(raw, list) else []
+    raw = plan.get("products", plan.get("ferramentas", []))
+    if not isinstance(raw, list) or not all(
+            isinstance(p, dict) for p in raw):
+        return []  # item não-dict não é descartado em silêncio
+    return raw
 
 
 def _product_key(product: Dict[str, Any]) -> str:
@@ -225,14 +260,21 @@ def _all_strings(value: Any) -> Iterable[str]:
     if isinstance(value, str):
         yield value
     elif isinstance(value, dict):
-        for item in value.values():
+        for key, item in value.items():
+            yield from _all_strings(key)
             yield from _all_strings(item)
     elif isinstance(value, (list, tuple)):
         for item in value:
             yield from _all_strings(item)
 
 
-def bofu_checklist(plan: Any) -> Dict[str, Any]:
+def _truthy(value: Any) -> bool:
+    return value is True or value == 1 and not isinstance(value, bool) \
+        or (isinstance(value, str)
+            and _norm(value) in ("true", "sim", "yes", "1"))
+
+
+def bofu_checklist(plan: Any, now: Any = None) -> Dict[str, Any]:
     """Valida o dict BoFu. Retorna ok/errors/warnings/checks.
 
     Schema aceito (aliases PT/EN): ``format``, ``region``/``locale``,
@@ -240,10 +282,14 @@ def bofu_checklist(plan: Any) -> Dict[str, Any]:
     worth_if/vale_se, skip_if/nao_vale_se,
     cost|price_evidence {amount, source, checked_at}}],
     ``affiliate`` {product_key, url} (ou ``affiliate_product`` +
-    ``affiliate_url``), ``disclosure`` (str ou {locale: str}) e
-    ``beats``/``scenes`` [{beat/scene, qr_on_screen}].
-    Custo sem fonte+data reprova aqui mesmo que outro módulo aceite
-    linguagem condicional — este checklist é o gate do playbook.
+    ``affiliate_url``; ``affiliate_links`` extras também são
+    validados), ``disclosure`` (str ou {locale: str}) e
+    ``beats``/``scenes`` [{beat/scene, qr_on_screen}]. Ferramenta
+    mostrada exige ``shown: true`` explícito (ou chave em
+    ``presented_products``); placeholder em qualquer campo reprova.
+    Custo sem valor/fonte/data reprova aqui mesmo que outro módulo
+    aceite linguagem condicional — este checklist é o gate do
+    playbook. ``now`` aware opcional reprova custo com data futura.
     """
     errors: List[str] = []
     warnings: List[str] = []
@@ -260,20 +306,29 @@ def bofu_checklist(plan: Any) -> Dict[str, Any]:
 
     fmt = _norm(plan.get("format") or plan.get("formato"))
     products = _products(plan)
+    keys = [_product_key(p) for p in products]
     checks["format_valid"] = fmt in _BOFU_FORMATS and bool(products) \
+        and all(keys) and len(set(keys)) == len(keys) \
         and (fmt not in ("comparison", "comparacao")
              or len(products) >= 2)
     if not checks["format_valid"]:
         errors.append("formato_invalido_ou_ferramentas_insuficientes")
 
-    declared = [_norm(c) for c in (plan.get("criteria")
-                or plan.get("criterios") or []) if _text(c)]
+    raw_declared = plan.get("criteria", plan.get("criterios", []))
+    declared = [_norm(c) for c in raw_declared
+                if isinstance(c, str) and _text(c)] \
+        if isinstance(raw_declared, (list, tuple)) else []
+    if isinstance(raw_declared, (list, tuple)) and (
+            len(declared) != len(raw_declared)
+            or len(set(declared)) != len(declared)):
+        declared = []  # critério inválido/duplicado: fail-closed
     per_product = [_product_criteria(p) for p in products]
     reference = declared or (sorted(per_product[0])
                              if per_product else [])
     checks["same_criteria"] = bool(reference) and bool(products) \
         and all(sorted(c) == sorted(reference)
-                and all(_text(v) or _number(v) is not None
+                and all((isinstance(v, str) and bool(_text(v)))
+                        or _number(v) is not None
                         for v in c.values())
                 for c in per_product)
     if not checks["same_criteria"]:
@@ -288,56 +343,108 @@ def bofu_checklist(plan: Any) -> Dict[str, Any]:
     if not checks["worth_and_skip"]:
         errors.append("falta_vale_ou_nao_vale_em_alguma_ferramenta")
 
+    moment = _parse_datetime(now) if now is not None else None
+
     def cost_ok(product: Dict[str, Any]) -> bool:
         evidence = _cost_evidence(product)
-        amount = evidence.get("amount", evidence.get("valor"))
+        amount = _number(evidence.get("amount",
+                                      evidence.get("valor")))
         source = _text(evidence.get("source")
                        or evidence.get("fonte"))
-        checked = _text(evidence.get("checked_at")
-                        or evidence.get("date")
-                        or evidence.get("data"))
-        amount_ok = (_number(amount) is not None
-                     and _number(amount) > 0) or bool(_text(amount))
-        return bool(amount_ok and source
-                    and _parse_datetime(checked) is not None
-                    and re.match(r"^\d{4}-\d{2}-\d{2}", checked))
+        checked = _parse_date(evidence.get("checked_at")
+                              or evidence.get("date")
+                              or evidence.get("data"))
+        if now is not None and moment is None:
+            return False  # referência temporal inválida: fail-closed
+        return bool(amount is not None and amount >= 0 and source
+                    and not _PLACEHOLDER.search(source)
+                    and checked is not None
+                    and (moment is None
+                         or checked <= moment.date()))
 
     checks["cost_source_and_date"] = bool(products) \
         and all(cost_ok(p) for p in products)
     if not checks["cost_source_and_date"]:
         errors.append("custo_sem_valor_fonte_e_data")
 
+    presented = set()
+    raw_presented = plan.get("presented_products") or []
+    if isinstance(raw_presented, list):
+        for entry in raw_presented:
+            presented.add(_norm(entry.get("key") or entry.get("id")
+                                or entry.get("name"))
+                          if isinstance(entry, dict)
+                          else _norm(entry))
     shown = {_product_key(p) for p in products
              if p.get("shown") is not False
-             and p.get("mostrada") is not False}
+             and p.get("mostrada") is not False
+             and (p.get("shown") is True
+                  or p.get("mostrada") is True
+                  or _product_key(p) in presented)}
     affiliate = plan.get("affiliate") \
         if isinstance(plan.get("affiliate"), dict) else {}
-    aff_key = _norm(affiliate.get("product_key")
-                    or plan.get("affiliate_product"))
-    aff_url = _text(affiliate.get("url")
-                    or plan.get("affiliate_url")
-                    or plan.get("affiliate_link"))
-    if not aff_url:
+    links = []
+    main_key = _norm(affiliate.get("product_key")
+                     or plan.get("affiliate_product"))
+    main_url = _text(affiliate.get("url")
+                     or plan.get("affiliate_url")
+                     or plan.get("affiliate_link"))
+    if main_url:
+        links.append((main_key, main_url))
+    for field in ("affiliate_links", "links_afiliado"):
+        raw_links = plan.get(field)
+        if raw_links is None:
+            continue
+        if not isinstance(raw_links, list):
+            links.append(("", "invalido"))
+            continue
+        for entry in raw_links:
+            if isinstance(entry, dict):
+                links.append((_norm(entry.get("product_key")
+                                    or entry.get("product")),
+                              _text(entry.get("url")
+                                    or entry.get("link"))))
+            else:
+                links.append(("", _text(entry)))
+    placeholder_anywhere = any(
+        _PLACEHOLDER.search(text) for text in _all_strings(plan))
+    by_key = {_product_key(p): p for p in products}
+
+    def link_ok(key: str, url: str) -> bool:
+        parsed = urlparse(url)
+        if not (key and key in shown and parsed.scheme == "https"
+                and parsed.hostname and not parsed.username
+                and not parsed.password
+                and not _PLACEHOLDER.search(url)
+                and not any(c.isspace() for c in url)):
+            return False
+        # Se a ferramenta declara domínio, o link tem de ser dela.
+        product = by_key.get(key) or {}
+        domain = _text(product.get("domain")
+                       or product.get("host")).lower()
+        return not domain or parsed.hostname == domain \
+            or parsed.hostname.endswith("." + domain)
+
+    if not links and not placeholder_anywhere:
         checks["affiliate_link_only_shown"] = True  # sem link, sem abuso
         warnings.append("sem_link_de_afiliado_pending")
     else:
-        parsed = urlparse(aff_url)
-        checks["affiliate_link_only_shown"] = bool(
-            aff_key and aff_key in shown
-            and parsed.scheme == "https" and parsed.hostname
-            and not parsed.username and not parsed.password
-            and not _PLACEHOLDER.search(aff_url))
+        checks["affiliate_link_only_shown"] = bool(links) and all(
+            link_ok(key, url) for key, url in links) \
+            and not placeholder_anywhere
         if not checks["affiliate_link_only_shown"]:
             errors.append("link_afiliado_fora_da_ferramenta_mostrada"
-                          "_ou_invalido")
+                          "_placeholder_ou_invalido")
 
     locale = _text(plan.get("region") or plan.get("locale")
-                   or plan.get("idioma"))
-    language = locale.split("-")[0].lower() if locale else ""
+                   or plan.get("idioma")).replace("_", "-").lower()
+    language = locale.split("-")[0] if locale else ""
     disclosure = plan.get("disclosure") or plan.get("divulgacao")
     if isinstance(disclosure, dict):
-        disclosure_text = _text(disclosure.get(locale)
-                                or disclosure.get(language))
+        normalized = {_text(k).replace("_", "-").lower(): v
+                      for k, v in disclosure.items()}
+        disclosure_text = _text(normalized.get(locale)
+                                or normalized.get(language))
     else:
         disclosure_text = _text(disclosure)
     markers = _DISCLOSURE_MARKERS.get(language, ())
@@ -347,26 +454,42 @@ def bofu_checklist(plan: Any) -> Dict[str, Any]:
     if not checks["localized_disclosure"]:
         errors.append("disclosure_ausente_ou_nao_localizada")
 
-    scenes = plan.get("beats") or plan.get("scenes") \
-        or plan.get("cenas") or []
+    scenes = plan.get("beats", plan.get("scenes",
+                                         plan.get("cenas", [])))
     qr_ok = True
-    if plan.get("qr_on_screen") is True and not scenes:
-        qr_ok = False  # QR solto, sem cena CTA que o contenha
-    for scene in scenes if isinstance(scenes, list) else []:
+    if _truthy(plan.get("qr_on_screen")):
+        qr_ok = False  # QR global, sem cena CTA que o contenha
+    if scenes is None:
+        scenes = []
+    if not isinstance(scenes, list):
+        qr_ok = False
+        scenes = []
+    for scene in scenes:
         if not isinstance(scene, dict):
+            qr_ok = False
             continue
-        has_qr = scene.get("qr_on_screen") is True \
-            or scene.get("qr") is True
-        label = _norm(scene.get("beat") or scene.get("scene")
-                      or scene.get("cena"))
-        if has_qr and "cta" not in label:
+        has_qr = any(_truthy(scene.get(field)) for field in
+                     ("qr_on_screen", "qr", "qr_visible",
+                      "show_qr", "has_qr"))
+        if not has_qr:
+            continue
+        labels = [_norm(scene.get(field)) for field in
+                  ("beat", "scene", "cena") if scene.get(field)]
+
+        def is_cta(label: str) -> bool:
+            tokens = label.split("_")
+            return "cta" in tokens and not set(tokens) & {
+                "not", "nao", "sem", "pre", "antes", "hook"}
+
+        if not labels or not all(is_cta(label) for label in labels):
             qr_ok = False
     checks["qr_only_in_cta"] = qr_ok
     if not qr_ok:
         errors.append("qr_fora_da_cena_cta")
 
     checks["no_guaranteed_income"] = not any(
-        _FORBIDDEN.search(text) for text in _all_strings(plan))
+        _FORBIDDEN.search(_norm(text).replace("_", " "))
+        for text in _all_strings(plan))
     if not checks["no_guaranteed_income"]:
         errors.append("promessa_de_renda_garantida")
 
@@ -390,39 +513,51 @@ def video_metrics_report(data: Optional[Dict[str, Any]] = None,
                          **kwargs: Any) -> Dict[str, Any]:
     """Relatório de métricas sem inventar número.
 
-    Retenção: média (ponderada por ``weight``/``duration_seconds``/
-    ``viewers`` declarados, senão simples) das retenções declaradas
-    por segmento, rotulada estimativa; sem retenção declarada ->
-    ``expected_retention=None``. CTR estimado: só de
-    ``ctr_estimate`` declarado, ou de ``base_ctr`` x
-    ``title_factor`` x ``thumbnail_factor`` todos declarados;
-    ``title_score``/``thumbnail_score`` sem calibração -> ``None``.
+    Retenção: média (ponderada por peso da mesma fonte declarado em
+    todos os segmentos, senão simples) só se TODOS os segmentos
+    declararem retenção válida, rotulada estimativa; segmento sem
+    dado -> ``expected_retention=None`` (não média do subconjunto).
+    CTR estimado: só com base de calibração declarada
+    (``ctr_estimate_basis``/``ctr_basis``) e inputs declarados;
+    ``title_score``/``thumbnail_score`` ou estimativa sem base ->
+    ``None``; produto >1 não é truncado, vira ``None``.
     Cliques/impressões geram CTR observado, à parte. Sucesso só por
-    venda/vídeo (meta declarada, se houver); técnico nunca promove.
+    venda/vídeo (meta declarada válida, se houver; denominador
+    declarado inválido -> ``None``, nunca 1 inventado); técnico
+    nunca promove.
     """
     payload: Dict[str, Any] = dict(data or {})
     payload.update(kwargs)
     warnings: List[str] = []
 
     # Retenção esperada por segmento.
+    segments = _segments(payload)
     usable = []
-    for segment in _segments(payload):
+    weight_sources = set()
+    for segment in segments:
         retention = _rate(segment.get("retention",
                           segment.get("retencao",
                           segment.get("expected_retention"))))
         if retention is None:
-            continue
-        weight = _number(segment.get("weight")
-                         or segment.get("duration_seconds")
-                         or segment.get("viewers"))
+            usable = []
+            break  # segmento sem dado: não estima pelo subconjunto
+        weight = None
+        for field in ("weight", "duration_seconds", "viewers"):
+            if segment.get(field) is not None:
+                candidate = _number(segment.get(field))
+                weight = candidate if candidate and candidate > 0 \
+                    else None
+                weight_sources.add(field if weight else "invalido")
+                break
         usable.append({
             "name": _text(segment.get("name")
                           or segment.get("nome")) or None,
             "retention": retention,
-            "weight": weight if weight and weight > 0 else None,
+            "weight": weight,
         })
     if usable:
-        if all(s["weight"] for s in usable):
+        if all(s["weight"] for s in usable) \
+                and len(weight_sources) == 1:
             total = sum(s["weight"] for s in usable)
             value = sum(s["retention"] * s["weight"]
                         for s in usable) / total
@@ -430,6 +565,8 @@ def video_metrics_report(data: Optional[Dict[str, Any]] = None,
         else:
             value = sum(s["retention"] for s in usable) / len(usable)
             basis = "segmentos_declarados_media_simples"
+            if weight_sources:
+                warnings.append("pesos_parciais_ou_misturados_ignorados")
         expected_retention: Optional[Dict[str, Any]] = {
             "value": round(value, 6), "is_estimate": True,
             "label": "estimativa", "basis": basis,
@@ -446,24 +583,23 @@ def video_metrics_report(data: Optional[Dict[str, Any]] = None,
     title_factor = _number(payload.get("title_factor"))
     thumb_factor = _number(payload.get("thumbnail_factor",
                            payload.get("thumb_factor")))
-    if declared_ctr is not None:
+    ctr_basis = _text(payload.get("ctr_estimate_basis")
+                      or payload.get("ctr_basis")
+                      or payload.get("calibration_basis"))
+    if declared_ctr is not None and ctr_basis:
         estimated_ctr: Optional[Dict[str, Any]] = {
             "value": round(declared_ctr, 6), "is_estimate": True,
-            "label": "estimativa",
-            "basis": _text(payload.get("ctr_estimate_basis"))
-                     or "ctr_declarado_sem_base_registrada",
+            "label": "estimativa", "basis": ctr_basis,
             "inputs": {"ctr_estimate": declared_ctr},
         }
-        if not _text(payload.get("ctr_estimate_basis")):
-            warnings.append("ctr_estimado_sem_base_declarada")
     elif (base_ctr is not None and title_factor is not None
-          and thumb_factor is not None
-          and title_factor > 0 and thumb_factor > 0):
+          and thumb_factor is not None and ctr_basis
+          and title_factor > 0 and thumb_factor > 0
+          and base_ctr * title_factor * thumb_factor <= 1):
         estimated_ctr = {
-            "value": round(min(1.0, base_ctr * title_factor
-                               * thumb_factor), 6),
+            "value": round(base_ctr * title_factor * thumb_factor, 6),
             "is_estimate": True, "label": "estimativa",
-            "basis": "base_ctr_x_title_factor_x_thumbnail_factor",
+            "basis": ctr_basis,
             "inputs": {"base_ctr": base_ctr,
                        "title_factor": title_factor,
                        "thumbnail_factor": thumb_factor},
@@ -478,21 +614,32 @@ def video_metrics_report(data: Optional[Dict[str, Any]] = None,
     observed_ctr = (round(clicks / impressions, 6)
                     if clicks is not None and impressions
                     and impressions > 0 and 0 <= clicks <= impressions
+                    and clicks == int(clicks)
+                    and impressions == int(impressions)
                     else None)
 
     # Métrica final: venda/vídeo.
     sales = _number(payload.get("sales", payload.get("vendas")))
-    videos = _number(payload.get("videos_count",
-                     payload.get("video_count",
-                     payload.get("videos"))))
-    if sales is None or sales < 0:
+    raw_videos = payload.get("videos_count",
+                 payload.get("video_count", payload.get("videos")))
+    videos = _number(raw_videos)
+    sales_valid = sales is not None and sales >= 0 \
+        and sales == int(sales)
+    if not sales_valid:
         sales_per_video = None
         warnings.append("venda_sem_dados_none")
         denominator_basis = None
+    elif raw_videos is not None and not (
+            videos is not None and videos > 0
+            and videos == int(videos)):
+        # Denominador declarado inválido não vira 1 inventado.
+        sales_per_video = None
+        warnings.append("videos_declarados_invalidos_none")
+        denominator_basis = None
     else:
-        denominator = videos if videos and videos > 0 else 1.0
-        denominator_basis = ("videos_declarados" if videos
-                             and videos > 0
+        denominator = videos if raw_videos is not None else 1.0
+        denominator_basis = ("videos_declarados"
+                             if raw_videos is not None
                              else "video_unico_do_relatorio")
         sales_per_video = round(sales / denominator, 6)
 
@@ -506,10 +653,15 @@ def video_metrics_report(data: Optional[Dict[str, Any]] = None,
     technical_success = technical if isinstance(technical, bool) \
         else None
 
-    target = _number(payload.get("sales_target_per_video",
-                     payload.get("meta_venda_por_video")))
+    raw_target = payload.get("sales_target_per_video",
+                 payload.get("meta_venda_por_video"))
+    target = _number(raw_target)
     if sales_per_video is None:
         success: Optional[bool] = None  # desconhecido, não sucesso
+    elif raw_target is not None and not (target is not None
+                                         and target > 0):
+        success = None  # meta inválida não promove nem reprova
+        warnings.append("meta_venda_invalida_none")
     elif target is not None:
         success = sales_per_video >= target
     else:

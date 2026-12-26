@@ -39,7 +39,7 @@ class PrioritizeQueueTest(unittest.TestCase):
         self.assertEqual([i["queue_tier"] for i in result],
                          [0, 0, 1, 2, 3])
 
-    def test_exactly_72h_inclusive_and_future_launch(self):
+    def test_exactly_72h_inclusive_and_future_not_promoted(self):
         items = [
             {"id": "fora", "kind": "update",
              "event_at": iso(hours=-72, seconds=-1)},
@@ -49,10 +49,14 @@ class PrioritizeQueueTest(unittest.TestCase):
              "event_at": iso(hours=5)},
         ]
         result = prioritize_queue(items, NOW)
+        # Futuro ainda não lançou: não é urgente, vai p/ tier 2.
         self.assertEqual([i["id"] for i in result],
-                         ["borda", "iminente", "fora"])
-        self.assertEqual(result[-1]["queue_reason"],
+                         ["borda", "fora", "iminente"])
+        self.assertEqual(result[1]["queue_reason"],
                          "update_fora_da_janela_72h")
+        self.assertEqual(result[2]["queue_reason"],
+                         "launch_futuro_nao_promovido")
+        self.assertEqual(result[2]["queue_tier"], 2)
 
     def test_no_date_never_invented_and_input_not_mutated(self):
         items = [{"id": "x", "kind": "launch"},
@@ -82,6 +86,28 @@ class PrioritizeQueueTest(unittest.TestCase):
     def test_invalid_now_raises(self):
         with self.assertRaises(ValueError):
             prioritize_queue([], "ontem")
+
+    def test_naive_dateonly_and_bad_time_never_invent_timezone(self):
+        items = [
+            {"id": "naive", "kind": "launch",
+             "event_at": "2026-12-26T11:00:00"},
+            {"id": "so-data", "kind": "launch",
+             "event_at": "2026-12-26"},
+            {"id": "hora-ruim", "kind": "launch",
+             "event_at": "2026-12-26T99:99:99+00:00"},
+            {"id": "ok", "kind": "launch",
+             "event_at": "2026-12-26T08:00:00-03:00"},
+        ]
+        result = prioritize_queue(items, NOW)
+        self.assertEqual(result[0]["id"], "ok")
+        self.assertEqual(result[0]["event_age_hours"], 1.0)
+        for item in result[1:]:
+            self.assertEqual(item["queue_tier"], 3)
+            self.assertIsNone(item["event_at_normalized"])
+            self.assertEqual(item["queue_reason"],
+                             "data_invalida_nao_inventada")
+        with self.assertRaises(ValueError):
+            prioritize_queue([], "2026-12-26T12:00:00")
 
 
 def valid_plan():
@@ -185,6 +211,62 @@ class BofuChecklistTest(unittest.TestCase):
                       result["warnings"])
 
 
+    def test_shown_must_be_explicit_and_placeholder_anywhere(self):
+        plan = valid_plan()
+        del plan["products"][0]["shown"]
+        self.assertFalse(bofu_checklist(plan)["checks"]
+                         ["affiliate_link_only_shown"])
+        plan = valid_plan()
+        plan["description"] = "link: https://SEU_LINK_MAKE"
+        self.assertFalse(bofu_checklist(plan)["checks"]
+                         ["affiliate_link_only_shown"])
+        plan = valid_plan()
+        plan["affiliate_links"] = [
+            {"product_key": "outra", "url": "https://x.com/a"}]
+        self.assertFalse(bofu_checklist(plan)["checks"]
+                         ["affiliate_link_only_shown"])
+
+    def test_cost_amount_date_and_future_with_now(self):
+        for amount, checked in ((-5, "2026-12-20"),
+                                ("gratis", "2026-12-20"),
+                                (9, "2026-12-20T99:99"),
+                                (9, "2026-02-30")):
+            plan = valid_plan()
+            plan["products"][0]["cost"].update(
+                amount=amount, checked_at=checked)
+            self.assertFalse(
+                bofu_checklist(plan, now=NOW)["checks"]
+                ["cost_source_and_date"], (amount, checked))
+        plan = valid_plan()
+        plan["products"][0]["cost"]["checked_at"] = "2999-01-01"
+        self.assertFalse(bofu_checklist(plan, now=NOW)["checks"]
+                         ["cost_source_and_date"])
+        plan = valid_plan()  # custo zero evidenciado (plano grátis)
+        plan["products"][0]["cost"]["amount"] = 0
+        self.assertTrue(bofu_checklist(plan, now=NOW)["ok"])
+
+    def test_qr_global_string_and_negated_label_fail(self):
+        for mutate in (
+                lambda p: p.update(qr_on_screen=True),
+                lambda p: p["beats"][0].update(qr_on_screen="true"),
+                lambda p: p["beats"][0].update(
+                    beat="not_cta_hook", qr_on_screen=True)):
+            plan = valid_plan()
+            mutate(plan)
+            self.assertFalse(bofu_checklist(plan)["checks"]
+                             ["qr_only_in_cta"])
+
+    def test_disclosure_shared_word_is_not_localized(self):
+        plan = valid_plan()  # de-DE com texto inglês compartilhado
+        plan["disclosure"] = "affiliate-links, commission"
+        self.assertFalse(bofu_checklist(plan)["checks"]
+                         ["localized_disclosure"])
+        plan = valid_plan()
+        plan["products"][0]["worth_if"] = "ganhos garantidos"
+        self.assertFalse(bofu_checklist(plan)["checks"]
+                         ["no_guaranteed_income"])
+
+
 class VideoMetricsTest(unittest.TestCase):
     def test_retention_estimate_labeled_from_segments(self):
         report = video_metrics_report({
@@ -213,9 +295,14 @@ class VideoMetricsTest(unittest.TestCase):
         report = video_metrics_report(
             {"title_score": 9, "thumbnail_score": 8})
         self.assertIsNone(report["estimated_ctr"])
+        # Sem base de calibração declarada também é None.
+        report = video_metrics_report(
+            {"ctr_estimate": 0.05})
+        self.assertIsNone(report["estimated_ctr"])
         report = video_metrics_report({
             "base_ctr": 0.04, "title_factor": 1.25,
-            "thumbnail_factor": 1.2})
+            "thumbnail_factor": 1.2,
+            "ctr_basis": "media do canal, 30 videos"})
         self.assertAlmostEqual(report["estimated_ctr"]["value"],
                                0.06)
         self.assertTrue(report["estimated_ctr"]["is_estimate"])
@@ -255,6 +342,34 @@ class VideoMetricsTest(unittest.TestCase):
             {"sales": 1, "videos_count": 4,
              "sales_target_per_video": 1})
         self.assertFalse(report["success"])
+
+
+    def test_non_finite_and_invalid_denominator_are_none(self):
+        for data in ({"segments": [{"retention": float("nan")}]},
+                     {"sales": float("inf")},
+                     {"sales": 5, "videos_count": 0},
+                     {"sales": 5, "videos_count": -2},
+                     {"sales": 0.5}):
+            report = video_metrics_report(data)
+            self.assertIsNone(report["sales_per_video"], data) \
+                if "sales" in data else self.assertIsNone(
+                    report["expected_retention"], data)
+            self.assertIsNone(report["success"], data)
+        report = video_metrics_report(
+            {"sales": 0, "sales_target_per_video": 0})
+        self.assertIsNone(report["success"])
+
+    def test_partial_segment_retention_is_none_not_subset(self):
+        report = video_metrics_report({"segments": [
+            {"name": "hook", "retention": 0.9},
+            {"name": "corpo"}]})
+        self.assertIsNone(report["expected_retention"])
+
+    def test_ctr_product_above_one_is_none_not_capped(self):
+        report = video_metrics_report({
+            "base_ctr": 0.5, "title_factor": 100,
+            "thumbnail_factor": 100, "ctr_basis": "canal"})
+        self.assertIsNone(report["estimated_ctr"])
 
 
 if __name__ == "__main__":
