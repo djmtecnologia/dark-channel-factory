@@ -713,7 +713,8 @@ _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    # Token isolado ja denuncia visual incompativel
                    # com o manual; nao esperar vetagem visual.
                    "ecg", "electrocardiogram", "cartoon", "crowd",
-                   "devtools", "cyrillic", "ide", "russian", "trading"}
+                   "devtools", "cyrillic", "ide", "russian", "trading",
+                   "http", "https"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -835,7 +836,15 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "price chart", "financial chart",
                     "market graph", "trading graph",
                     "line graph", "http request screen",
-                    "https address bar")
+                    "https address bar", "developer console",
+                    "console window", "console tab",
+                    "console screen", "network panel",
+                    "network requests", "syntax highlighted",
+                    "non english", "foreign language",
+                    "dev tools", "financial graph",
+                    "stock graph", "price graph",
+                    "market chart", "graph screen",
+                    "chart screen")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -897,6 +906,12 @@ def blocked_candidate_reason(candidate: Dict[str, Any]):
     meta = " ".join(str(candidate.get(k) or "") for k in
                     ("tags_text", "page_url", "title", "name",
                      "download_url", "preview_url"))
+    if re.search(r"[\u0400-\u04ff]", meta):
+        return "blocklist:cyrillic"
+    # Scheme da URL do proprio asset nao e HTTP na tela: tira
+    # so "https://" e mantem slug; http/https em tag/titulo/
+    # slug continua vetando.
+    meta = re.sub(r"https?://", " ", meta.lower())
     # QR code na tela e afiliado legitimo, nao codigo de programacao
     meta = re.sub(r"\bqr[ -]?code\b", "qrcode", meta.lower())
     tokens = _tokens(meta.replace("-", " "))
@@ -979,7 +994,10 @@ _VETTING_BLOCKED_PHRASES = (
     "syntax highlighting", "ide", "russian", "cyrillic",
     "foreign language", "non english text",
     "candlestick", "trading", "graph", "chart",
-    "stock market", "price chart", "financial chart")
+    "stock market", "price chart", "financial chart",
+    "developer console", "console window", "console tab",
+    "console screen", "network panel", "network requests",
+    "syntax highlighted", "dev tools")
 
 
 def vetting_description_blocked(description: Any,
@@ -993,6 +1011,9 @@ def vetting_description_blocked(description: Any,
     if re.search(r"[\u0400-\u04ff]", text):
         return True  # texto cirilico/russo nos pixels
     text = re.sub(r"\bqr[ -]?code\b", "qrcode", text)
+    # Hifen nao esconde frase: non-english/foreign-language/
+    # syntax-highlighted vetam igual a forma com espaco.
+    text = re.sub(r"[-_]+", " ", text)
     for phrase in _VETTING_BLOCKED_PHRASES:
         for m in re.finditer(r"\b" + re.escape(phrase) + r"\b",
                              text):
@@ -1050,6 +1071,14 @@ def evidence_relevance(candidate, shot, evidence):
     """
     if not isinstance(evidence, dict):
         return None
+    # Bloqueado por metadado (subscribe/codigo/logo) nunca volta
+    # pela evidencia: max(meta=-100, ev) ressuscitaria o veto.
+    if blocked_candidate_reason(candidate):
+        return None
+    if str(evidence.get("candidate_id") or "") != (
+            f"{candidate.get('source')}:"
+            f"{candidate.get('source_asset_id')}"):
+        return None
     if str(evidence.get("beat") or "") != str(shot.get("beat") or ""):
         return None
     if not valid_vetting_evidence(evidence):
@@ -1066,7 +1095,11 @@ def evidence_relevance(candidate, shot, evidence):
         shot.get("narration_excerpt"))) - _STOP - _GENERIC_TOKENS
     intent = _tokens(beat_visual_intent(
         str(shot.get("beat") or ""))) - _STOP - _GENERIC_TOKENS
-    if not (seen & direct) and len(seen & intent) < 2:
+    # Um token fraco solto ("monthly") nao cria relevancia:
+    # exige 2 diretos, ou 1 direto + 2 da intencao, ou 3 da
+    # intencao. Descricao compativel de verdade casa varios.
+    _d, _i = len(seen & direct), len(seen & intent)
+    if not (_d >= 2 or (_d >= 1 and _i >= 2) or _i >= 3):
         return None
     return MIN_RELEVANCE_SCORE + score / 100.0
 
@@ -1075,16 +1108,23 @@ def rescue_deficit(needed, preapproved, approved, fallback_by_beat):
     """Deficit de resgate: planos em fallback contam mesmo se a
     contagem de aprovados ja cobre a batida (aprovado pode nao
     servir a query do plano que faltou)."""
+    def _n(v):
+        try:
+            return max(0, int(v)) if not isinstance(v, bool) else 0
+        except (TypeError, ValueError):
+            return 0
     out = {}
     for beat, need in (needed or {}).items():
-        count_deficit = max(0, int(need or 0)
-                            - int((preapproved or {}).get(beat) or 0)
-                            - len((approved or {}).get(beat) or set()))
+        _ap = (approved or {}).get(beat)
+        count_deficit = max(0, _n(need)
+                            - _n((preapproved or {}).get(beat))
+                            - (len(_ap) if isinstance(
+                                _ap, (set, list, tuple)) else 0))
         out[beat] = max(count_deficit,
-                        int((fallback_by_beat or {}).get(beat) or 0))
+                        _n((fallback_by_beat or {}).get(beat)))
     for beat, fb in (fallback_by_beat or {}).items():
-        if beat not in out and int(fb or 0) > 0:
-            out[beat] = int(fb)
+        if beat not in out and _n(fb) > 0:
+            out[beat] = _n(fb)
     return out
 
 
@@ -1111,37 +1151,40 @@ _PERSON_TOKENS = {"person", "man", "woman", "dashboard", "result",
                   "results", "presenting", "meeting"}
 
 
-def closeup_penalty(candidate: Dict[str, Any]) -> float:
-    """Penaliza close-up maos/teclado/cartao repetido (prova 24/12).
-
-    So ranking: continua elegivel se unica opcao relevante."""
-    meta = _tokens(candidate.get("tags_text")) | _tokens(
+def _candidate_meta_tokens(candidate: Dict[str, Any]) -> set:
+    return _tokens(candidate.get("tags_text")) | _tokens(
         str(candidate.get("page_url") or "").replace("-", " ")) | \
         _tokens(candidate.get("title"))
-    # Pessoa/dashboard/resultado e o visual desejado: maos no
-    # teclado com esse contexto nao e close-up repetido.
-    penalty = 0.0
-    if meta & _CLOSEUP_TOKENS:
-        penalty += 8.0
-    if {"credit", "card"} <= meta or "card" in meta and \
-            meta & {"hand", "hands", "holding"}:
-        penalty += 6.0
-    # Pessoa/dashboard so bonifica sem close-up maos/cartao:
-    # prova 26/12 repetiu maos/cartao em quase todo plano.
-    if meta & _PERSON_TOKENS and penalty == 0.0:
-        return -2.0
-    return penalty
 
 
 def hands_card_family(candidate: Dict[str, Any]) -> bool:
-    """Familia visual maos/cartao/teclado (anti-repeticao)."""
-    meta = _tokens(candidate.get("tags_text")) | _tokens(
-        str(candidate.get("page_url") or "").replace("-", " ")) | \
-        _tokens(candidate.get("title"))
-    return bool(meta & _CLOSEUP_TOKENS) or \
-        {"credit", "card"} <= meta or \
-        ("card" in meta and bool(
-            meta & {"hand", "hands", "holding"}))
+    """Familia visual maos/cartao/teclado (anti-repeticao).
+
+    Pessoa/dashboard digitando ou comparando fatura de cartao
+    e o visual desejado, nao close-up: familia e mao/close-up,
+    cartao segurado, ou teclado sem pessoa/dashboard."""
+    meta = _candidate_meta_tokens(candidate)
+    if meta & {"hands", "hand", "fingers", "closeup"}:
+        return True
+    if "card" in meta and "holding" in meta:
+        return True
+    return bool(meta & {"keyboard", "typing"}) and not (
+        meta & _PERSON_TOKENS)
+
+
+def closeup_penalty(candidate: Dict[str, Any]) -> float:
+    """Penaliza close-up maos/teclado/cartao repetido (prova 24/12).
+
+    So ranking: continua elegivel se unica opcao relevante.
+    Pessoa/dashboard sem familia maos/cartao bonifica."""
+    meta = _candidate_meta_tokens(candidate)
+    if not hands_card_family(candidate):
+        return -2.0 if meta & _PERSON_TOKENS else 0.0
+    penalty = 8.0
+    if "card" in meta and meta & {"hand", "hands", "holding",
+                                  "closeup"}:
+        penalty += 6.0
+    return penalty
 
 
 def candidate_rank_score(candidate: Dict[str, Any],
@@ -1677,9 +1720,9 @@ def select_shot_candidates(
     licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
     photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
     # Teto familia maos/cartao no 1o passe (~15% dos licenciados,
-    # min 3); 2o passe relaxa declarado se nao houver alternativa
+    # min 2); 2o passe relaxa declarado se nao houver alternativa
     # aprovada/relevante — nunca inventa cena nem baixa a regua.
-    family_cap = max(3, int(licensed_total * 0.15 + 0.999))
+    family_cap = max(2, int(licensed_total * 0.15 + 0.999))
     if photo_cap_override is not None:
         photo_cap = max(0, min(photo_cap,
                                int(photo_cap_override)))
@@ -1687,8 +1730,15 @@ def select_shot_candidates(
     evidence_by_key = {}
     for _ev in vetting_evidence or []:
         if isinstance(_ev, dict) and _ev.get("candidate_id"):
-            evidence_by_key[(str(_ev.get("beat") or ""),
-                             str(_ev["candidate_id"]))] = _ev
+            _k = (str(_ev.get("beat") or ""),
+                  str(_ev["candidate_id"]))
+            # Duplicado conflitante: fail-closed, nao last-wins.
+            if _k in evidence_by_key and \
+                    evidence_by_key[_k] is not None and \
+                    evidence_by_key[_k] != _ev:
+                evidence_by_key[_k] = None
+            elif _k not in evidence_by_key:
+                evidence_by_key[_k] = _ev
 
     def _effective(candidate, shot):
         meta = candidate_relevance(candidate, shot)
@@ -1818,6 +1868,18 @@ def select_shot_candidates(
             shot["kind"] = "graphic"
             shot["relevance_fallback_graphic"] = True
             shot["relevance_score"] = best_relevance
+            shot["metadata_relevance_score"] = max(
+                (candidate_relevance(c, shot) for c in pool),
+                default=None)
+            _evs = [evidence_relevance(
+                c, shot, evidence_by_key.get((
+                    str(shot.get("beat") or ""),
+                    f"{c.get('source')}:"
+                    f"{c.get('source_asset_id')}")))
+                for c in pool]
+            _evs = [e for e in _evs if e is not None]
+            shot["evidence_relevance_score"] = (
+                max(_evs) if _evs else None)
             shot["fallback_reason"] = (
                 "sem candidato licenciado com relevância >= "
                 f"{MIN_RELEVANCE_SCORE:.0f} p/ a narração; "
@@ -2515,37 +2577,47 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
     """Janelas QR: so way_4/CTA real da narracao.
 
     Prova truncada sem CTA/way_4 nao mostra QR nem promete:
-    sem janela real, lista vazia (nada de ultimos 12s)."""
-    windows, cursor, total = [], 0.0, 0.0
+    sem janela real, lista vazia (nada de ultimos 12s).
+    proof_seconds None/0 = render cheio sem corte; valor
+    invalido (bool/NaN/inf/negativo/texto) = sem QR."""
+    windows, cursor = [], 0.0
     for scene in script_scenes or []:
         if not isinstance(scene, dict):
             continue
+        _dur = scene.get("duration_seconds")
         try:
-            duration = float(scene.get("duration_seconds") or 0)
+            duration = 0.0 if isinstance(_dur, bool) else \
+                float(_dur or 0)
         except (TypeError, ValueError):
             duration = 0.0
         if not math.isfinite(duration) or duration < 0:
             duration = 0.0
         way = scene.get("way_number")
         try:
-            way = int(way) if way is not None else None
+            way = int(way) if way is not None and not \
+                isinstance(way, bool) else None
         except (TypeError, ValueError):
             way = None
         if duration > 0 and (way == 4 or
-                scene.get("section") == "cta_affiliate"):
+                scene.get("section") in ("cta_affiliate",
+                                         "way_4")):
             windows.append([round(cursor, 2),
                             round(cursor + duration, 2)])
-        cursor += duration; total = cursor
-    if proof_seconds:
+        cursor += duration
+    if proof_seconds is not None and proof_seconds != 0:
         try:
             limit = float(proof_seconds)
         except (TypeError, ValueError):
-            limit = 0.0
-        if math.isfinite(limit) and limit > 0:
-            windows = [[a, round(min(b, limit), 2)]
-                       for a, b in windows if a < limit]
+            return []
+        if isinstance(proof_seconds, bool) or \
+                not math.isfinite(limit) or limit < 0:
+            return []
+        windows = [[a, round(min(b, limit), 2)]
+                   for a, b in windows if a < limit]
     merged = []
     for win in windows:
+        if win[1] <= win[0]:
+            continue
         if merged and win[0] <= merged[-1][1] + 0.01:
             merged[-1][1] = max(merged[-1][1], win[1])
         else:

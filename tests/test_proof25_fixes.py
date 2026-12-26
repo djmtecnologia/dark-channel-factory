@@ -8,7 +8,7 @@ _consts=[n for n in _tree.body if isinstance(n,ast.Assign) and getattr(n.targets
 _ns={"os":os};exec(compile(ast.Module(body=_consts+_nodes,type_ignores=[]),"qr","exec"),_ns)
 class desktop_node: qr_overlay_filter=staticmethod(_ns["qr_overlay_filter"])
 def test_blocklist_v7():
- assert BLOCKLIST_VERSION==8
+ assert BLOCKLIST_VERSION==9
  for meta in ["code on monitor developer","masked person office","google icons screen","app icons on screen"]:
   assert blocked_candidate_reason({"tags_text":meta}),meta
  assert not blocked_candidate_reason({"tags_text":"person reviewing dashboard results"})
@@ -18,7 +18,7 @@ def test_blocklist_v7():
 def test_qr_windows():
  scenes=[{"duration_seconds":60,"way_number":1},{"duration_seconds":60,"way_number":4},{"duration_seconds":60,"way_number":5},{"duration_seconds":30,"section":"cta_affiliate"}]
  assert affiliate_qr_windows(scenes)==[[60,120],[180,210]]
- assert affiliate_qr_windows([{"duration_seconds":63,"way_number":1}],60)==[[51,63]]
+ assert affiliate_qr_windows([{"duration_seconds":63,"way_number":1}],60)==[]  # prova sem CTA: sem QR
 def test_qr_enable(tmp_path=None):
  import tempfile,os,struct,zlib
  d=tempfile.mkdtemp();p=os.path.join(d,"qr.png")
