@@ -77,6 +77,7 @@ from cloud_hub.global_viral_scout import (
     MonitoringProfile, ScoutStore, _aware, create_scout_engine, gvs_state,
     gvs_videos,
 )
+from cloud_hub.playbook_integration import queue_order
 
 logger = logging.getLogger(__name__)
 
@@ -5405,7 +5406,11 @@ class OpportunityEngine:
                     not row.get("evidence_expired"):
                 continue  # vencida pendente não é exibida
             out.append(self._row_to_dict(row, now=now))
-        return out
+        # Playbook fila 72h: lancamento/update datado sobe;
+        # sem data valida, ordem por score preservada.
+        # Fila 72h antes do corte: lancamento fora do top-limit
+        # por score ainda sobe; corte so depois de reordenar.
+        return queue_order(out, now)[:max(1, min(limit, 200))]
 
     def panel_data(self, profile_key: str = "us_aibusinessus",
                    now: Optional[datetime] = None) -> Dict[str, Any]:

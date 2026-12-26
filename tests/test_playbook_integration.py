@@ -1,0 +1,134 @@
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from cloud_hub.playbook_integration import (
+    demo_gate, playbook_report, queue_order)
+
+NOW = datetime(2026, 12, 26, 12, tzinfo=timezone.utc)
+SHOTS = [{"index": 1, "section": "hook", "duration_seconds": 30},
+         {"index": 2, "section": "way_4", "way_number": 4,
+          "duration_seconds": 30}]
+
+
+def _report(tmp_path, proof=60):
+    return playbook_report(
+        opp={"id": "opp1", "brief": {"rival": "Zapier"}},
+        brief={"rival": "Zapier", "pain": "paying for tools",
+               "promise": "one finished workflow"},
+        profile_key="us_aibusinessus", language="en",
+        handle="@AIBusinessUS", title="7 Ways",
+        affiliate={"product": "Make",
+                   "url": "https://www.make.com/en/register?pc=x",
+                   "disclosure": "Affiliate link"},
+        shots=SHOTS, production_dir=Path(tmp_path),
+        proof_seconds=proof, now=NOW)
+
+
+def test_proof_without_demo_declares_missing_and_pipa_request(tmp_path):
+    report = _report(tmp_path)
+    assert report["demo"]["status"] == "missing_demo"
+    assert report["demo"]["proof_diagnostic_only"] is True
+    assert report["demo"]["blocks_long_render"] is True
+    assert (tmp_path / "demo-request.json").is_file()
+    assert len(report["title_options"]) == 5
+    assert report["channel"] == "US"
+    assert report["hook"]["opening"]["end_seconds"] == 3.0
+    assert report["metrics"]["estimated_ctr"] is None
+    assert report["metrics"]["sales_per_video"] is None
+    assert report["publishes"] is False
+
+
+def test_valid_demo_asset_under_root_satisfies_gate(tmp_path):
+    asset = tmp_path / "demo-assets" / "make.mp4"
+    asset.parent.mkdir()
+    asset.write_bytes(b"real-demo-bytes")
+    manifest = {"assets": [{
+        "scene_id": "way_4_demo_2", "tool": "Make",
+        "provenance": "provided", "demo_kind": "workflow",
+        "workflow_steps": ["before", "after"],
+        "rights_declared": True,
+        "path": "demo-assets/make.mp4",
+        "sha256": hashlib.sha256(b"real-demo-bytes").hexdigest(),
+    }]}
+    (tmp_path / "demo-assets.json").write_text(json.dumps(manifest))
+    gate = demo_gate(SHOTS, "Make", Path(tmp_path))
+    assert gate["ok"] is True
+    assert gate["blocks_long_render"] is False
+
+
+def test_queue_72h_launch_first_evergreen_fills():
+    items = [
+        {"id": "evergreen", "brief": {"evergreen": True}},
+        {"id": "launch", "brief": {
+            "kind": "launch",
+            "launch_at": "2026-12-26T00:00:00+00:00"}},
+        {"id": "nodate", "brief": {}},
+    ]
+    ordered = queue_order(items, NOW)
+    assert [i["id"] for i in ordered] == [
+        "launch", "evergreen", "nodate"]
+    assert ordered[0]["queue_tier"] == 0
+
+
+def test_no_tool_or_no_way4_never_ok_by_zero_checked(tmp_path):
+    assert demo_gate(SHOTS, "", Path(tmp_path))["ok"] is False
+    assert demo_gate(SHOTS[:1], "Make", Path(tmp_path))["ok"] is False
+    graphic = [{"index": 2, "section": "way_4", "way_number": 4,
+                "kind": "graphic", "duration_seconds": 30}]
+    assert demo_gate(graphic, "Make", Path(tmp_path))["ok"] is False
+
+
+def test_dry_run_request_not_written_declared(tmp_path):
+    gate = demo_gate(SHOTS, "Make", Path(tmp_path),
+                     write_request=False)
+    assert gate["pipa_request"]["status"] == "not_written_dry_run"
+    assert gate["pipa_request"]["request_json"] is None
+    assert not (tmp_path / "demo-request.json").exists()
+
+
+def test_real_brief_long_angle_does_not_crash(tmp_path):
+    report = playbook_report(
+        opp={"id": "x"}, brief={
+            "rival": "Make", "angle": " ".join(["palavra"] * 30),
+            "promise": "resultado financeiro"},
+        profile_key="us_aibusinessus", language="en", handle="",
+        title="7 Ways", affiliate={"product": "Make"},
+        shots=SHOTS, production_dir=Path(tmp_path),
+        proof_seconds=15, now=NOW)
+    assert report["title_options"] == []  # rival == ferramenta
+    assert report["hook"] is None
+    assert report["hook_valid"]["ok"] is False
+    assert report["demo"]["ok"] is False
+
+
+def test_apply_demo_assets_injects_way4(tmp_path):
+    from cloud_hub.playbook_integration import apply_demo_assets
+    asset = tmp_path / "demo-assets" / "make.mp4"
+    asset.parent.mkdir(); asset.write_bytes(b"real-demo-bytes")
+    manifest = {"assets": [{
+        "scene_id": "way_4_demo_2", "tool": "Make",
+        "provenance": "provided", "demo_kind": "workflow",
+        "workflow_steps": ["before", "after"],
+        "rights_declared": True, "path": "demo-assets/make.mp4",
+        "sha256": hashlib.sha256(b"real-demo-bytes").hexdigest()}]}
+    (tmp_path / "demo-assets.json").write_text(json.dumps(manifest))
+    gate = demo_gate(SHOTS, "Make", Path(tmp_path))
+    shots = [dict(s) for s in SHOTS]
+    applied = apply_demo_assets(shots, gate, Path(tmp_path))
+    assert applied[2]["source"] == "demo_real"
+    assert applied[2]["local_path"].endswith("make.mp4")
+    assert shots[1]["demo_asset"]["sha256"] == applied[2]["sha256"]
+
+
+def test_queue_generic_dates_do_not_promote():
+    items = [
+        {"id": "a", "brief": {"category": "make_money",
+                              "updated_at": "2026-12-26T00:00:00+00:00",
+                              "published_at": "2026-12-26T00:00:00+00:00"}},
+        {"id": "b", "brief": {}},
+    ]
+    ordered = queue_order(items, NOW)
+    assert [i["id"] for i in ordered] == ["a", "b"]
+    assert ordered[0]["queue_tier"] == 3
