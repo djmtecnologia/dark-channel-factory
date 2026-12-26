@@ -2585,7 +2585,20 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             # Para VÍDEOS: Usamos escala e crop estáticos e robustos, evitando resoluções dinâmicas que congelam o FFmpeg/QSV no Windows.
             # Como os vídeos de B-roll já possuem movimento natural, a escala estática mantém o fluxo 100% fluido e compatível.
             visual_fx = f"scale=w={w}:h={h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"
-            
+            _scenes_demo = (job_data or {}).get("scenes") or []
+            _motion_demo = ""
+            if i < len(_scenes_demo) and isinstance(_scenes_demo[i], dict):
+                _motion_demo = str(_scenes_demo[i].get("camera_motion")
+                                   or _scenes_demo[i].get("motion") or "")
+            if _motion_demo == "demo_zoom":
+                # Zoom/pan suave na demo (crop progressivo, sem
+                # zoompan que congela video): aproxima do centro
+                # ao longo do plano, destaque sem cortar output.
+                _zw, _zh = int(w * 1.18), int(h * 1.18)
+                visual_fx = (
+                    f"scale=w={_zw}:h={_zh}:force_original_aspect_ratio=increase,"
+                    f"crop={w}:{h}:x='(iw-{w})*(0.5-0.5*t/{max(dur,0.1):.3f})':"
+                    f"y='(ih-{h})/2',setsar=1,fps=30,trim=duration={dur}")
             if is_hook_scene:
                 # HOOK: Usamos uma escala estática maior (zoom estático de 1.15x) para aproximar o centro e dar forte pacing
                 visual_fx = f"scale=w={int(w*1.15)}:h={int(h*1.15)}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"

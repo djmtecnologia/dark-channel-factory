@@ -242,17 +242,17 @@ def _words(text: str) -> int:
 RETENTION_LOOPS = {
     1: "But a defined job still leaks money if your stack overlaps. "
        "Way two fixes that.",
-    2: "A small stack still burns you if the real usage price is "
+    2: "But a small stack still burns you if the real usage price is "
        "hidden. Way three exposes it.",
-    3: "Knowing the price is not enough if you automate chaos. "
+    3: "But knowing the price is not enough if you automate chaos. "
        "Way four shows what to automate, with a real example.",
-    4: "Automation running is not automation controlled. Way five "
+    4: "But automation running is not automation controlled. Way five "
        "caps the experiment before it becomes rent.",
-    5: "A capped test still needs a verdict number. Way six gives "
+    5: "But a capped test still needs a verdict number. Way six gives "
        "you the cost-per-result formula.",
-    6: "The formula will accuse some subscriptions. Way seven is "
+    6: "But the formula will accuse some subscriptions. Way seven is "
        "the cancel decision, without guilt.",
-    7: "Now put all seven in order: the checklist turns this manual "
+    7: "But now put all seven in order: the checklist turns this manual "
        "into one sitting of work today.",
 }
 
@@ -378,11 +378,13 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     # Estrutura: 0-5s problema, 5-12s promessa, 12-20s exemplo,
     # disclosure curto; Way 1 comeca ~20-25s.
     product = _clean_product(affiliate_product) if affiliate_configured else "one workflow"
+    # Hook documentario (26/12): resultado visivel + pergunta
+    # aberta + promessa especifica; payoff so no final.
     hook = (
-        "One repeated task, end to end, not another subscription. "
-        f"Watch {product} run it step by step, then judge the "
-        "cost, the limits, and whether it deserves a place in "
-        "your stack. No hype: input, steps, output.")
+        f"Watch {product} finish one repeated task end to end. "
+        "But which step actually saves money first, and which "
+        "one quietly burns it? By the end: real cost, real "
+        "limits, and a verdict you can apply today.")
     scenes.append({"index": 1, "section": "hook", "way_number": None,
                    "narration": hook,
                    "on_screen_text": "REAL WORKFLOW - REAL COST",
@@ -402,7 +404,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     scenes.append({
         "index": 9, "section": "checklist", "way_number": None,
         "narration": (
-            "Now the checklist you can apply today, in order. "
+            "Payoff time: here is the answer the hook promised, "
+            "as a checklist you can apply today, in order. "
             + checklist_text + ". "
             "Run it before you buy, renew, or copy anyone else's "
             "stack. Example numbers here are hypothetical "
@@ -425,7 +428,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     if affiliate_configured:
         product = _clean_product(affiliate_product)
         cta = (
-            "Your move today: run the checklist, pick the one way "
+            "Verdict: worth it only if it replaces manual hours; "
+            "skip it if the task is rare. Your move today: run the checklist, pick the one way "
             "that attacks your biggest leak, and finish it this "
             f"week. If way four is your leak, {product} is the "
             "tool demonstrated in this video for that repeated "
@@ -444,6 +448,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
             "before your next renewal date does.")
     else:
         cta = (
+            "Verdict: worth it only if it replaces manual hours; "
+            "skip it if the task is rare. "
             "There is no product link in this description, on "
             "purpose: the recommendation is the manual, not a "
             "checkout page. Your move today: run the checklist, "
@@ -472,7 +478,15 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                                  "same criteria + worth/skip verdict",
                 "affiliate_demo_way": 4 if affiliate_configured
                 else None,
-                "next_video_topic": next_topic}}
+                "next_video_topic": next_topic,
+                "retention": {
+                    "format": "documentary_help_curiosity",
+                    "hook_open_loop": True,
+                    "chapters": [s["section"] for s in scenes],
+                    "cliffhanger_each_chapter": True,
+                    "payoff_section": "checklist",
+                    "verdict_section": "cta_affiliate",
+                    "demo_target_ratio": 0.65}}}
 
 
 def validate_manual_script(script: Any, *,
@@ -544,6 +558,14 @@ def validate_manual_script(script: Any, *,
                          hook_text):
             reasons.append("hook sem promessa de valor concreto "
                            "(o que o espectador leva)")
+        if "?" not in hook_text:
+            reasons.append("hook sem pergunta aberta (open loop)")
+        _tail = " ".join(str(s.get("narration") or "").lower()
+                         for s in scenes[-2:] if isinstance(s, dict))
+        if "payoff" not in _tail:
+            reasons.append("sem payoff no final (promessa do hook)")
+        if "verdict" not in _tail:
+            reasons.append("sem veredito vale/nao vale no final")
         for scene in scenes:
             if not isinstance(scene, dict):
                 continue

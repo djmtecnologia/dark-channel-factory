@@ -22,6 +22,7 @@ from cloud_hub.playbook_editorial import (
     channel_formats, hook_plan, rhythm_plan, title_options,
     validate_channel_formats, validate_hook_plan,
     validate_rhythm_plan)
+from cloud_hub.retention_engine import retention_report
 from cloud_hub.playbook_queue import (
     bofu_checklist, prioritize_queue, video_metrics_report)
 
@@ -247,9 +248,16 @@ def apply_demo_assets(shots, demo_report, production_dir):
         if not isinstance(shot, dict) or shot.get("kind") == "graphic":
             continue
         if not (shot.get("section") == "way_4"
-                or shot.get("way_number") == 4):
+                or shot.get("way_number") == 4
+                or shot.get("demo_first")):
             continue
         item = satisfied.get(f"way_4_demo_{shot.get('index')}")
+        if not item and shot.get("demo_first"):
+            # Demo-first: reusa o workflow validado (video vence
+            # imagem) com segmento/zoom proprios por plano.
+            workflow = [v for v in satisfied.values()
+                        if v.get("demo_kind") == "workflow"]
+            item = (workflow or list(satisfied.values()) or [None])[0]
         if not item or not item.get("path"):
             continue
         path = root / str(item["path"])
@@ -269,6 +277,9 @@ def apply_demo_assets(shots, demo_report, production_dir):
             "demo_provenance": item.get("provenance"),
             "demo_kind": item.get("demo_kind"),
             "crop_top_ratio": item.get("crop_top_ratio"),
+            "demo_segment_offset_seconds": shot.get(
+                "demo_segment_offset_seconds"),
+            "demo_zoom": shot.get("demo_zoom"),
         }
         shot["demo_asset"] = out[int(shot.get("index") or 0)]
     return out
@@ -370,6 +381,8 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
                     proof_seconds: Optional[float] = None,
                     bofu_plan: Any = None,
                     write_demo_request: bool = True,
+                    script: Any = None,
+                    thumbnail_text: str = "",
                     now: Optional[datetime] = None
                     ) -> Dict[str, Any]:
     moment = now or datetime.now(timezone.utc)
@@ -470,6 +483,11 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
         "rhythm_valid": (validate_rhythm_plan(rhythm) if rhythm else
                          {"ok": False, "errors": [rhythm_error]}),
         "demo": demo,
+        "retention": retention_report(
+            script or {}, shots, demo_expected=bool(tool),
+            hook_valid=(validate_hook_plan(hook) if hook else
+                        {"ok": False, "errors": [hook_error]}),
+            title=title, thumbnail_text=thumbnail_text),
         "queue": queue[0] if queue else None,
         "bofu_checklist": _bofu_report(
             affiliate, bofu_plan, lang, moment, shown=shown),
