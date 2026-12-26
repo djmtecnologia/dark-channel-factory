@@ -4,7 +4,7 @@ from PIL import Image
 _src = open(os.path.join(os.path.dirname(__file__), "..", "desktop_node.py"),
             encoding="utf-8").read()
 _tree = ast.parse(_src)
-_want = {"ffmpeg_error_tail", "ffmpeg_filter_path_escape",
+_want = {"ffmpeg_error_tail", "ffmpeg_filter_path_escape", "_safe_relpath",
          "generate_qr_label_png", "qr_overlay_filter"}
 _ns = {"os": os, "re": re, "QR_OVERLAY_SIZE": 220,
        "QR_OVERLAY_MARGIN": 48, "QR_LABEL_WIDTH": 760,
@@ -21,6 +21,10 @@ def test_error_tail_keeps_real_error():
     tail = _ns["ffmpeg_error_tail"](err)
     assert "Cannot find a valid font" in tail
     assert "ffmpeg version" not in tail and "libavutil" not in tail
+
+def test_error_tail_redacts_secrets():
+    tail=_ns["ffmpeg_error_tail"]("GET https://x.test/a?api_key=abc123&pc=me token=zzz Bearer qqq")
+    assert "abc123" not in tail and "zzz" not in tail and "qqq" not in tail
 
 def test_windows_path_escape():
     got = _ns["ffmpeg_filter_path_escape"](r"C:\Users\Derik\my subs [1].srt")
@@ -79,6 +83,6 @@ def test_synthetic_ffmpeg_subtitle_qr_label():
         assert os.path.getsize(out) > 1000
 
 if __name__ == "__main__":
-    test_error_tail_keeps_real_error(); test_windows_path_escape()
+    test_error_tail_keeps_real_error(); test_error_tail_redacts_secrets(); test_windows_path_escape()
     test_label_png_and_filter_no_drawtext()
-    test_synthetic_ffmpeg_subtitle_qr_label(); print("4/4 passed")
+    test_synthetic_ffmpeg_subtitle_qr_label(); print("5/5 passed")

@@ -2083,7 +2083,16 @@ def ffmpeg_error_tail(stderr, limit=2000):
         if line.startswith("--enable-") or " --enable-" in line and len(line)>120: continue
         lines.append(line)
     tail="\n".join(lines[-24:])
+    # Review #64: stderr pode ecoar URL/args; nunca gravar secret.
+    tail=re.sub(r"(?i)(https?://[^\s'\"<>?]+)\?[^\s'\"<>]*",r"\1?[redacted]",tail)
+    tail=re.sub(r"(?i)\b(api[_-]?key|token|secret|password|passwd|authorization|bearer)\b\s*[:=]?\s*[^\s'\",;]+",r"\1=[redacted]",tail)
     return tail[-int(limit):] if limit else tail
+
+def _safe_relpath(path):
+    try:
+        return os.path.relpath(path)
+    except (ValueError, OSError):
+        return str(path or "")
 
 def ffmpeg_filter_path_escape(path):
     """Escape de caminho p/ filtro subtitles no Windows.
@@ -2608,7 +2617,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])
 
     # Combinar todos os nós de vídeo em um único stream
-    safe_srt = ffmpeg_filter_path_escape(os.path.relpath(srt_path))
+    safe_srt = ffmpeg_filter_path_escape(_safe_relpath(srt_path))
     
     # Pré-computa índice real da thumbnail (adicionada após música + SFX)
     # Índices: 0=audio, 1..N=vídeos, N+1=música, N+2..N+1+sfx=SFX, N+2+sfx=thumb
@@ -2942,7 +2951,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         if _qr_probe:
             _attempts.append((False, True,
                               f"fallback_no_label: {_label_reason}"))
-        _attempts.append((False, False, "fallback_no_qr_no_label"))
+        _attempts.append((False, False, "fallback_no_qr_no_label" if _qr_probe else "no_qr_configured"))
         res_burn = None
         for _with_label, _with_qr, _status in _attempts:
             for _cpu in (False, True):
@@ -2956,6 +2965,11 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 if res_burn.returncode == 0:
                     _declare_qr_status(_status)
                     break
+                _err = str(getattr(res_burn, "stderr", "") or "")
+                if any(m in _err for m in (
+                        "Error initializing filter", "No such filter",
+                        "Unable to parse", "Error parsing")):
+                    break  # CPU repetiria o mesmo grafo invalido
             if res_burn is not None and res_burn.returncode == 0:
                 break
             if _status != _attempts[-1][2]:
@@ -2980,7 +2994,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # Adapta o arquivo SRT para formato vertical dos Shorts (max 24 caracteres por linha)
         short_srt_path = srt_path.replace(".srt", "_shorts.srt")
         adapt_srt_for_shorts(srt_path, short_srt_path, max_chars_per_line=24)
-        safe_srt_shorts = ffmpeg_filter_path_escape(os.path.relpath(short_srt_path))
+        safe_srt_shorts = ffmpeg_filter_path_escape(_safe_relpath(short_srt_path))
         
         # [NOVO] Gerar Thumbnail Vertical (9:16)
         short_thumb_path = None
