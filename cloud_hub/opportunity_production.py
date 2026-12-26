@@ -87,7 +87,8 @@ from cloud_hub.manual_dynamic import (
     affiliate_qr_label, audit_manual_script, graphic_subtitle,
     hook_overlay_allowed, motion_graphic_text, render_graphic_card,
     render_graphic_overlay, render_hook_overlay,
-    rhythm_gate, select_shot_candidates, validate_manual_script,
+    rhythm_gate, rescue_deficit, select_shot_candidates,
+    validate_manual_script,
 )
 from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
@@ -3384,9 +3385,10 @@ class OpportunityProduction:
                 shots, candidates_by_beat, vetted_ids=vetted,
                 excluded_ids=vetting.get("rejected_ids"),
                 photo_cap_override=photo_cap_override,
-                preapproved_shots=_preapproved_shots)
+                preapproved_shots=_preapproved_shots,
+                vetting_evidence=vetting.get("candidate_evidence"))
 
-        def _vet_rescue(new_by_beat):
+        def _vet_rescue(new_by_beat, fallback_by_beat=None):
             new_by_beat = {b: c for b, c in new_by_beat.items() if c}
             if not new_by_beat:
                 return
@@ -3402,11 +3404,10 @@ class OpportunityProduction:
             _approved_now = vetting.get("approved_ids") or {}
             # Review #62: batida ja coberta (Pipa/aprovados)
             # nao veta resgate a toa nem vira partial.
-            _deficit = {
-                b: max(0, needed.get(b, 1)
-                       - _preapproved_by_beat.get(b, 0)
-                       - len(_approved_now.get(b) or set()))
-                for b in new_by_beat}
+            _deficit = rescue_deficit(
+                {b: needed.get(b, 1) for b in new_by_beat},
+                _preapproved_by_beat, _approved_now,
+                fallback_by_beat or {})
             new_by_beat = {b: c for b, c in new_by_beat.items()
                            if _deficit.get(b, 0) > 0}
             if not new_by_beat:
@@ -3450,6 +3451,28 @@ class OpportunityProduction:
                 "graphic_fallbacks": len(_fallbacks(sel)),
                 "graphic_fallback_budget": _budget(sel),
                 "missing": miss,
+                "missing_shots": [{
+                    "index": x.get("index"), "beat": x.get("beat"),
+                    "query": x.get("query"),
+                    "relevance_score": x.get("relevance_score"),
+                    "metadata_relevance_score": x.get(
+                        "metadata_relevance_score"),
+                    "evidence_relevance_score": x.get(
+                        "evidence_relevance_score"),
+                    "selected_candidate_id": (
+                        f"{(x.get('selected_asset') or {}).get('source')}:"
+                        f"{(x.get('selected_asset') or {}).get('source_asset_id')}"
+                        if x.get("selected_asset") else None),
+                    "candidates_in_beat": len(
+                        candidates_by_beat.get(
+                            str(x.get("beat"))) or []),
+                    "vetting_approved_in_beat": (
+                        None if not isinstance(approved, dict)
+                        else len(approved.get(
+                            str(x.get("beat"))) or set())),
+                    "fallback_reason": x.get("fallback_reason"),
+                } for x in sel
+                    if x.get("relevance_fallback_graphic")],
                 "shots": [{
                     "index": x.get("index"), "beat": x.get("beat"),
                     "query": x.get("query"), "kind": x.get("kind"),
@@ -3507,8 +3530,11 @@ class OpportunityProduction:
             _rescue_new = {}
             for beat in affected:
                 pool = candidates_by_beat.get(beat) or []
+                _shot_queries = [
+                    str(x.get("query")) for x in _fallbacks(selected)
+                    if str(x.get("beat")) == beat and x.get("query")]
                 variants = [q for q in
-                            (extra_queries.get(beat)
+                            _shot_queries + (extra_queries.get(beat)
                              or generic_extra)
                             if q not in (queries.get(beat) or [])]
                 for query in variants:
@@ -3561,12 +3587,17 @@ class OpportunityProduction:
                                 continue
                             seen.add(key)
                             pool.append(candidate)
-                            if _relevant(candidate, beat):
-                                _rescue_new.setdefault(
-                                    beat, []).append(candidate)
+                            # Metadado fraco nao exclui da vetagem:
+                            # evidencia visual compativel decide.
+                            _rescue_new.setdefault(
+                                beat, []).append(candidate)
                 candidates_by_beat[beat] = pool
             if rescue["research_calls"]:
-                _vet_rescue(_rescue_new)
+                _fb = {}
+                for x in _fallbacks(selected):
+                    _fb[str(x.get("beat"))] = _fb.get(
+                        str(x.get("beat")), 0) + 1
+                _vet_rescue(_rescue_new, fallback_by_beat=_fb)
                 selected, missing = _select(
                     vetting.get("approved_ids"))
         # 1b) Aprovado suficiente p/ planos ainda pode nao servir
@@ -3595,8 +3626,7 @@ class OpportunityProduction:
                 _fresh = [c for c in
                           candidates_by_beat.get(_beat) or []
                           if f"{c.get('source')}:"
-                          f"{c.get('source_asset_id')}" not in _skip
-                          and _relevant(c, _beat)]
+                          f"{c.get('source_asset_id')}" not in _skip]
                 if _fresh:
                     _more[_beat] = _fresh
             if not _more:
@@ -3605,7 +3635,11 @@ class OpportunityProduction:
                           _approved_now.values())
             rescue["vetting_extra_rounds"] = int(
                 rescue.get("vetting_extra_rounds") or 0) + 1
-            _vet_rescue(_more)
+            _fb = {}
+            for x in _fallbacks(selected):
+                _fb[str(x.get("beat"))] = _fb.get(
+                    str(x.get("beat")), 0) + 1
+            _vet_rescue(_more, fallback_by_beat=_fb)
             selected, missing = _select(vetting.get("approved_ids"))
             _after = sum(len(v or set()) for v in
                          (vetting.get("approved_ids") or {}).values())
