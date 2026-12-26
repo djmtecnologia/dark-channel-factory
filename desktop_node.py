@@ -1966,7 +1966,9 @@ def quality_gate_black_and_subtitle(video_path, duration_sec=None):
     if not lumas:
         return False, "quality gate: nenhuma amostra de frame legível"
     black = sum(1 for avg, peak in lumas if avg < 20 and peak < 48)
-    if black / len(lumas) > 0.25:
+    # Sem fade-to-black entre planos, preto amostrado e defeito:
+    # tolera no maximo 1 amostra (cena legitimamente escura).
+    if black > 1 or black / len(lumas) > 0.08:
         return False, (
             f"cenas pretas: {black}/{len(lumas)} amostras quase-pretas "
             f"(lumas={[(round(a), round(p)) for a, p in lumas]})"
@@ -2602,16 +2604,26 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         if i < len(scene_cues_map) and scene_cues_map[i]:
             visual_fx = _apply_visual_cue_fx(visual_fx, scene_cues_map[i], dur, is_image=is_image, w=w, h=h)
         
-        # Transição: fade mais lento no hook para maior impacto
-        fade_dur = 1.2 if is_hook_scene else 0.7
-        fade_in = "" if i == 0 else f"fade=t=in:st=0:d={fade_dur},"
-        trans_fx = f"{fade_in}fade=t=out:st={max(0, dur-fade_dur)}:d={fade_dur}"
+        # Corte seco entre planos: fade in/out por cena gerava
+        # frames pretos nas transicoes (QC 1/23 prova 26/12).
+        trans_fx = ""
         
         input_idx = 1 + i
         # Teto duro por cena: nenhum FX (cue/director) pode expandir o
         # segmento além de dur — expansão pós-trim gera preto infinito no
         # concat. trim+setpts antes do fade ancora fade-in/out em [0, dur].
-        filter_complex += f"[{input_idx}:v]{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS,{trans_fx},setsar=1,setpts=PTS-STARTPTS[v{i}];"
+        _trans = f",{trans_fx}" if trans_fx else ""
+        # Demo workflow: crop do topo remove banner/overlay de
+        # agente sem cortar modulos/output (ratio validado 0..0.25).
+        _crops = (job_data or {}).get("_scene_demo_crop") or []
+        _ratio = _crops[i] if i < len(_crops) else None
+        _demo_crop = ""
+        if not is_image and isinstance(_ratio, (int, float)) \
+                and not isinstance(_ratio, bool) \
+                and 0 < float(_ratio) <= 0.25:
+            _demo_crop = (f"crop=iw:ih*(1-{float(_ratio):.4f}):0:"
+                          f"ih*{float(_ratio):.4f},")
+        filter_complex += f"[{input_idx}:v]{_demo_crop}{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS{_trans},setsar=1,setpts=PTS-STARTPTS[v{i}];"
 
     
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])
@@ -3649,6 +3661,10 @@ def render_video(job_data):
         # Inject visual cues into job_data so assemble_production can read them
         # scene_visual_cues is aligned with cenas[] after pacing/dedup expansion
         job_data["_scene_visual_cues"] = scene_visual_cues
+        job_data["_scene_demo_crop"] = [
+            (s.get("demo_crop_top_ratio")
+             if isinstance(s, dict) else None)
+            for s in scenes_list]
 
         # Sprint 2.6 (Tarefa 3): Injeta direções cinematográficas por cena (apenas quando Director ativo)
         if director_plan.enabled:
