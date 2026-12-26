@@ -3400,11 +3400,18 @@ class OpportunityProduction:
             remaining = (self.pconfig.dynamic_vision_max_calls
                          - int(vetting.get("calls_used") or 0))
             _approved_now = vetting.get("approved_ids") or {}
+            # Review #62: batida ja coberta (Pipa/aprovados)
+            # nao veta resgate a toa nem vira partial.
             _deficit = {
-                b: max(1, needed.get(b, 1)
+                b: max(0, needed.get(b, 1)
                        - _preapproved_by_beat.get(b, 0)
                        - len(_approved_now.get(b) or set()))
                 for b in new_by_beat}
+            new_by_beat = {b: c for b, c in new_by_beat.items()
+                           if _deficit.get(b, 0) > 0}
+            if not new_by_beat:
+                return
+            _deficit = {b: _deficit[b] for b in new_by_beat}
             excluded = merge_rescue_vetting(
                 vetting, new_by_beat, self._vision_provider,
                 remaining_calls=remaining, progress=self._emit,

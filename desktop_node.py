@@ -2124,19 +2124,21 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
                            str(v or ""))[:42].strip()
         _lab, _dis = _clean(label.get("label")), \
             _clean(label.get("disclosure"))
-        _cx = x + size // 2
+        # Review #62: rotulo longo (DE/ES) centrado no QR
+        # vazava a borda direita; alinhar a direita dentro
+        # da tela (margem 24px).
         if _lab:
             _label_fx += (
                 f"drawtext=text='{_lab}':fontsize=30:"
                 "fontcolor=white:borderw=2:bordercolor=black:"
                 f"box=1:boxcolor=black@0.75:boxborderw=10:"
-                f"x={_cx}-text_w/2:y={y-96}{enable},")
+                f"x={width-24}-text_w:y={y-96}{enable},")
         if _dis:
             _label_fx += (
                 f"drawtext=text='{_dis}':fontsize=24:"
                 "fontcolor=white:borderw=2:bordercolor=black:"
                 f"box=1:boxcolor=black@0.75:boxborderw=8:"
-                f"x={_cx}-text_w/2:y={y-52}{enable},")
+                f"x={width-24}-text_w:y={y-52}{enable},")
     return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
             f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}"
             f"{enable}[vqr];[vqr]{_label_fx}")

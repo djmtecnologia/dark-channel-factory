@@ -1216,9 +1216,16 @@ def motion_graphic_text(shot: Dict[str, Any],
     por resultado localizada. Nunca inventa valor."""
     excerpt = str(shot.get("narration_excerpt") or "")
     nums = re.findall(r"\$?\d+(?:[.,]\d+)?%?", excerpt)
-    if len(nums) >= 2:
+    # Review #62: dois numeros soltos ("7 ways in 30 days") nao
+    # sao comparacao; "vs" so com contexto explicito de
+    # divisao/comparacao na narracao.
+    if len(nums) >= 2 and re.search(
+            r"\b(divide|divided|per|versus|vs|compare|compared|"
+            r"over|ratio|each)\b|/", excerpt, re.I):
         return "  vs  ".join(nums[:3])
-    if nums:
+    if nums and re.search(
+            r"\b(cost|price|total|monthly|dollars?|percent)\b|"
+            r"[$%]", excerpt, re.I):
         return nums[0]
     lang = str(language_code or "en")[:2].lower()
     return {"en": "COST / RESULT", "es": "COSTO / RESULTADO",
@@ -1776,8 +1783,12 @@ def contact_sheet_vetting(
     aprova em silêncio (batida sem vetagem fica fora do conjunto
     apenas se houve vetagem em alguma batida — chamador decide).
     """
-    beats_with_candidates = [str(b) for b, c in
-                             candidates_by_beat.items() if c]
+    # Review #62: batida necessaria sem pool nao some da
+    # vetagem (status ok inventado); entra e vira NOT_VETTED/
+    # partial salvo cobertura Pipa pre-aprovada.
+    beats_with_candidates = sorted(
+        {str(b) for b, c in candidates_by_beat.items() if c}
+        | {str(b) for b in (needed_by_beat or {})})
     _pre_counts = {}
     for _b in beats_with_candidates:
         try:
@@ -2190,7 +2201,7 @@ def render_graphic_card(text: str, subtitle: str = "",
     if style == "motion_numbers":
         # Barras de comparacao (motion graphic estatico no
         # still; Ken Burns da o movimento no render).
-        for i, h in enumerate((180, 300, 230)):
+        for i, h in enumerate((230, 230, 230)):
             x = 660 + i * 220
             draw.rectangle([x, 760 - h, x + 130, 760],
                            fill=(245, 197, 66) if i == 1
@@ -2266,7 +2277,7 @@ def render_graphic_overlay(base_image, text: str,
         return font(min_size), min_size
 
     if style == "motion_numbers":
-        for i, h in enumerate((46, 78, 58)):
+        for i, h in enumerate((58, 58, 58)):
             x = band_x1 - 320 + i * 90
             draw.rectangle([x, band_y1 - 52 - h, x + 54,
                             band_y1 - 52],

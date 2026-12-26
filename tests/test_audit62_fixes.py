@@ -127,3 +127,26 @@ def test_hook_overlay_clean_band_and_motion_style():
                                        "Count every cost line now."}]}
     shots = build_shot_list(script)
     assert shots[0]["graphic_style"] == "motion_numbers"
+
+
+def test_review62_motion_no_invented_comparison():
+    # numeros soltos nao viram comparacao
+    assert "vs" not in motion_graphic_text(
+        {"narration_excerpt": "7 ways in 30 days"})
+    assert motion_graphic_text(
+        {"narration_excerpt": "divide 55 by 4 results"}) == \
+        "55  vs  4"
+
+def test_review62_needed_beat_without_pool_not_ok():
+    pool = {"hook": [cand(i) for i in range(6)]}
+    def provider(beat, cands):
+        ids = [f"pexels:{c['source_asset_id']}" for c in cands[:4]]
+        return {"approved_ids": ids, "shown_ids": ids,
+                "evidence": [ev(i) for i in ids],
+                "meta": {"http_calls": 1}}
+    r = contact_sheet_vetting(
+        pool, provider, max_calls=12,
+        needed_by_beat={"hook": 1, "way_1": 2})
+    assert r["status"] != "ok"
+    assert any(x["beat"] == "way_1" for x in r["problem_beats"])
+    assert r["long_production_auto_approval_blocked"]
