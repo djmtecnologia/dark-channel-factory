@@ -40,18 +40,25 @@ _QR_LABELS = {"en": "TOOL IN DESCRIPTION",
 
 
 _TOOL_FIELDS = ("product_name", "product", "tool", "tool_name",
-                "affiliate_product", "name")
-_TOOL_PLACEHOLDERS = {"", "null", "none", "pending",
-                      "affiliate_pending", "not_configured",
-                      "(não configurada)", "(nao configurada)"}
+                "affiliate_product")
+# "name" so vale dentro de afiliado/produto BoFu: no topo da
+# oportunidade/brief e titulo/nome generico, nao ferramenta.
+_TOOL_NAME_FIELDS = _TOOL_FIELDS + ("name",)
+_TOOL_PLACEHOLDERS = {"", "null", "none", "pending", "todo", "tbd",
+                      "placeholder", "affiliate_pending",
+                      "not_configured", "(não configurada)",
+                      "(nao configurada)", "your_link", "seu_link",
+                      "link_aqui", "link aqui"}
 
 
 def _clean_tool(value):
     if not isinstance(value, str):
         return ""
     text = " ".join(value.split()).strip()
+    upper = text.upper()
     if text.casefold() in _TOOL_PLACEHOLDERS or \
-            text.upper().startswith("SEU_LINK"):
+            "SEU_LINK" in upper or "YOUR_LINK" in upper or \
+            upper.startswith(("HTTP://", "HTTPS://", "WWW.")):
         return ""
     return text
 
@@ -65,22 +72,25 @@ def derive_demo_tool(affiliate=None, opp=None, brief=None,
     dois e os campos equivalentes da oportunidade/brief/BoFu.
     Sem nenhuma fonte declarada, retorna "" (request tool null).
     """
-    for source in (affiliate, opp, brief):
+    for source, fields in ((affiliate, _TOOL_NAME_FIELDS),
+                           (opp, _TOOL_FIELDS),
+                           (brief, _TOOL_FIELDS)):
         if isinstance(source, dict):
-            for field in _TOOL_FIELDS:
+            for field in fields:
                 tool = _clean_tool(source.get(field))
                 if tool:
                     return tool
             nested = source.get("affiliate")
             if isinstance(nested, dict):
-                for field in _TOOL_FIELDS:
+                for field in _TOOL_NAME_FIELDS:
                     tool = _clean_tool(nested.get(field))
                     if tool:
                         return tool
     if isinstance(bofu_plan, dict):
         for product in bofu_plan.get("products") or []:
-            if isinstance(product, dict) and product.get("shown"):
-                for field in _TOOL_FIELDS:
+            if isinstance(product, dict) and \
+                    product.get("shown") is True:
+                for field in _TOOL_NAME_FIELDS:
                     tool = _clean_tool(product.get(field))
                     if tool:
                         return tool

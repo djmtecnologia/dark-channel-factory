@@ -173,3 +173,22 @@ def test_demo_tool_from_opportunity_config_and_absent_not_invented(tmp_path):
     request = json.loads(
         (tmp_path / "demo-request.json").read_text())
     assert request["tool"] is None
+
+
+def test_demo_tool_review_no_invention_from_name_placeholder_url():
+    from cloud_hub.playbook_integration import derive_demo_tool
+    # name generico de oportunidade/brief nao vira ferramenta
+    assert derive_demo_tool({}, {"name": "7 Ways to Make Money"}) == ""
+    assert derive_demo_tool({}, {}, {"name": "Derik"}) == ""
+    # name dentro do afiliado/BoFu shown continua valido
+    assert derive_demo_tool({"name": "Make"}) == "Make"
+    assert derive_demo_tool(bofu_plan={"products": [
+        {"name": "Make", "shown": True}]}) == "Make"
+    # shown malformado nao promove produto nao mostrado
+    assert derive_demo_tool(bofu_plan={"products": [
+        {"name": "Make", "shown": "false"}]}) == ""
+    # placeholder/URL nao sao ferramenta
+    for bad in ("TODO", "placeholder", "SEU_LINK_MAKE",
+                "x SEU_LINK y", "https://www.make.com/register",
+                "www.make.com"):
+        assert derive_demo_tool({"product_name": bad}) == "", bad
