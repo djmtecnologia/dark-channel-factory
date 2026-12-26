@@ -316,6 +316,19 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
                 "publishes": False}
     criteria = ["setup", "workflow_result", "limits", "cost"]
     cost = (affiliate or {}).get("cost_evidence") or {}
+    if not cost:
+        try:
+            _cfg = json.loads((Path(__file__).resolve().parent.parent
+                               / "config" / "affiliates.json")
+                              .read_text(encoding="utf-8"))
+            for _prod in (_cfg.get("products") or {}).values():
+                if isinstance(_prod, dict) and str(
+                        _prod.get("name") or "").casefold() == \
+                        product.casefold():
+                    cost = _prod.get("cost_evidence") or {}
+                    break
+        except (OSError, ValueError):
+            cost = {}
     disclosures = {
         "en": "Affiliate disclosure: link in description; AI-assisted production.",
         "es": "Aviso de afiliados: enlaces de afiliado en la descripción; producción asistida por IA.",
@@ -434,7 +447,7 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
     metrics_data = opp.get("metrics") if isinstance(
         opp.get("metrics"), dict) else {}
     proof_limit = _seconds(proof_seconds) if proof_seconds else None
-    shown = any(
+    shown = bool(demo.get("ok")) or any(
         isinstance(s, dict) and s.get("kind") != "graphic" and
         (s.get("section") == "way_4" or s.get("way_number") == 4)
         and (proof_limit is None or

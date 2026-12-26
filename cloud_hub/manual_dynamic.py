@@ -2081,7 +2081,12 @@ def contact_sheet_vetting(
             if f"{c.get('source')}:{c.get('source_asset_id')}"
             not in shown_by_beat[beat]
             and f"{c.get('source')}:{c.get('source_asset_id')}"
-            not in rejected_by_beat.get(beat, set())]
+            not in rejected_by_beat.get(beat, set())
+            # Sem preview nao ha o que vetar: nao gastar rodada
+            # nem derrubar a batida como NOT_VETTED (26/12 way_1
+            # 3/4 aprovados + no_preview); vira pool_exhausted.
+            and (c.get("preview_url") or c.get("thumbnail_url")
+                 or c.get("image_url"))]
         if not candidates:
             _flags[beat].add("pool_exhausted")
             _done_beats.add(beat)
@@ -2145,7 +2150,13 @@ def contact_sheet_vetting(
                     "'python -m cloud_hub.vision_vetting --help'; "
                     "depois rerode a prova. Longo segue bloqueado.")
             diagnostics.append(entry)
-            if str(beat) not in not_vetted_beats:
+            if str(entry.get("kind") or "").lower() == "no_preview" \
+                    and approved_by_beat.get(str(beat)):
+                # Ja ha aprovados com evidencia: preview esgotado
+                # e partial insufficient_approved, nao NOT_VETTED
+                # que apaga o progresso; longo segue bloqueado.
+                _flags[str(beat)].add("pool_exhausted")
+            elif str(beat) not in not_vetted_beats:
                 not_vetted_beats.append(str(beat))
             _done_beats.add(str(beat))
             continue
@@ -2554,15 +2565,33 @@ def render_hook_overlay(base_image, text: str,
 
 
 def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
-                proof_seconds: float = 60.0
+                proof_seconds: float = 60.0,
+                include_demo: bool = False
                 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
     """Prova encerra na ultima frase completa <= alvo (nunca meio
-    de palavra/frase); planos acompanham a duracao real cortada."""
+    de palavra/frase); planos acompanham a duracao real cortada.
+
+    include_demo (demo real registrada/validada): reserva o trecho
+    final da prova p/ a cena way_4/demo, p/ Derik auditar a demo
+    na tela dentro dos 60s; sem demo, corte atual inalterado."""
     word_budget = int(proof_seconds * WORDS_PER_SECOND)
+    demo_scene = None
+    demo_words = 0
+    if include_demo:
+        for scene in script.get("scenes") or []:
+            if scene.get("section") == "way_4" or \
+                    scene.get("way_number") == 4:
+                demo_scene = scene
+                break
+        if demo_scene is not None:
+            demo_words = min(45, word_budget // 4)
+            word_budget -= demo_words
     scenes, remaining = [], word_budget
     for scene in script.get("scenes") or []:
         if remaining <= 0:
             break
+        if demo_scene is not None and scene is demo_scene:
+            continue  # entra uma vez, no trecho final reservado
         narration = str(scene.get("narration") or "")
         sentences = re.findall(r"[^.!?]+[.!?]", narration) or \
             ([narration.strip()] if narration.strip() else [])
@@ -2576,7 +2605,29 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
             scenes.append({**scene, "narration": " ".join(chosen)})
         if remaining <= 0 or len(chosen) < len(sentences):
             break
-    used_words = word_budget - remaining
+    if demo_scene is not None and demo_words:
+        narration = str(demo_scene.get("narration") or "")
+        sentences = re.findall(r"[^.!?]+[.!?]", narration) or \
+            ([narration.strip()] if narration.strip() else [])
+        chosen, left = [], demo_words
+        for sentence in sentences:
+            words = sentence.split()
+            if len(words) > left:
+                break
+            chosen.append(sentence.strip()); left -= len(words)
+        if chosen:
+            scenes.append({**demo_scene,
+                           "narration": " ".join(chosen),
+                           "proof_demo_excerpt": True})
+            remaining -= (demo_words - left)
+        else:
+            # Sem frase completa no orcamento: demo nao entra
+            # (nem narracao nem planos), sem contar palavras.
+            demo_scene = None
+            remaining += demo_words
+    used_words = (int(proof_seconds * WORDS_PER_SECOND)
+                  - remaining) if demo_scene is not None else \
+        word_budget - remaining
     actual_seconds = min(float(proof_seconds),
                          used_words / WORDS_PER_SECOND)
     proof_script = {**script, "scenes": scenes,
@@ -2584,14 +2635,36 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                     "proof_actual_seconds": round(actual_seconds, 2),
                     "proof_ends_sentence_complete": bool(scenes)}
     proof_shots, cursor = [], 0.0
+    demo_shots = [s for s in shots if s.get("section") == "way_4"
+                  or s.get("way_number") == 4] \
+        if demo_scene is not None else []
+    demo_seconds = min(15.0, actual_seconds / 4) if demo_shots else 0.0
+    main_seconds = actual_seconds - demo_seconds
     for shot in shots:
-        if cursor >= actual_seconds:
+        if cursor >= main_seconds:
             break
+        if demo_shots and (shot.get("section") == "way_4"
+                           or shot.get("way_number") == 4):
+            continue
         duration = min(float(shot.get("duration_seconds") or 0),
-                       actual_seconds - cursor)
+                       main_seconds - cursor)
+        if duration <= 0:
+            continue
         proof_shots.append({**shot, "duration_seconds":
                             round(duration, 2)})
         cursor += duration
+    for shot in demo_shots[:2]:
+        if cursor >= actual_seconds:
+            break
+        duration = min(float(shot.get("duration_seconds") or 7.5),
+                       actual_seconds - cursor)
+        proof_shots.append({**shot, "duration_seconds":
+                            round(duration, 2),
+                            "proof_demo_excerpt": True})
+        cursor += duration
+    proof_script["proof_demo_included"] = bool(
+        demo_shots and any(s.get("proof_demo_excerpt")
+                           for s in proof_shots))
     return proof_script, proof_shots
 
 

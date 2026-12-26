@@ -248,8 +248,8 @@ def _product_criteria(product: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _cost_evidence(product: Dict[str, Any]) -> Dict[str, Any]:
-    for field in ("cost", "custo", "price_evidence", "preco",
-                  "price"):
+    for field in ("cost_evidence", "cost", "custo",
+                  "price_evidence", "preco", "price"):
         value = product.get(field)
         if isinstance(value, dict):
             return value
@@ -356,7 +356,11 @@ def bofu_checklist(plan: Any, now: Any = None) -> Dict[str, Any]:
                               or evidence.get("data"))
         if now is not None and moment is None:
             return False  # referência temporal inválida: fail-closed
+        region = _text(evidence.get("region")
+                       or evidence.get("regiao")
+                       or evidence.get("country"))
         return bool(amount is not None and amount >= 0 and source
+                    and region
                     and not _PLACEHOLDER.search(source)
                     and checked is not None
                     and (moment is None

@@ -88,6 +88,8 @@ def register(production_dir: Path, tool: str, *,
                 else "before_after")
         asset = {
             "scene_id": scene_id,
+            "scene_ids": scene_ids or [scene_id],
+            "applies_to_tool_scenes": True,
             "tool": tool,
             "path": path.relative_to(production_dir).as_posix(),
             "sha256": hashlib.sha256(data).hexdigest(),
