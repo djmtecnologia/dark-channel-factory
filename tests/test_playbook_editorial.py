@@ -241,3 +241,127 @@ def test_channel_formats_are_independent_copies():
     assert "mutated" not in fresh["DE"]["structure"]
     assert fresh["DE"]["visual"]["intro"] is False
     assert validate_channel_formats(formats)["ok"] is False
+
+
+# --- Regressões da revisão (malformados/localização/preço-grátis) -----------
+
+@pytest.mark.parametrize("tool,rival", [
+    ("Make Free", "Zapier"),          # grátis inventado
+    ("Make", "Zapier $20"),           # preço inventado
+    ("Make", "Zapier gratuito"),      # es
+    ("Make", "Zapier gratuit"),       # fr
+    ("Make", "Zapier kostenlos"),     # de
+    ("Make!", "make"),                # iguais após normalização
+    (123, "Zapier"),                  # tipo malformado
+    ("{year}", "Zapier"),             # chaves de template
+])
+def test_title_options_rejects_price_free_and_malformed(tool, rival):
+    with pytest.raises(ValueError):
+        title_options(tool, rival, 7, 2027)
+
+
+def test_title_options_localization_grammar_fixes():
+    es = title_options("Make", "Zapier", 7, 2027, "es")
+    assert any("pagar por Zapier" in o["title"] for o in es)
+    de = title_options("Make", "Zapier", 7, 2027, "de")
+    assert any("vor der Wahl von Make" in o["title"] for o in de)
+    assert any("im Jahr 2027" in o["title"] for o in de)
+
+
+@pytest.mark.parametrize("text,elements", [
+    ("this tool is free", ["presenter"]),
+    ("real cost check", "presenter"),       # string não é lista
+    ("real cost check", [123]),
+    (123, ["presenter"]),
+])
+def test_thumbnail_spec_rejects_price_free_and_malformed(text, elements):
+    with pytest.raises(ValueError):
+        thumbnail_spec(text, elements)
+
+
+@pytest.mark.parametrize("spec", [
+    {"text": "real cost check", "elements": 123,
+     "preview_size": (160, 90), "element_count": 2},
+    {"text": "real cost check", "elements": ["a"],
+     "preview_size": 123, "element_count": 2},
+    "not a dict",
+])
+def test_validate_thumbnail_spec_malformed_does_not_crash(spec):
+    assert validate_thumbnail_spec(spec)["ok"] is False
+
+
+@pytest.mark.parametrize("contradiction,result", [
+    ("Earn money fast with AI", "Here is the verdict"),
+    ("This tool is free", "Here is the verdict"),
+    ("one two three four five six",
+     "seven eight nine ten eleven"),  # 11 palavras não cabem em 3s
+])
+def test_hook_plan_rejects_claims_and_unspoken_opening(contradiction, result):
+    with pytest.raises(ValueError):
+        hook_plan(contradiction, result)
+
+
+def test_hook_and_rhythm_reject_non_finite():
+    import math
+    with pytest.raises(ValueError):
+        hook_plan("Paying monthly nothing", "Cost verdict here",
+                  duration_seconds=math.inf)
+    with pytest.raises(ValueError):
+        rhythm_plan(math.inf, math.inf)
+    with pytest.raises(ValueError):
+        rhythm_plan(math.nan, 60)
+    with pytest.raises(ValueError):
+        rhythm_plan(60, 60, hook_seconds=60)  # sem corpo
+
+
+@pytest.mark.parametrize("plan", [
+    {"opening": "x", "segments": []},
+    {"language": "de", "duration_seconds": 60,
+     "opening": {"start_seconds": 0.0, "end_seconds": 3.0,
+                 "intro": False, "logo": False,
+                 "contradiction": "Paying monthly nothing",
+                 "result": "Cost verdict here",
+                 "script": "Paying monthly nothing — Cost verdict here"},
+     "segments": "abcd"},
+])
+def test_validate_hook_plan_malformed_does_not_crash(plan):
+    assert validate_hook_plan(plan)["ok"] is False
+
+
+def test_validate_hook_plan_catches_wrong_language_open_loop():
+    plan = hook_plan("Pagando cada mes sin terminar", "Aquí el veredicto",
+                     language="es")
+    plan["segments"][0]["open_loop"] = "But wait, there is more."
+    assert validate_hook_plan(plan)["ok"] is False
+
+
+@pytest.mark.parametrize("plan", [
+    {"captions_start_seconds": 0.0, "soundtrack_start_seconds": 0.0,
+     "filler_allowed": False, "intro": False, "logo": False},
+    {"duration_seconds": "abc"},
+])
+def test_validate_rhythm_plan_malformed_does_not_crash(plan):
+    assert validate_rhythm_plan(plan)["ok"] is False
+
+
+def test_validate_rhythm_plan_catches_early_interrupt_and_bad_cuts():
+    plan = rhythm_plan(120, 120)
+    plan["pattern_interrupts_seconds"] = [5.0, 42.5, 80.0]
+    assert validate_rhythm_plan(plan)["ok"] is False
+    plan = rhythm_plan(120, 120)
+    plan["cut_points_seconds"] = list(reversed(plan["cut_points_seconds"]))
+    assert validate_rhythm_plan(plan)["ok"] is False
+
+
+def test_validate_channel_formats_catches_swapped_language_and_visual():
+    formats = channel_formats()
+    for fmt in formats.values():
+        fmt["language"] = "en"
+        fmt["visual"]["intro"] = True
+    result = validate_channel_formats(formats)
+    assert result["ok"] is False
+    assert any("idioma" in e for e in result["errors"])
+    assert any("visual" in e for e in result["errors"])
+    formats = channel_formats()
+    formats["DE"] = "not a dict"
+    assert validate_channel_formats(formats)["ok"] is False
