@@ -5408,7 +5408,9 @@ class OpportunityEngine:
             out.append(self._row_to_dict(row, now=now))
         # Playbook fila 72h: lancamento/update datado sobe;
         # sem data valida, ordem por score preservada.
-        return queue_order(out, now)
+        # Fila 72h antes do corte: lancamento fora do top-limit
+        # por score ainda sobe; corte so depois de reordenar.
+        return queue_order(out, now)[:max(1, min(limit, 200))]
 
     def panel_data(self, profile_key: str = "us_aibusinessus",
                    now: Optional[datetime] = None) -> Dict[str, Any]:

@@ -94,7 +94,8 @@ from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
     plan_scene_mix, write_music_request, write_scene_requests)
 from cloud_hub.bofu_engine import build_bofu_plan, load_affiliates_config
-from cloud_hub.playbook_integration import playbook_report, queue_order
+from cloud_hub.playbook_integration import (
+    apply_demo_assets, playbook_report, queue_order)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -3246,6 +3247,27 @@ class OpportunityProduction:
             _b0 = str(_shot0.get("beat"))
             _preapproved_by_beat[_b0] = \
                 _preapproved_by_beat.get(_b0, 0) + 1
+        _demo_assets = getattr(self, "_demo_assets", None) or {}
+        for _idx, _asset in _demo_assets.items():
+            _shot0 = next((x for x in shots
+                           if int(x.get("index") or 0) == int(_idx)),
+                          None)
+            if _shot0 is None:
+                continue
+            _preapproved_shots[int(_idx)] = dict(_asset)
+            _b0 = str(_shot0.get("beat"))
+            # Demo substitui eventual Pipa do mesmo plano: contagem
+            # por batida nao pode dobrar.
+            if _preapproved_by_beat.get(_b0, 0) < sum(
+                    1 for i in _preapproved_shots
+                    if str(next((x.get("beat") for x in shots
+                                 if int(x.get("index") or 0) == i),
+                                "")) == _b0):
+                _preapproved_by_beat[_b0] = sum(
+                    1 for i in _preapproved_shots
+                    if str(next((x.get("beat") for x in shots
+                                 if int(x.get("index") or 0) == i),
+                                "")) == _b0)
         if _preapproved_shots:
             self._emit(
                 f"cenas Pipa pre-aprovadas: "
@@ -3899,9 +3921,16 @@ class OpportunityProduction:
                         f"plano {index}: cena Pipa pre-aprovada "
                         "ausente/symlink; recusado")
                 sha = _sha256_file(path)
+                if asset.get("sha256") and \
+                        asset["sha256"] != sha:
+                    raise OpportunityBlocked(
+                        f"plano {index}: demo real divergiu do "
+                        "sha256 validado; recusado")
                 asset = {**asset, "sha256": sha}
-                origin = SCENE_PROVENANCE
-                shot["provenance"] = SCENE_PROVENANCE
+                origin = (asset.get("source")
+                          if asset.get("source") == "demo_real"
+                          else SCENE_PROVENANCE)
+                shot["provenance"] = origin
             else:
                 asset = dict(shot.get("selected_asset") or {})
                 asset_type = str(asset.get("asset_type") or "video")
@@ -5432,6 +5461,8 @@ class OpportunityProduction:
                 proof_seconds: Optional[float] = None,
                 now: Optional[datetime] = None) -> Dict[str, Any]:
         self._started = self._monotonic()
+        self._playbook = None
+        self._demo_assets = {}
         # Fail-fast: override de thumb invalido bloqueia em
         # segundos, antes de carregar oportunidade, buscar,
         # vetar (minutos de llava) ou renderizar. Dry-run nao
@@ -5614,6 +5645,10 @@ class OpportunityProduction:
                     "materializar/renderizar",
                     diagnostic={"playbook": self._playbook,
                                 "demo": _demo})
+        # Demo validada entra de verdade nos planos way_4 (sem
+        # isto o gate passava e o render usava B-roll licenciado).
+        self._demo_assets = apply_demo_assets(
+            shots, _demo, production_dir)
         materialized = self._materialize_dynamic_shots(
             opp, shots, production_dir, language_code)
         self._write_contact_sheet(

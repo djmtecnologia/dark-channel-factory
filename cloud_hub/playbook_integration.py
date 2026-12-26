@@ -12,6 +12,7 @@ Liga os módulos puros ao fluxo real sem inventar dados:
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -26,11 +27,16 @@ from cloud_hub.playbook_queue import (
 
 _CHANNEL_BY_LANGUAGE = {"en": "US", "de": "DE", "es": "ES",
                         "fr": "FR"}
-_QUEUE_FIELDS = ("kind", "type", "category", "is_launch",
-                 "is_update", "evergreen", "launch_at",
-                 "launched_at", "release_at", "released_at",
-                 "update_at", "updated_at", "event_at",
-                 "published_at")
+_QUEUE_FIELDS = ("is_launch", "is_update", "evergreen",
+                 "launch_at", "launched_at", "release_at",
+                 "released_at", "update_at", "event_at")
+_QUEUE_KINDS = {"launch", "lancamento", "release", "estreia",
+                "update", "atualizacao", "upgrade", "nova_versao",
+                "evergreen", "perene", "atemporal"}
+_QR_LABELS = {"en": "TOOL IN DESCRIPTION",
+              "es": "HERRAMIENTA EN LA DESCRIPCION",
+              "fr": "OUTIL EN DESCRIPTION",
+              "de": "TOOL IN DER BESCHREIBUNG"}
 
 
 def channel_key(profile_key: str = "", language: str = "",
@@ -53,13 +59,14 @@ def annotate_demo_shots(shots: Sequence[Dict[str, Any]],
     out = []
     for shot in shots or []:
         item = dict(shot)
-        if tool and (item.get("section") == "way_4"
-                     or item.get("way_number") == 4):
+        if item.get("kind") != "graphic" and \
+                (item.get("section") == "way_4"
+                 or item.get("way_number") == 4):
             item.update({
                 "scene_id": f"way_4_demo_{item.get('index')}",
                 "scene_kind": "tool_demo",
                 "requires_demo": True,
-                "tool": tool,
+                "tool": tool or "",
             })
         out.append(item)
     return out
@@ -93,6 +100,14 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
     """
     production_dir = Path(production_dir)
     annotated = annotate_demo_shots(shots, tool)
+    if not any(s.get("requires_demo") for s in annotated):
+        # Sem cena way_4 licenciada (ou sem ferramenta) nao ha demo
+        # a validar: fail-closed, nunca ok por checked=0.
+        annotated = annotated + [{
+            "index": 0, "section": "way_4", "way_number": 4,
+            "scene_id": "way_4_demo_missing",
+            "scene_kind": "tool_demo", "requires_demo": True,
+            "tool": tool or ""}]
     report = validate_demo_assets(
         annotated, load_demo_assets(production_dir),
         asset_root=production_dir)
@@ -118,28 +133,86 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
                      "Sem captura de tela/login, sem B-roll "
                      "genérico, stock, narração ou UI gerada."),
         }
-        if write_request and not production_dir.is_symlink():
-            production_dir.mkdir(parents=True, exist_ok=True)
-            for name, text in (
-                    ("demo-request.json",
-                     json.dumps(payload, ensure_ascii=False,
-                                indent=2)),
-                    ("demo-request.md",
-                     "# Demo real faltante\n\n"
-                     f"Ferramenta: {tool or '(não configurada)'}\n\n"
-                     + payload["note"] + "\n\n"
-                     f"Manifesto esperado: "
-                     f"`{payload['manifest_expected']}`\n"
-                     f"Asset root: `{payload['asset_root']}`\n")):
-                target = production_dir / name
-                if not target.is_symlink():
+        written = []
+        write_error = None
+        if write_request:
+            try:
+                if production_dir.is_symlink():
+                    raise OSError("production_dir e symlink")
+                production_dir.mkdir(parents=True, exist_ok=True)
+                for name, text in (
+                        ("demo-request.json",
+                         json.dumps(payload, ensure_ascii=False,
+                                    indent=2)),
+                        ("demo-request.md",
+                         "# Demo real faltante\n\n"
+                         f"Ferramenta: {tool or '(não configurada)'}\n\n"
+                         + payload["note"] + "\n\n"
+                         f"Manifesto esperado: "
+                         f"`{payload['manifest_expected']}`\n"
+                         f"Asset root: `{payload['asset_root']}`\n")):
+                    target = production_dir / name
+                    if target.is_symlink():
+                        raise OSError(f"{name} e symlink")
                     target.write_text(text, encoding="utf-8")
+                    written.append(name)
+            except OSError as exc:
+                write_error = f"{type(exc).__name__}: {exc}"
         report["pipa_request"] = {
-            "status": "pending_pipa",
-            "request_json": str(production_dir / "demo-request.json"),
-            "request_md": str(production_dir / "demo-request.md"),
+            "status": ("pending_pipa" if len(written) == 2 else
+                       "write_failed" if write_request else
+                       "not_written_dry_run"),
+            "request_json": (str(production_dir / "demo-request.json")
+                             if "demo-request.json" in written
+                             else None),
+            "request_md": (str(production_dir / "demo-request.md")
+                           if "demo-request.md" in written else None),
+            "write_error": write_error,
             "requests": requests}
     return report
+
+
+def apply_demo_assets(shots, demo_report, production_dir):
+    """Injeta demo validada nos planos way_4 renderizaveis.
+
+    Retorna {index: asset} p/ o materializador usar como
+    pre-aprovado (prioridade sobre B-roll/Pipa generica); sem
+    isto o gate passaria e o render seguiria com stock.
+    """
+    satisfied = {}
+    for item in (demo_report or {}).get("satisfied") or []:
+        if isinstance(item, dict) and item.get("scene_id"):
+            satisfied[str(item["scene_id"])] = item
+    out = {}
+    root = Path(production_dir)
+    for shot in shots or []:
+        if not isinstance(shot, dict) or shot.get("kind") == "graphic":
+            continue
+        if not (shot.get("section") == "way_4"
+                or shot.get("way_number") == 4):
+            continue
+        item = satisfied.get(f"way_4_demo_{shot.get('index')}")
+        if not item or not item.get("path"):
+            continue
+        path = root / str(item["path"])
+        suffix = path.suffix.lower()
+        out[int(shot.get("index") or 0)] = {
+            "source": "demo_real",
+            "source_asset_id": f"demo-{item['scene_id']}",
+            "asset_type": ("video" if suffix in
+                           (".mp4", ".mov", ".webm") else "image"),
+            "page_url": None, "download_url": None,
+            "license": "rights_declared_demo",
+            "license_url": None, "author": None,
+            "attribution": None, "attribution_required": False,
+            "width": None, "height": None,
+            "local_path": str(path),
+            "sha256": item.get("sha256"), "hash_basis": "bytes",
+            "demo_provenance": item.get("provenance"),
+            "demo_kind": item.get("demo_kind"),
+        }
+        shot["demo_asset"] = out[int(shot.get("index") or 0)]
+    return out
 
 
 def queue_order(opportunities: Sequence[Dict[str, Any]],
@@ -156,12 +229,22 @@ def queue_order(opportunities: Sequence[Dict[str, Any]],
             if item.get(field) in (None, "") and \
                     brief.get(field) not in (None, ""):
                 item[field] = brief[field]
+        # kind/type/category do brief so contam se forem tipo de
+        # fila explicito; categoria editorial nao vira lancamento.
+        if not item.get("kind"):
+            for field in ("kind", "type", "category"):
+                value = brief.get(field)
+                if isinstance(value, str) and \
+                        value.strip().lower() in _QUEUE_KINDS:
+                    item["kind"] = value
+                    break
         items.append(item)
     return prioritize_queue(items, moment)
 
 
 def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
-                 language: str, now: datetime) -> Dict[str, Any]:
+                 language: str, now: datetime,
+                 shown: bool = False) -> Dict[str, Any]:
     if isinstance(bofu_plan, dict) and bofu_plan.get("products"):
         return bofu_checklist(bofu_plan, now=now)
     product = (affiliate or {}).get("product")
@@ -172,12 +255,12 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
     plan = {
         "language": language,
         "products": [{
-            "name": product, "shown": True,
+            "name": product, "shown": bool(shown),
             "criteria": {}, "verdict": None,
             "affiliate_url": (affiliate or {}).get("url"),
         }],
         "disclosure": (affiliate or {}).get("disclosure"),
-        "qr_label": "TOOL IN DESCRIPTION",
+        "qr_label": _QR_LABELS.get(language, _QR_LABELS["en"]),
         "qr_window": "cta",
     }
     report = bofu_checklist(plan, now=now)
@@ -197,34 +280,81 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
                     now: Optional[datetime] = None
                     ) -> Dict[str, Any]:
     moment = now or datetime.now(timezone.utc)
+    if getattr(moment, "tzinfo", None) is None:
+        moment = moment.replace(tzinfo=timezone.utc)
     lang = (language or "en")[:2].lower()
+    if lang not in _CHANNEL_BY_LANGUAGE:
+        lang = "en"
     channel = channel_key(profile_key, lang, handle)
     formats = channel_formats()
-    tool = str((affiliate or {}).get("product") or "")
-    rival = str(brief.get("rival") or brief.get("competitor")
-                or "")
+    brief = brief if isinstance(brief, dict) else {}
+    opp = opp if isinstance(opp, dict) else {}
+    affiliate = affiliate if isinstance(affiliate, dict) else {}
+    def _clean(value):
+        return value.strip() if isinstance(value, str) else ""
+    tool = _clean(affiliate.get("product"))
+    rival = _clean(brief.get("rival")) or _clean(
+        brief.get("competitor"))
     titles: List[Dict[str, Any]] = []
     title_note = None
-    if tool and rival:
-        titles = title_options(tool, rival, 7, moment.year, lang)
+    if tool and rival and tool.casefold() != rival.casefold():
+        try:
+            titles = title_options(tool, rival, 7, moment.year, lang)
+        except (ValueError, TypeError) as exc:
+            title_note = f"titulos recusados: {exc}"
     else:
-        title_note = ("sem ferramenta+rival declarados; título "
-                      "aprovado preservado, nenhum rival inventado")
-    duration = float(proof_seconds or sum(
-        float(s.get("duration_seconds") or 0) for s in shots or [])
-        or 60.0)
-    hook = hook_plan(
-        str(brief.get("pain") or brief.get("angle")
-            or "paying for tools without finished results"),
-        str(brief.get("promise") or title),
-        duration_seconds=duration, language=lang)
-    rhythm = rhythm_plan(duration, duration)
+        title_note = ("sem ferramenta+rival declarados distintos; "
+                      "titulo aprovado preservado, nenhum rival "
+                      "inventado")
+    def _seconds(value):
+        if isinstance(value, bool):
+            return 0.0
+        try:
+            number = float(value or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        return number if math.isfinite(number) and number > 0 else 0.0
+    # Duracao do video cheio (prova truncada nao vira duracao do
+    # hook/ritmo); sem planos validos, hook/ritmo indisponiveis.
+    duration = sum(_seconds(s.get("duration_seconds"))
+                   for s in shots or [] if isinstance(s, dict))
+    hook = None
+    hook_error = None
+    contradiction = _clean(brief.get("hook_contradiction")) or \
+        _clean(brief.get("pain"))
+    result = _clean(brief.get("hook_result")) or _clean(
+        brief.get("promise"))
+    if duration >= 30 and contradiction and result:
+        try:
+            hook = hook_plan(contradiction, result,
+                             duration_seconds=duration, language=lang)
+        except (ValueError, TypeError) as exc:
+            hook_error = str(exc)
+    else:
+        hook_error = ("sem contradicao/resultado curtos declarados "
+                      "ou duracao <30s; hook nao inventado")
+    rhythm = None
+    rhythm_error = None
+    if duration >= 30:
+        try:
+            rhythm = rhythm_plan(duration, duration)
+        except (ValueError, TypeError) as exc:
+            rhythm_error = str(exc)
+    else:
+        rhythm_error = "duracao <30s; ritmo nao inventado"
     demo = demo_gate(shots, tool, production_dir,
                      proof_seconds=proof_seconds,
                      write_request=write_demo_request)
     queue = queue_order([opp], moment)
     metrics_data = opp.get("metrics") if isinstance(
         opp.get("metrics"), dict) else {}
+    proof_limit = _seconds(proof_seconds) if proof_seconds else None
+    shown = any(
+        isinstance(s, dict) and s.get("kind") != "graphic" and
+        (s.get("section") == "way_4" or s.get("way_number") == 4)
+        and (proof_limit is None or
+             _seconds(s.get("start_seconds")) < proof_limit)
+        for s in shots or [])
     return {
         "version": "playbook-integration-v1",
         "channel": channel,
@@ -234,13 +364,15 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
         "title_options": titles,
         "title_options_note": title_note,
         "hook": hook,
-        "hook_valid": validate_hook_plan(hook),
+        "hook_valid": (validate_hook_plan(hook) if hook else
+                       {"ok": False, "errors": [hook_error]}),
         "rhythm": rhythm,
-        "rhythm_valid": validate_rhythm_plan(rhythm),
+        "rhythm_valid": (validate_rhythm_plan(rhythm) if rhythm else
+                         {"ok": False, "errors": [rhythm_error]}),
         "demo": demo,
         "queue": queue[0] if queue else None,
         "bofu_checklist": _bofu_report(
-            affiliate, bofu_plan, lang, moment),
+            affiliate, bofu_plan, lang, moment, shown=shown),
         "metrics": video_metrics_report(metrics_data),
         "upload_enabled": False,
         "publishes": False,
