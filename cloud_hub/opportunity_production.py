@@ -3048,6 +3048,10 @@ class OpportunityProduction:
             "unreadable programming code, code on a laptop screen, "
             "code on a monitor, developer tools or IDE screens, "
             "screens with Russian or other foreign-language text, "
+            "browser devtools/console/network panels, IDE or "
+            "syntax-highlighted code, HTTP/HTTPS address bars, "
+            "candlestick/trading/stock charts or any graph/chart "
+            "screen, "
             "Trello/Asana/Notion/Slack/Jira or any tool/app logo, "
             "CAD/3D rendering or architectural models, blurred "
             "hands, abstract/random-number graphs, cartoon or "
@@ -5713,6 +5717,9 @@ class OpportunityProduction:
         self._emit("render piloto iniciado (1080p30, legendas "
                    "amarelas, QC existente; sem upload/publicação)")
         pilot_result: Dict[str, Any] = {}
+        _qr_windows = (
+            affiliate_qr_windows(script_scenes, proof_seconds)
+            if qr.get("status") == "generated" else [])
         job_data = {
             "job_id": str(job_id), "topic": title,
             "language": language_code, "script_data": script_data,
@@ -5738,14 +5745,14 @@ class OpportunityProduction:
                 MUSIC_PROVENANCE if (getattr(
                     self, "_music_request", {}) or {})
                 .get("fulfilled") else None),
-            "affiliate_qr_path": (qr.get("path") if qr.get("status")
-                                  == "generated" else None),
-            "affiliate_qr_windows": (
-                affiliate_qr_windows(script_scenes, proof_seconds)
-                if qr.get("status") == "generated" else []),
+            # QR so entra no render com janela CTA/way_4 real;
+            # prova truncada sem CTA: sem QR, sem rotulo.
+            "affiliate_qr_windows": _qr_windows,
+            "affiliate_qr_path": (qr.get("path") if _qr_windows
+                                  else None),
             "affiliate_qr_label": (
                 affiliate_qr_label(language_code)
-                if qr.get("status") == "generated" else None),
+                if _qr_windows else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}

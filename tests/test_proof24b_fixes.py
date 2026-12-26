@@ -6,7 +6,7 @@ from cloud_hub.vision_vetting import (contact_sheet_schema,
     normalize_evaluations)
 
 def test_blocklist_v6_trello_code():
-    assert BLOCKLIST_VERSION == 7
+    assert BLOCKLIST_VERSION == 9
     assert blocked_candidate_reason({"tags_text": "trello board laptop"})
     assert blocked_candidate_reason({"tags_text": "laptop with code screen"})
     assert not blocked_candidate_reason(

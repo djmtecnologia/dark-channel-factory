@@ -27,7 +27,7 @@ def ev(cid):
 
 
 def test_blocklist_v8_code_devtools_russian_candlestick():
-    assert BLOCKLIST_VERSION == 8
+    assert BLOCKLIST_VERSION == 9
     for tags in ("code on laptop screen", "developer tools screen",
                  "russian text screen", "candlestick chart trading",
                  "ide screen programming"):
