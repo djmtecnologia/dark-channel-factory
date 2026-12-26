@@ -709,7 +709,9 @@ def generic_broll_penalty(candidate, shot) -> float:
     meta = _tokens(candidate.get("tags_text")) | _tokens(
         str(candidate.get("page_url") or "").replace("-", " "))
     generic = _GENERIC_BROLL_TOKENS & meta
-    if not generic or (meta & _SCREEN_TOKENS):
+    # "screen/app" generico nao salva calculadora/reuniao; so
+    # dashboard/workflow/automation de verdade isenta.
+    if not generic or (meta & {"dashboard", "workflow", "automation"}):
         return 0.0
     narr = _tokens(shot.get("narration_excerpt")) | _tokens(
         shot.get("query")) | _tokens(shot.get("beat"))
@@ -1083,8 +1085,12 @@ def candidate_relevance(candidate: Dict[str, Any],
     if generic and not (generic & (query_tokens | beat_tokens)):
         score -= 4.0 * len(generic)
     score -= generic_broll_penalty(candidate, shot)
-    # Bonus tela/dashboard/workflow quando narracao e custo/ferramenta
-    if meta & _SCREEN_TOKENS:
+    # Bonus dashboard/workflow so quando narracao e custo/ferramenta
+    _narr = _tokens(shot.get("narration_excerpt")) | _tokens(
+        shot.get("query")) | _tokens(shot.get("beat"))
+    if (meta & {"dashboard", "workflow", "automation"}
+            and (_narr & _COST_TOOL_TOKENS
+                 or str(shot.get("beat") or "") in ("hook", "way_1"))):
         score += 4.0
     return score
 

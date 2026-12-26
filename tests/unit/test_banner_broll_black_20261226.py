@@ -48,3 +48,17 @@ def test_render_sem_fade_e_crop_demo():
     assert "fade=t=out" not in src.split("trans_fx =")[1][:200]
     assert "_scene_demo_crop" in src and "crop=iw:ih*(1-" in src
     assert "black > 1" in src
+
+def test_calculator_screen_nao_isenta():
+    shot = {"beat": "hook", "query": "software cost",
+            "narration_excerpt": "tool costs"}
+    calc = {"tags_text": "calculator screen desk", "page_url": ""}
+    assert generic_broll_penalty(calc, shot) >= 12
+    dash = {"tags_text": "calculator dashboard workflow", "page_url": ""}
+    assert generic_broll_penalty(dash, shot) == 0.0
+
+
+def test_demo_crop_alinhado_com_cenas():
+    src = open("desktop_node.py", encoding="utf-8").read()
+    assert 'job_data["_scene_demo_crop"] = demo_crops' in src
+    assert "new_demo_crops.append(dcrop)" in src

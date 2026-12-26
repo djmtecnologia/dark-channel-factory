@@ -3219,6 +3219,7 @@ def render_video(job_data):
         check_render_cancellation(job_data, stage="media_download")
 
         cenas = []
+        demo_crops = []
         clip_durations = []
         
         # Piloto de oportunidade aprovada: cenas já vêm com asset
@@ -3544,6 +3545,7 @@ def render_video(job_data):
                 continue
 
             cenas.append(p)
+            demo_crops.append(scene.get('demo_crop_top_ratio') if isinstance(scene, dict) else None)
             try:
                 ts = scene.get("timestamp", "0:00-0:10")
                 parts = ts.split("-")
@@ -3575,6 +3577,7 @@ def render_video(job_data):
                 quiz_frame = generate_quiz_frame(quiz_data, job_id, job_data)
                 if quiz_frame:
                     cenas.append(quiz_frame)
+                    demo_crops.append(None)
                     sfx_paths.append(fetch_sfx("ding") or None)
                     clip_durations.append(15) # 15 segundos para o quiz
             
@@ -3588,6 +3591,7 @@ def render_video(job_data):
                 }, scene_index=999)
                 if cta_affiliate_result and cta_affiliate_result[0]:
                     cenas.append(cta_affiliate_result[0])
+                    demo_crops.append(None)
                     sfx_paths.append(cta_affiliate_result[1])
                     clip_durations.append(12)
             
@@ -3601,6 +3605,7 @@ def render_video(job_data):
                 }, scene_index=1000)
                 if cta_result and cta_result[0]:
                     cenas.append(cta_result[0])
+                    demo_crops.append(None)
                     sfx_paths.append(cta_result[1])
                     clip_durations.append(10)
                     print("   ✅ Cenas finais injetadas com sucesso!")
@@ -3618,24 +3623,28 @@ def render_video(job_data):
         new_cenas = []
         new_durations = []
         new_sfx = []
+        new_demo_crops = []
         # Dinâmico: NUNCA fatiar (repetiria o mesmo asset se o TTS
         # alongar o áudio); plano único fica como está.
         MAX_DUR = float("inf") if job_data.get("dynamic_shots") else 4.5
-        for c, d, sfx in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths)))):
+        for c, d, sfx, dcrop in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths))), demo_crops + [None]*(max(0, len(cenas)-len(demo_crops)))):
             while d > MAX_DUR:
                 new_cenas.append(c)
                 new_durations.append(MAX_DUR)
                 new_sfx.append(sfx)
+                new_demo_crops.append(dcrop)
                 sfx = None  # Toca o sfx apenas na primeira parte do corte
                 d -= MAX_DUR
             if d > 0:
                 new_cenas.append(c)
                 new_durations.append(d)
                 new_sfx.append(sfx)
+                new_demo_crops.append(dcrop)
         
         cenas = new_cenas
         clip_durations = new_durations
         sfx_paths = new_sfx
+        demo_crops = new_demo_crops
 
         # 1. RENDERIZAÇÃO
         check_render_cancellation(job_data, stage="scene_processing")
@@ -3661,10 +3670,9 @@ def render_video(job_data):
         # Inject visual cues into job_data so assemble_production can read them
         # scene_visual_cues is aligned with cenas[] after pacing/dedup expansion
         job_data["_scene_visual_cues"] = scene_visual_cues
-        job_data["_scene_demo_crop"] = [
-            (s.get("demo_crop_top_ratio")
-             if isinstance(s, dict) else None)
-            for s in scenes_list]
+        # Alinhado com cenas[] apos skip/injecoes/pacing, nao com
+        # scenes_list (crop na cena errada se algo for pulado).
+        job_data["_scene_demo_crop"] = demo_crops
 
         # Sprint 2.6 (Tarefa 3): Injeta direções cinematográficas por cena (apenas quando Director ativo)
         if director_plan.enabled:
