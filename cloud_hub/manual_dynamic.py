@@ -58,7 +58,7 @@ OVERLAY_BAND = (480, 648, 1440, 784)
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 7
+BLOCKLIST_VERSION = 8
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -658,7 +658,10 @@ def validate_manual_script(script: Any, *,
 _BEAT_QUERIES = {
     "hook": ["person shocked credit card invoice screen close up",
              "credit card statement charges calculator close up",
-             "ai software invoice billing screen laptop"],
+             "ai software invoice billing screen laptop",
+             "person comparing subscription costs calculator desk",
+             "worried person reviewing bank statement charges",
+             "person cancelling unused subscriptions laptop"],
     "checklist": ["checklist clipboard checking items pen",
                   "digital checklist dashboard screen demonstration",
                   "planning checklist sticky notes wall"],
@@ -709,7 +712,8 @@ _BLOCKED_TOKENS = {"subscribe", "subscriber", "subscribers",
                    "followers", "subscribenow", "candlestick", "candlesticks",
                    # Token isolado ja denuncia visual incompativel
                    # com o manual; nao esperar vetagem visual.
-                   "ecg", "electrocardiogram", "cartoon", "crowd"}
+                   "ecg", "electrocardiogram", "cartoon", "crowd",
+                   "devtools", "cyrillic"}
 _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "subscribe button", "like button",
                     "notification bell", "bell icon",
@@ -808,7 +812,21 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "app icons on screen",
                     "smartphone app icons", "phone app icons",
                     "application icons screen",
-                    "desktop icons screen")
+                    "desktop icons screen",
+                    # Auditoria externa 25/12: codigo no laptop,
+                    # devtools/IDE, tela em russo e candlestick
+                    # passaram na vetagem (descricao aprovada).
+                    "developer tools", "devtools screen",
+                    "ide screen", "programming ide",
+                    "integrated development environment",
+                    "code editor screen", "coding on laptop",
+                    "code on laptop", "laptop code screen",
+                    "russian text", "text in russian",
+                    "russian language screen", "russian screen",
+                    "foreign language screen",
+                    "stock chart", "trading screen",
+                    "forex trading", "crypto trading",
+                    "candlestick graph", "stock market chart")
 # P0.22: glitch/matrix/terminal/hacker sozinhos tem falso positivo
 # (dashboard "matrix", terminal de aeroporto, arte glitch) e falso
 # negativo lexical nao se resolve com mais palavra solta: veta so
@@ -838,7 +856,6 @@ _CONTEXTUAL_BLOCK = {
     "icon": {"animated", "cartoon", "flat", "shopping",
              "vector"},
     "illustration": {"vector", "flat", "cartoon", "animated"},
-    "code": {"editor", "lines", "programming", "terminal"},
     "hands": {"blurred", "blurry", "focus"},
     "coding": {"laptop", "screen", "computer", "person",
                "developer"},
@@ -855,6 +872,11 @@ _CONTEXTUAL_BLOCK = {
     "google": {"icon", "icons", "logo", "apps"},
     "icons": {"app", "application", "google", "desktop"},
     "monitor": {"code", "programming"},
+    "code": {"editor", "lines", "programming", "terminal",
+             "laptop", "monitor", "screen"},
+    "developer": {"tools", "code", "coding"},
+    "russian": {"text", "screen", "language"},
+    "ide": {"screen", "programming", "code", "developer"},
 }
 
 
@@ -931,7 +953,15 @@ _VETTING_BLOCKED_PHRASES = (
     "person wearing a mask", "person wearing mask",
     "masked person", "wearing a face mask", "medical mask",
     "google icons", "google icon", "google logo",
-    "app icons", "application icons", "desktop icons")
+    "app icons", "application icons", "desktop icons",
+    "code on laptop", "laptop screen showing code",
+    "laptop showing programming code", "developer tools",
+    "devtools", "integrated development environment",
+    "ide screen", "programming ide", "code editor screen",
+    "russian text", "text in russian", "cyrillic",
+    "foreign language text", "candlestick chart",
+    "stock chart", "trading screen", "forex trading",
+    "crypto trading", "stock market chart")
 
 
 def vetting_description_blocked(description: Any,
@@ -977,6 +1007,14 @@ def candidate_relevance(candidate: Dict[str, Any],
         str(candidate.get("page_url") or "").replace("-", " "))
     score = 3.0 * len(query_tokens & meta) \
         + 1.0 * len(beat_tokens & meta)
+    # Scene matching: bonus limitado quando a narracao do plano
+    # cita o que o candidato mostra; nunca cria relevancia do
+    # nada (query/batida precisam casar antes).
+    if score > 0:
+        excerpt_tokens = _tokens(
+            shot.get("narration_excerpt")) - _STOP \
+            - _GENERIC_TOKENS
+        score += min(3.0, 0.5 * len(excerpt_tokens & meta))
     generic = _GENERIC_TOKENS & meta
     if generic and not (generic & (query_tokens | beat_tokens)):
         score -= 4.0 * len(generic)
@@ -1063,10 +1101,12 @@ _THEME_TOKENS = (
                           "analysis", "report", "data"}),
     ("money_cash", {"money", "cash", "dollar", "banknotes",
                     "wallet"}),
+    ("card_payment", {"card", "payment", "paying", "checkout"}),
     ("planning_board", {"whiteboard", "checklist", "calendar",
                         "sticky", "deadline", "planning"}),
 )
 THEME_CAPS = {"hands_closeup": 3, "notebook_writing": 3, "money_cash": 4,
+              "card_payment": 3,
               "invoice_cost": 8, "spreadsheet_data": 8,
               "screen_demo": 12, "planning_board": 8,
               "workspace_generic": 8}
@@ -1147,6 +1187,50 @@ def audit_manual_script(script: Dict[str, Any], *, title: str,
             "cached": bool(info.get("cached"))},
         "validation": "automatic",
         "human_validation_required": True}
+
+
+def affiliate_qr_label(language_code: str = "en-US") -> Dict[str, str]:
+    """Rotulo curto acima do QR + disclosure afiliado claro.
+
+    So aparece junto do QR na janela CTA; sem QR gerado o
+    chamador nao injeta rotulo nenhum."""
+    lang = str(language_code or "en")[:2].lower()
+    table = {
+        "en": ("TOOL IN DESCRIPTION", "Affiliate link"),
+        "es": ("HERRAMIENTA EN LA DESCRIPCION",
+               "Enlace de afiliado"),
+        "fr": ("OUTIL DANS LA DESCRIPTION",
+               "Lien d'affiliation"),
+        "de": ("TOOL IN DER BESCHREIBUNG", "Affiliate-Link"),
+        "pt": ("FERRAMENTA NA DESCRICAO", "Link de afiliado"),
+    }
+    label, disclosure = table.get(lang, table["en"])
+    return {"label": label, "disclosure": disclosure}
+
+
+def motion_graphic_text(shot: Dict[str, Any],
+                        language_code: str = "en-US") -> str:
+    """Texto do motion graphic de numeros/comparacao.
+
+    So numeros citados na narracao; sem numero, formula de custo
+    por resultado localizada. Nunca inventa valor."""
+    excerpt = str(shot.get("narration_excerpt") or "")
+    nums = re.findall(r"\$?\d+(?:[.,]\d+)?%?", excerpt)
+    # Review #62: dois numeros soltos ("7 ways in 30 days") nao
+    # sao comparacao; "vs" so com contexto explicito de
+    # divisao/comparacao na narracao.
+    if len(nums) >= 2 and re.search(
+            r"\b(divide|divided|per|versus|vs|compare|compared|"
+            r"over|ratio|each)\b|/", excerpt, re.I):
+        return "  vs  ".join(nums[:3])
+    if nums and re.search(
+            r"\b(cost|price|total|monthly|dollars?|percent)\b|"
+            r"[$%]", excerpt, re.I):
+        return nums[0]
+    lang = str(language_code or "en")[:2].lower()
+    return {"en": "COST / RESULT", "es": "COSTO / RESULTADO",
+            "fr": "COUT / RESULTAT", "de": "KOSTEN / ERGEBNIS",
+            "pt": "CUSTO / RESULTADO"}.get(lang, "COST / RESULT")
 
 
 def graphic_subtitle(shot: Dict[str, Any],
@@ -1241,6 +1325,12 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             # de secoes longas.
             graphic = (n == 0 and section.startswith("way_")) \
                 or since_graphic >= GRAPHIC_EVERY_SECONDS
+            _excerpt_now = sentences[min(n, len(sentences) - 1)] \
+                if sentences else ""
+            _numeric = bool(re.search(
+                r"\d|\$|%|\b(cost|price|divide|per|compare|"
+                r"versus|vs|total|monthly)\b",
+                _excerpt_now, re.I))
             shot = {
                 "index": len(shots) + 1,
                 "beat": section,
@@ -1261,8 +1351,10 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "motion": ("zoom_in" if section == "hook" and n < 3
                            else "cut"),
                 "kind": "graphic" if graphic else "licensed",
-                "graphic_style": ("overlay_lower_third" if graphic
-                                  else None),
+                "graphic_style": (
+                    "motion_numbers" if graphic and _numeric
+                    else "overlay_lower_third" if graphic
+                    else None),
                 "overlay_seconds": 2.5 if graphic else None,
                 "preferred_type": "video",
             }
@@ -1485,7 +1577,8 @@ def select_shot_candidates(
         candidates_by_beat: Dict[str, List[Dict[str, Any]]],
         *, vetted_ids: Optional[set] = None,
         excluded_ids: Optional[Any] = None,
-        photo_cap_override: Optional[int] = None
+        photo_cap_override: Optional[int] = None,
+        preapproved_shots: Optional[Dict[int, Dict[str, Any]]] = None
         ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Escolhe asset único por plano: vídeo primeiro, foto com teto.
 
@@ -1497,6 +1590,7 @@ def select_shot_candidates(
     theme_counts: Dict[str, int] = {}
     last_theme = None
     last_subtheme = frozenset()
+    last_frame = frozenset()
     licensed_total = sum(1 for s in shots if s.get("kind") == "licensed")
     photo_cap = int(licensed_total * PHOTO_MAX_RATIO)
     if photo_cap_override is not None:
@@ -1510,6 +1604,21 @@ def select_shot_candidates(
         if shot.get("kind") == "graphic":
             shot["visual_theme"] = "graphic_overlay"
             last_theme = "graphic_overlay"
+            last_frame = frozenset()
+            selected.append(shot)
+            continue
+        _pre = (preapproved_shots or {}).get(
+            int(shot.get("index") or 0))
+        if _pre:
+            # Cena Pipa pre-aprovada (proveniencia valida): nao
+            # consome pool nem vetagem llava; placeholder com o
+            # asset gerado, materializacao usa o arquivo.
+            shot["selected_asset"] = dict(_pre)
+            shot["visual_theme"] = "generated_scene"
+            shot["pipa_preapproved"] = True
+            shot["relevance_score"] = None
+            last_theme = "generated_scene"
+            last_frame = frozenset()
             selected.append(shot)
             continue
         pool = list(candidates_by_beat.get(str(shot.get("beat")))
@@ -1543,12 +1652,19 @@ def select_shot_candidates(
                 str(candidate.get("page_url") or "").replace("-", " "))
             _subtheme = frozenset(_meta & (_tokens(shot.get("query"))
                                            - _STOP))
+            _frame = frozenset(_meta & {
+                "office", "desk", "home", "cafe", "kitchen",
+                "closeup", "wide", "overhead", "medium",
+                "portrait", "window"})
             if _theme_pass == 0 and (
                     theme_counts.get(_theme, 0)
                     >= THEME_CAPS.get(_theme, 8)
                     or (_theme == last_theme and _theme in (
                         "hands_closeup", "notebook_writing",
-                        "money_cash", "workspace_generic"))
+                        "money_cash", "workspace_generic",
+                        "card_payment", "invoice_cost"))
+                    or (_frame and len(_frame) >= 2
+                        and _frame == last_frame)
                     or (_subtheme and _subtheme == last_subtheme)):
                 continue
             key = (f"{candidate.get('source')}:"
@@ -1579,6 +1695,7 @@ def select_shot_candidates(
             chosen = candidate
             chosen_theme = _theme
             last_subtheme = _subtheme
+            last_frame = _frame
             shot["theme_relaxed"] = bool(_theme_pass == 1 and (
                 theme_counts.get(_theme, 0)
                 >= THEME_CAPS.get(_theme, 8)
@@ -1648,7 +1765,8 @@ def contact_sheet_vetting(
         vision_provider: Optional[Callable],
         *, max_calls: int,
         progress: Optional[Callable[[str], None]] = None,
-        needed_by_beat: Optional[Dict[str, int]] = None
+        needed_by_beat: Optional[Dict[str, int]] = None,
+        preapproved_by_beat: Optional[Dict[str, int]] = None
         ) -> Dict[str, Any]:
     """Vetagem Ollama em folhas de contato, em rodadas por batida.
 
@@ -1665,8 +1783,49 @@ def contact_sheet_vetting(
     aprova em silêncio (batida sem vetagem fica fora do conjunto
     apenas se houve vetagem em alguma batida — chamador decide).
     """
-    beats_with_candidates = [str(b) for b, c in
-                             candidates_by_beat.items() if c]
+    # Review #62: batida necessaria sem pool nao some da
+    # vetagem (status ok inventado); entra e vira NOT_VETTED/
+    # partial salvo cobertura Pipa pre-aprovada.
+    beats_with_candidates = sorted(
+        {str(b) for b, c in candidates_by_beat.items() if c}
+        | {str(b) for b in (needed_by_beat or {})})
+    _pre_counts = {}
+    for _b in beats_with_candidates:
+        try:
+            _pre_counts[_b] = max(0, int(
+                (preapproved_by_beat or {}).get(_b, 0)))
+        except (TypeError, ValueError):
+            _pre_counts[_b] = 0
+    _needed_raw = {}
+    for _b in beats_with_candidates:
+        try:
+            _needed_raw[_b] = max(1, int(
+                (needed_by_beat or {}).get(_b, 1)))
+        except (TypeError, ValueError):
+            _needed_raw[_b] = 1
+    if beats_with_candidates and all(
+            _pre_counts[_b] >= _needed_raw[_b]
+            for _b in beats_with_candidates):
+        # Todas as batidas cobertas por cena Pipa pre-aprovada
+        # (proveniencia valida): zero rodadas llava, sem inventar
+        # evidencia de candidato licenciado.
+        return {"status": "ok", "calls_used": 0,
+                "http_calls_used": 0,
+                "vetted_beats": len(beats_with_candidates),
+                "beats": beats_with_candidates,
+                "not_vetted_beats": [], "problem_beats": [],
+                "long_production_auto_approval_blocked": False,
+                "approved_ids": {b: set()
+                                  for b in beats_with_candidates},
+                "rejected_ids": {}, "candidate_evidence": [],
+                "diagnostics": [], "errors": [],
+                "preapproved_by_beat": dict(_pre_counts),
+                "needed_by_beat": dict(_needed_raw),
+                "rounds_by_beat": {b: 0
+                                    for b in beats_with_candidates},
+                "shown_by_beat": {b: []
+                                   for b in beats_with_candidates},
+                "correspondence": []}
     if vision_provider is None or max_calls <= 0:
         # P0.22 fail-closed: desligada/teto 0 NAO e neutro — e
         # NOT_VETTED em todas as batidas e bloqueia producao
@@ -1709,21 +1868,23 @@ def contact_sheet_vetting(
     not_vetted_beats: List[str] = []
     vetted_beats = 0
     _vetted_ok_beats = set()
-    needed_map = {}
-    for _b in beats_with_candidates:
-        try:
-            needed_map[_b] = max(1, int(
-                (needed_by_beat or {}).get(_b, 1)))
-        except (TypeError, ValueError):
-            needed_map[_b] = 1
+    # Cobertura Pipa pre-aprovada reduz o necessario licenciado;
+    # batida totalmente coberta nao consome rodada llava.
+    needed_map = {b: max(0, _needed_raw[b] - _pre_counts[b])
+                  for b in beats_with_candidates}
+    _pre_covered = {b for b in beats_with_candidates
+                    if needed_map[b] == 0}
     shown_by_beat: Dict[str, set] = {b: set()
                                      for b in beats_with_candidates}
     rounds_by_beat: Dict[str, int] = {b: 0
                                       for b in beats_with_candidates}
     _flags: Dict[str, set] = {b: set() for b in beats_with_candidates}
-    _done_beats = set()
+    _done_beats = set(_pre_covered)
+    _vetted_ok_beats.update(_pre_covered)
+    vetted_beats = len(_vetted_ok_beats)
     _queue = [(str(b), list(c)) for b, c in
-              candidates_by_beat.items() if c]
+              candidates_by_beat.items()
+              if c and str(b) not in _pre_covered]
     while _queue and calls < max_calls:
         beat, _all_candidates = _queue.pop(0)
         if beat in _done_beats:
@@ -1983,6 +2144,7 @@ def contact_sheet_vetting(
             "rejected_ids": {b: sorted(v) for b, v in
                              rejected_by_beat.items()},
             "needed_by_beat": needed_map,
+            "preapproved_by_beat": dict(_pre_counts),
             "rounds_by_beat": rounds_by_beat,
             "shown_by_beat": {b: sorted(v) for b, v in
                               shown_by_beat.items()},
@@ -2000,7 +2162,7 @@ def contact_sheet_vetting(
 
 
 def render_graphic_card(text: str, subtitle: str = "",
-                        seed: int = 0) -> bytes:
+                        seed: int = 0, style: str = "") -> bytes:
     """Gráfico local 1920x1080 (número/checklist) via Pillow.
 
     Texto principal auto-ajustado p/ nunca vazar/sobrepor, alto
@@ -2036,6 +2198,14 @@ def render_graphic_card(text: str, subtitle: str = "",
             size -= 8
         return font(28)
 
+    if style == "motion_numbers":
+        # Barras de comparacao (motion graphic estatico no
+        # still; Ken Burns da o movimento no render).
+        for i, h in enumerate((230, 230, 230)):
+            x = 660 + i * 220
+            draw.rectangle([x, 760 - h, x + 130, 760],
+                           fill=(245, 197, 66) if i == 1
+                           else (52, 62, 92))
     main = (text or "7 WAYS")[:40].upper()
     draw.text((960, 450), main, fill=(255, 255, 255),
               font=fit(main, 1700, 150), anchor="mm",
@@ -2051,7 +2221,8 @@ def render_graphic_card(text: str, subtitle: str = "",
 
 def render_graphic_overlay(base_image, text: str,
                            subtitle: str = "",
-                           seed: int = 0) -> bytes:
+                           seed: int = 0,
+                           style: str = "") -> bytes:
     """Card WAY integrado: faixa curta sobre a cena licenciada.
 
     Auditoria P0.20: cartao estatico longo quebra a continuidade.
@@ -2105,6 +2276,13 @@ def render_graphic_overlay(base_image, text: str,
             size -= 4
         return font(min_size), min_size
 
+    if style == "motion_numbers":
+        for i, h in enumerate((58, 58, 58)):
+            x = band_x1 - 320 + i * 90
+            draw.rectangle([x, band_y1 - 52 - h, x + 54,
+                            band_y1 - 52],
+                           fill=(245, 197, 66, 255) if i == 1
+                           else (120, 135, 175, 255))
     main = (text or "7 WAYS")[:40].upper()
     main_font, main_size = fit(main, 54)
     draw.text((text_x, band_y0 + 18), main,
@@ -2144,10 +2322,13 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     # ~1200px de largura): faixa e texto dentro da area segura
     # central, nunca cortando STOP/REAL/MANUAL nas bordas.
     # Faixa menor (150px) em vez do bloco de 230px.
-    band = (400, 560, 1520, 710)
-    draw.rounded_rectangle(band, radius=24,
-                           fill=(8, 10, 24, 205))
-    draw.rectangle([band[0], band[3] - 10, band[2], band[3]],
+    # Mesmo estilo limpo do card WAY (auditoria 25/12):
+    # faixa OVERLAY_BAND, borda amarela, barra lateral.
+    band = OVERLAY_BAND
+    draw.rounded_rectangle(band, radius=28,
+                           fill=(10, 14, 28, 205),
+                           outline=(245, 197, 66, 255), width=6)
+    draw.rectangle([band[0], band[1], band[0] + 16, band[3]],
                    fill=(245, 197, 66, 255))
     def font(size):
         for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
@@ -2160,8 +2341,8 @@ def render_hook_overlay(base_image, text: str) -> bytes:
     value = (text or "STOP WASTING $$$")[:32].upper()
     # Auto-fit com margem segura p/ zoom 1.6x: largura util
     # 1040px (faixa 1120 - margens), altura util da faixa.
-    max_w = (band[2] - band[0]) - 80
-    size = 130
+    max_w = (band[2] - band[0]) - 96
+    size = 84
     # Piso baixo: texto patologico de 32 chars largos nao pode
     # cortar nas bordas; encolhe ate caber na area segura.
     while size > 18 and draw.textlength(

@@ -84,7 +84,8 @@ from cloud_hub.manual_dynamic import (
     merge_rescue_vetting,
     beat_visual_intent, graphic_fallback_budget, manual_title,
     proof_slice, valid_vetting_evidence,
-    audit_manual_script, graphic_subtitle, hook_overlay_allowed, render_graphic_card,
+    affiliate_qr_label, audit_manual_script, graphic_subtitle,
+    hook_overlay_allowed, motion_graphic_text, render_graphic_card,
     render_graphic_overlay, render_hook_overlay,
     rhythm_gate, select_shot_candidates, validate_manual_script,
 )
@@ -3044,6 +3045,8 @@ class OpportunityProduction:
             "trading/forex/crypto charts, blurred or unreadable "
             "inbox/email screens, "
             "unreadable programming code, code on a laptop screen, "
+            "code on a monitor, developer tools or IDE screens, "
+            "screens with Russian or other foreign-language text, "
             "Trello/Asana/Notion/Slack/Jira or any tool/app logo, "
             "CAD/3D rendering or architectural models, blurred "
             "hands, abstract/random-number graphs, cartoon or "
@@ -3172,6 +3175,55 @@ class OpportunityProduction:
                              if s.get("beat") == beat
                              and s.get("kind") == "licensed")
                   for beat in beats}
+        # Velocidade (auditoria 25/12): cena Pipa ja gerada e
+        # validada (proveniencia) nao consome rodada llava nem
+        # pool licenciado; vetagem pesada so p/ licenciado novo.
+        _brief_early = opp.get("brief") or {}
+        try:
+            _early_scene_req = write_scene_requests(
+                production_dir,
+                title=str(opp.get("title_final")
+                          or opp.get("title_suggested") or ""),
+                theme=str(_brief_early.get("theme")
+                          or _brief_early.get("angle") or ""),
+                shots=shots,
+                intents={str(m.get("beat")): beat_visual_intent(
+                    str(m.get("beat"))) for m in shots},
+                video_job_id=opp.get("id"))
+        except Exception:
+            _early_scene_req = {"fulfilled": {}}
+        _preapproved_shots = {}
+        _preapproved_by_beat = {}
+        for _idx, _found in (_early_scene_req.get("fulfilled")
+                             or {}).items():
+            _shot0 = next((x for x in shots
+                           if int(x.get("index") or 0) == int(_idx)),
+                          None)
+            if _shot0 is None:
+                continue
+            _preapproved_shots[int(_idx)] = {
+                "source": SCENE_PROVENANCE,
+                "source_asset_id": (
+                    f"pipa-scene-{_shot0.get('beat')}-{_idx}"),
+                "asset_type": _found.get("asset_type"),
+                "page_url": None, "download_url": None,
+                "license": "generated_pipa_gemini_web",
+                "license_url": None,
+                "author": "Pipa (Gemini web)",
+                "attribution": None,
+                "attribution_required": False,
+                "width": _found.get("width"),
+                "height": _found.get("height"),
+                "local_path": _found.get("path"),
+                "sha256": None, "hash_basis": "bytes"}
+            _b0 = str(_shot0.get("beat"))
+            _preapproved_by_beat[_b0] = \
+                _preapproved_by_beat.get(_b0, 0) + 1
+        if _preapproved_shots:
+            self._emit(
+                f"cenas Pipa pre-aprovadas: "
+                f"{len(_preapproved_shots)} plano(s) sem rodada "
+                "llava (vetagem so licenciado novo)")
         manifest_path = dyn_dir / "candidates.json"
         candidates_by_beat: Dict[str, List[Dict[str, Any]]] = {}
         beat_shots: Dict[str, List[Dict[str, Any]]] = {}
@@ -3241,12 +3293,18 @@ class OpportunityProduction:
         for shot in shots:
             variants = queries.setdefault(str(shot.get("beat")), [])
             query = str(shot.get("query") or "")
-            if query and query not in variants and len(variants) < 3:
+            if query and query not in variants and len(variants) < 6:
                 variants.append(query)
         for beat in beats:
             pool = candidates_by_beat.get(beat) or []
             # Folga p/ dedup/vetagem/foto-teto sem nova busca.
-            want = needed[beat] + 6
+            # Hook: pool maior p/ fechar 5/5 aprovados em
+            # rodadas sem baixar a regua (auditoria 25/12).
+            _licensed_needed = max(
+                0, needed[beat]
+                - _preapproved_by_beat.get(beat, 0))
+            want = _licensed_needed + (16 if beat == "hook"
+                                       else 10)
             for asset_type in ("video", "image"):
              for query in queries.get(beat) or [""]:
                 for source in sources:
@@ -3312,7 +3370,8 @@ class OpportunityProduction:
         vetting = contact_sheet_vetting(
             candidates_by_beat, self._vision_provider,
             max_calls=self.pconfig.dynamic_vision_max_calls,
-            progress=self._emit, needed_by_beat=needed)
+            progress=self._emit, needed_by_beat=needed,
+            preapproved_by_beat=_preapproved_by_beat)
         rescue = {"research_calls": 0, "research_beats": [],
                   "vetting_relaxed_beats": [],
                   "theme_relaxed_shots": 0}
@@ -3324,7 +3383,8 @@ class OpportunityProduction:
             return select_shot_candidates(
                 shots, candidates_by_beat, vetted_ids=vetted,
                 excluded_ids=vetting.get("rejected_ids"),
-                photo_cap_override=photo_cap_override)
+                photo_cap_override=photo_cap_override,
+                preapproved_shots=_preapproved_shots)
 
         def _vet_rescue(new_by_beat):
             new_by_beat = {b: c for b, c in new_by_beat.items() if c}
@@ -3340,10 +3400,18 @@ class OpportunityProduction:
             remaining = (self.pconfig.dynamic_vision_max_calls
                          - int(vetting.get("calls_used") or 0))
             _approved_now = vetting.get("approved_ids") or {}
+            # Review #62: batida ja coberta (Pipa/aprovados)
+            # nao veta resgate a toa nem vira partial.
             _deficit = {
-                b: max(1, needed.get(b, 1)
+                b: max(0, needed.get(b, 1)
+                       - _preapproved_by_beat.get(b, 0)
                        - len(_approved_now.get(b) or set()))
                 for b in new_by_beat}
+            new_by_beat = {b: c for b, c in new_by_beat.items()
+                           if _deficit.get(b, 0) > 0}
+            if not new_by_beat:
+                return
+            _deficit = {b: _deficit[b] for b in new_by_beat}
             excluded = merge_rescue_vetting(
                 vetting, new_by_beat, self._vision_provider,
                 remaining_calls=remaining, progress=self._emit,
@@ -3735,19 +3803,27 @@ class OpportunityProduction:
                             str(_prev["local_asset_path"]))
                         if _overlay_base is not None:
                             break
+                _gtext = (motion_graphic_text(shot, language_code)
+                          if shot.get("graphic_style")
+                          == "motion_numbers"
+                          else str(shot.get("on_screen_text")
+                                   or "7 WAYS"))
                 if _overlay_base is not None:
                     path.write_bytes(render_graphic_overlay(
-                        _overlay_base,
-                        str(shot.get("on_screen_text") or "7 WAYS"),
+                        _overlay_base, _gtext,
                         graphic_subtitle(shot, language_code),
-                        seed=index))
-                    shot["graphic_style"] = "overlay_lower_third"
+                        seed=index,
+                        style=str(shot.get("graphic_style") or "")))
+                    if shot.get("graphic_style") != "motion_numbers":
+                        shot["graphic_style"] = "overlay_lower_third"
                 else:
                     path.write_bytes(render_graphic_card(
-                        str(shot.get("on_screen_text") or "7 WAYS"),
+                        _gtext,
                         graphic_subtitle(shot, language_code),
-                        seed=index))
-                    shot["graphic_style"] = "full_card_fallback"
+                        seed=index,
+                        style=str(shot.get("graphic_style") or "")))
+                    if shot.get("graphic_style") != "motion_numbers":
+                        shot["graphic_style"] = "full_card_fallback"
                 sha = _sha256_file(path)
                 asset = {"source": "local_graphic",
                          "source_asset_id": f"graphic-{index}",
@@ -3755,6 +3831,17 @@ class OpportunityProduction:
                          "page_url": None, "download_url": None,
                          "sha256": sha, "hash_basis": "bytes"}
                 origin = "local_graphic"
+            elif shot.get("pipa_preapproved"):
+                asset = dict(shot.get("selected_asset") or {})
+                path = Path(str(asset.get("local_path") or ""))
+                if not path.is_file() or path.is_symlink():
+                    raise OpportunityBlocked(
+                        f"plano {index}: cena Pipa pre-aprovada "
+                        "ausente/symlink; recusado")
+                sha = _sha256_file(path)
+                asset = {**asset, "sha256": sha}
+                origin = SCENE_PROVENANCE
+                shot["provenance"] = SCENE_PROVENANCE
             else:
                 asset = dict(shot.get("selected_asset") or {})
                 asset_type = str(asset.get("asset_type") or "video")
@@ -5622,6 +5709,9 @@ class OpportunityProduction:
             "affiliate_qr_windows": (
                 affiliate_qr_windows(script_scenes, proof_seconds)
                 if qr.get("status") == "generated" else []),
+            "affiliate_qr_label": (
+                affiliate_qr_label(language_code)
+                if qr.get("status") == "generated" else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
             "_pilot_result": pilot_result}

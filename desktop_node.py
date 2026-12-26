@@ -2065,7 +2065,8 @@ def qr_windows_scaled(windows, planned_total, actual_total):
              round(float(w[1]) * ratio, 2)]
             for w in windows or []]
 
-def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None):
+def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
+                      label=None):
     """Filtro queima QR canto inferior direito seguro: pad
     termina y=800 em 1080p, acima da legenda (zona y>=820),
     sem cobrir card WAY (y648-784 x480-1440: QR x>=width-268).
@@ -2113,9 +2114,34 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None):
         if not parts:
             return None
         enable = ":enable='" + "+".join(parts) + "'"
+    _label_fx = ""
+    if isinstance(label, dict):
+        # Rotulo curto acima do QR + disclosure afiliado, so na
+        # janela CTA (mesmo enable). Texto saneado p/ drawtext.
+        def _clean(v):
+            import re as _re
+            return _re.sub(r"[^A-Za-z0-9 /.-]", "",
+                           str(v or ""))[:42].strip()
+        _lab, _dis = _clean(label.get("label")), \
+            _clean(label.get("disclosure"))
+        # Review #62: rotulo longo (DE/ES) centrado no QR
+        # vazava a borda direita; alinhar a direita dentro
+        # da tela (margem 24px).
+        if _lab:
+            _label_fx += (
+                f"drawtext=text='{_lab}':fontsize=30:"
+                "fontcolor=white:borderw=2:bordercolor=black:"
+                f"box=1:boxcolor=black@0.75:boxborderw=10:"
+                f"x={width-24}-text_w:y={y-96}{enable},")
+        if _dis:
+            _label_fx += (
+                f"drawtext=text='{_dis}':fontsize=24:"
+                "fontcolor=white:borderw=2:bordercolor=black:"
+                f"box=1:boxcolor=black@0.75:boxborderw=8:"
+                f"x={width-24}-text_w:y={y-52}{enable},")
     return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
             f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}"
-            f"{enable}[vqr];[vqr]")
+            f"{enable}[vqr];[vqr]{_label_fx}")
 
 def validate_filter_complex_media_types(filter_complex):
     """Valida tipos (vídeo/áudio) das cadeias do filter_complex.
@@ -2784,7 +2810,8 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             (job_data or {}).get("affiliate_qr_path"), w, h,
             windows=qr_windows_scaled(
                 (job_data or {}).get("affiliate_qr_windows"),
-                _planned_total, total_audio_sec))
+                _planned_total, total_audio_sec),
+            label=(job_data or {}).get("affiliate_qr_label"))
         if _qr_fx:
             args_burn = [
                 ffmpeg_exe, "-i", output_long_clean,
