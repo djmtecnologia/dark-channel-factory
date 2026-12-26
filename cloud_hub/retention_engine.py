@@ -1,0 +1,183 @@
+"""Retenção nível AI Search/Skill Leap/Magnates (Derik 26/12).
+
+Documentário + ajuda + curiosidade: hook com resultado e pergunta
+aberta, capítulos com mini-cliffhanger, payoff só no final,
+veredito vale/não vale e tease do próximo vídeo. Demo real é o
+vídeo (60-70% do tempo de tela no longo); B-roll é respiro curto.
+Módulo puro: mede e gateia, nunca inventa demo/resultado.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Sequence
+
+DEMO_TARGET_RATIO = 0.65
+DEMO_MIN_RATIO = 0.50
+BROLL_MAX_SECONDS = 5.0
+PATTERN_INTERRUPT_EVERY = (30.0, 45.0)
+_OPEN_LOOP = re.compile(
+    r"(?i)\b(but|mas|however)\b[\s\S]{0,220}?\b(way "
+    r"(two|three|four|five|six|seven)|step \d|chapter|"
+    r"checklist|next video)\b|\?")
+_PAYOFF = re.compile(r"(?i)\bpayoff\b|here is the answer|"
+                     r"the answer is|now the verdict")
+_VERDICT = re.compile(r"(?i)verdict|worth it|skip it|vale|não vale")
+
+
+def _seconds(shot: Dict[str, Any]) -> float:
+    try:
+        value = float(shot.get("duration_seconds") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def _is_demo(shot: Dict[str, Any]) -> bool:
+    asset = shot.get("selected_asset") or {}
+    return bool(shot.get("demo_first") or shot.get("demo_asset")
+                or asset.get("source") == "demo_real"
+                or shot.get("scene_kind") == "tool_demo")
+
+
+def allocate_demo_first(shots: List[Dict[str, Any]], *,
+                        target_ratio: float = DEMO_TARGET_RATIO
+                        ) -> List[Dict[str, Any]]:
+    """Marca planos demo até ~65% da duração (demo-first).
+
+    Preferência: way_4 (demo narrada), depois planos de tela/
+    dashboard/workflow, depois o resto — distribuídos ao longo do
+    vídeo, nunca um bloco único. Cada plano demo ganha segmento
+    rotativo da gravação + zoom progressivo p/ não repetir o mesmo
+    trecho parado. Sem demo validada o chamador NÃO chama isto:
+    B-roll nunca vira 'demo' por marcação.
+    """
+    total = sum(_seconds(s) for s in shots)
+    if total <= 0:
+        return shots
+    target = total * min(max(target_ratio, DEMO_MIN_RATIO), 0.70)
+
+    def _rank(shot):
+        query = str(shot.get("query") or "").lower()
+        if shot.get("section") == "way_4" or shot.get("way_number") == 4:
+            tier = 0
+        elif any(t in query for t in ("dashboard", "workflow",
+                                      "automation", "screen",
+                                      "demonstration", "software")):
+            tier = 1
+        elif shot.get("kind") == "graphic":
+            tier = 3
+        else:
+            tier = 2
+        return tier
+
+    # Rodízio por seção: pega um plano de cada capítulo por vez,
+    # p/ demo espalhada (documentário) e não concentrada.
+    by_section: Dict[str, List[Dict[str, Any]]] = {}
+    for shot in sorted(shots, key=lambda s: (_rank(s),
+                                             s.get("index") or 0)):
+        by_section.setdefault(str(shot.get("section") or ""), []).append(shot)
+    ordered: List[Dict[str, Any]] = []
+    while any(by_section.values()):
+        for section in list(by_section):
+            if by_section[section]:
+                ordered.append(by_section[section].pop(0))
+    demo_seconds = 0.0
+    segment = 0
+    for shot in ordered:
+        if demo_seconds >= target:
+            shot.setdefault("visual_role", "broll_respiro")
+            continue
+        if shot.get("kind") == "graphic" and demo_seconds > 0:
+            shot.setdefault("visual_role", "graphic_card")
+            continue
+        shot["demo_first"] = True
+        shot["visual_role"] = "demo"
+        shot["motion"] = "demo_zoom"
+        shot["camera_motion"] = "demo_zoom"
+        shot["demo_segment_offset_seconds"] = float((segment % 5) * 3)
+        shot["demo_zoom"] = {"from": 1.0, "to": 1.18,
+                             "highlight": "center"}
+        demo_seconds += _seconds(shot)
+        segment += 1
+    # Pattern interrupt visual/sonoro a cada 30-45s.
+    cursor = 0.0
+    next_interrupt = PATTERN_INTERRUPT_EVERY[0]
+    for shot in sorted(shots, key=lambda s: s.get("index") or 0):
+        cursor += _seconds(shot)
+        if cursor >= next_interrupt:
+            shot["pattern_interrupt"] = True
+            next_interrupt = cursor + 35.0
+    return shots
+
+
+def retention_report(script: Dict[str, Any],
+                     shots: Sequence[Dict[str, Any]], *,
+                     demo_expected: bool = True,
+                     hook_valid: Any = None,
+                     title: str = "",
+                     thumbnail_text: str = "") -> Dict[str, Any]:
+    scenes = [s for s in (script or {}).get("scenes") or []
+              if isinstance(s, dict)]
+    narrations = [str(s.get("narration") or "") for s in scenes]
+    hook = narrations[0] if narrations else ""
+    open_loops = sum(1 for text in narrations if _OPEN_LOOP.search(text))
+    chapters = [{"section": s.get("section"),
+                 "cliffhanger": bool(_OPEN_LOOP.search(
+                     str(s.get("narration") or "")))}
+                for s in scenes]
+    payoff = any(_PAYOFF.search(t) for t in narrations[-2:])
+    verdict = any(_VERDICT.search(t) for t in narrations[-2:])
+    next_tease = bool(narrations and re.search(
+        r"(?i)next video|próximo vídeo", narrations[-1]))
+    total = sum(_seconds(s) for s in shots or [])
+    demo_seconds = sum(_seconds(s) for s in shots or [] if _is_demo(s))
+    demo_ratio = round(demo_seconds / total, 3) if total else 0.0
+    broll = [s for s in shots or [] if not _is_demo(s)
+             and s.get("kind") != "graphic"]
+    interrupts = [s for s in shots or [] if s.get("pattern_interrupt")]
+    errors: List[str] = []
+    if demo_expected and total >= 180 and demo_ratio < DEMO_MIN_RATIO:
+        errors.append(
+            f"demo {demo_ratio:.0%} do tempo de tela abaixo do piso "
+            f"{DEMO_MIN_RATIO:.0%} (alvo 60-70%)")
+    if open_loops < 3:
+        errors.append(f"open loops insuficientes: {open_loops} (<3)")
+    if "?" not in hook:
+        errors.append("hook sem pergunta aberta (open loop)")
+    if not payoff:
+        errors.append("sem payoff no final")
+    if not verdict:
+        errors.append("sem veredito vale/não vale")
+    if not next_tease:
+        errors.append("sem tease do próximo vídeo")
+    thumb_words = len(re.findall(r"\S+", thumbnail_text or ""))
+    title_low = (title or "").lower()
+    thumb_coherence = {
+        "words": thumb_words,
+        "words_ok": thumb_words == 0 or 3 <= thumb_words <= 5,
+        "title_has_tool_or_result": bool(re.search(
+            r"(?i)\b(ai|tool|tools|cost|money|wasting|burning)\b",
+            title_low)),
+    }
+    if thumbnail_text and not thumb_coherence["words_ok"]:
+        errors.append("thumb fora de 3-5 palavras")
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "demo_ratio": demo_ratio,
+        "demo_seconds": round(demo_seconds, 1),
+        "total_seconds": round(total, 1),
+        "open_loops": open_loops,
+        "chapters": chapters,
+        "payoff": payoff,
+        "verdict": verdict,
+        "next_video_tease": next_tease,
+        "cuts_per_minute": (round(len(shots) / (total / 60), 2)
+                            if total else 0.0),
+        "pattern_interrupts": len(interrupts),
+        "broll_shots": len(broll),
+        "broll_max_seconds": (round(max(_seconds(s) for s in broll), 1)
+                              if broll else 0.0),
+        "hook_valid": hook_valid,
+        "thumbnail_coherence": thumb_coherence,
+    }
