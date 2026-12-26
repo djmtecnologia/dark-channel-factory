@@ -64,9 +64,27 @@ def test_thumb_coherence_words():
     assert not report["ok"]
 
 
+def test_segments_never_repeat_and_proof_diagnostic():
+    script = _script()
+    shots = allocate_demo_first(build_shot_list(script))
+    demo = [s for s in shots if s.get("demo_first")]
+    offsets = [s["demo_segment_offset_seconds"] for s in demo]
+    assert offsets == sorted(offsets)
+    assert len(set(offsets)) == len(offsets)
+    for a, b in zip(demo, demo[1:]):
+        assert b["demo_segment_offset_seconds"] >= (
+            a["demo_segment_offset_seconds"] + a["duration_seconds"])
+    assert not any(s.get("section") == "hook" for s in demo)
+    assert all(s["demo_zoom"]["to"] <= 1.08 for s in demo)
+    broken = {"scenes": [{"section": "hook", "narration": "Hello."}]}
+    diag = retention_report(broken, shots, diagnostic=True)
+    assert diag["ok"] and diag["warnings"] and not diag["errors"]
+
+
 if __name__ == "__main__":
     test_hook_open_loop_payoff_verdict()
     test_demo_first_60_70_and_retention_ok()
     test_gate_fails_without_demo_or_loops()
     test_thumb_coherence_words()
-    print("4/4 PASS")
+    test_segments_never_repeat_and_proof_diagnostic()
+    print("5/5 PASS")

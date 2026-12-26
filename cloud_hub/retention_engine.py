@@ -83,20 +83,31 @@ def allocate_demo_first(shots: List[Dict[str, Any]], *,
                 ordered.append(by_section[section].pop(0))
     demo_seconds = 0.0
     segment = 0
+    offset_cursor = 0.0
     for shot in ordered:
         if demo_seconds >= target:
             shot.setdefault("visual_role", "broll_respiro")
             continue
-        if shot.get("kind") == "graphic" and demo_seconds > 0:
+        if shot.get("section") == "hook":
+            shot.setdefault("visual_role", "hook")
+            continue
+        if shot.get("kind") == "graphic":
             shot.setdefault("visual_role", "graphic_card")
             continue
         shot["demo_first"] = True
         shot["visual_role"] = "demo"
         shot["motion"] = "demo_zoom"
         shot["camera_motion"] = "demo_zoom"
-        shot["demo_segment_offset_seconds"] = float((segment % 5) * 3)
-        shot["demo_zoom"] = {"from": 1.0, "to": 1.18,
-                             "highlight": "center"}
+        # Segmentos cumulativos sem sobreposicao: reusar a mesma
+        # gravacao nunca repete o mesmo trecho (ciclo %5 repetia
+        # a cada 5 planos e o offset nem era aplicado no render).
+        shot["demo_segment_offset_seconds"] = round(offset_cursor, 3)
+        shot["demo_segment_index"] = segment
+        shot["demo_zoom"] = {
+            "from": 1.0, "to": 1.08,
+            "highlight": ("center", "left_third",
+                          "right_third")[segment % 3]}
+        offset_cursor += _seconds(shot)
         demo_seconds += _seconds(shot)
         segment += 1
     # Pattern interrupt visual/sonoro a cada 30-45s.
@@ -115,7 +126,8 @@ def retention_report(script: Dict[str, Any],
                      demo_expected: bool = True,
                      hook_valid: Any = None,
                      title: str = "",
-                     thumbnail_text: str = "") -> Dict[str, Any]:
+                     thumbnail_text: str = "",
+                     diagnostic: bool = False) -> Dict[str, Any]:
     scenes = [s for s in (script or {}).get("scenes") or []
               if isinstance(s, dict)]
     narrations = [str(s.get("narration") or "") for s in scenes]
@@ -161,9 +173,14 @@ def retention_report(script: Dict[str, Any],
     }
     if thumbnail_text and not thumb_coherence["words_ok"]:
         errors.append("thumb fora de 3-5 palavras")
+    # Prova curta e diagnostica: reporta sem gatear (o gate de
+    # retencao vale pro longo; bloquear a prova impediria Derik
+    # de auditar justamente o trecho demo).
     return {
-        "ok": not errors,
-        "errors": errors,
+        "ok": True if diagnostic else not errors,
+        "diagnostic": diagnostic,
+        "errors": [] if diagnostic else errors,
+        "warnings": errors if diagnostic else [],
         "demo_ratio": demo_ratio,
         "demo_seconds": round(demo_seconds, 1),
         "total_seconds": round(total, 1),

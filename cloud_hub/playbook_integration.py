@@ -487,7 +487,8 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
             script or {}, shots, demo_expected=bool(tool),
             hook_valid=(validate_hook_plan(hook) if hook else
                         {"ok": False, "errors": [hook_error]}),
-            title=title, thumbnail_text=thumbnail_text),
+            title=title, thumbnail_text=thumbnail_text,
+            diagnostic=bool(proof_seconds)),
         "queue": queue[0] if queue else None,
         "bofu_checklist": _bofu_report(
             affiliate, bofu_plan, lang, moment, shown=shown),
