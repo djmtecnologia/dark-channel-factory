@@ -2065,8 +2065,93 @@ def qr_windows_scaled(windows, planned_total, actual_total):
              round(float(w[1]) * ratio, 2)]
             for w in windows or []]
 
+QR_LABEL_WIDTH = 760
+QR_LABEL_HEIGHT = 92
+
+def ffmpeg_error_tail(stderr, limit=2000):
+    """Tail real do FFmpeg sem banner/build que escondia o erro.
+
+    A prova 26/12 gravou so o inicio (versao/libs/Fontconfig) porque
+    o detalhe era cortado em 500 chars; aqui ficam as ultimas linhas
+    uteis, com Fontconfig preservado se for o fim do log.
+    """
+    lines=[]
+    for raw in str(stderr or "").replace("\r","\n").splitlines():
+        line=raw.strip()
+        if not line: continue
+        if re.match(r"^(ffmpeg version|built with|configuration:|lib(av|sw|postproc))",line,re.I): continue
+        if line.startswith("--enable-") or " --enable-" in line and len(line)>120: continue
+        lines.append(line)
+    tail="\n".join(lines[-24:])
+    return tail[-int(limit):] if limit else tail
+
+def ffmpeg_filter_path_escape(path):
+    """Escape de caminho p/ filtro subtitles no Windows.
+
+    Barra invertida vira /, drive C: vira C\\:, e caracteres do
+    parser de filtros sao escapados. Espacos ficam dentro das
+    aspas simples do caller.
+    """
+    out=str(path or "").replace("\\","/")
+    out=out.replace("'","\\'").replace(":","\\:")
+    for ch in "[],;=":
+        out=out.replace(ch,"\\"+ch)
+    return out
+
+def generate_qr_label_png(label, output_path):
+    """Rotulo QR como PNG Pillow (sem drawtext/fontconfig).
+
+    Retorna (ok, motivo). Falha nunca deve derrubar o video: o
+    caller declara fallback sem rotulo e segue so com QR/legenda.
+    """
+    if not isinstance(label,dict): return False,"label ausente"
+    def _clean(v):
+        return re.sub(r"\s+"," ",str(v or "")).strip()[:64]
+    lab,dis=_clean(label.get("label")),_clean(label.get("disclosure"))
+    if not lab and not dis: return False,"label vazio"
+    try:
+        from PIL import Image,ImageDraw,ImageFont
+        img=Image.new("RGBA",(QR_LABEL_WIDTH,QR_LABEL_HEIGHT),(0,0,0,0))
+        draw=ImageDraw.Draw(img)
+        def _font(size,bold=False):
+            names=(["arialbd.ttf","DejaVuSans-Bold.ttf","LiberationSans-Bold.ttf"] if bold else ["arial.ttf","DejaVuSans.ttf","LiberationSans-Regular.ttf"])
+            roots=[r"C:\Windows\Fonts","/usr/share/fonts/truetype/dejavu","/usr/share/fonts/truetype/liberation","/usr/share/fonts"]
+            for root in roots:
+                for name in names:
+                    cand=os.path.join(root,name)
+                    if os.path.isfile(cand):
+                        try: return ImageFont.truetype(cand,size)
+                        except Exception: pass
+            try: return ImageFont.load_default(size=size)
+            except TypeError: return ImageFont.load_default()
+        rows=[]
+        if lab: rows.append((lab,_font(30,True)))
+        if dis: rows.append((dis,_font(24,False)))
+        # Encolhe fonte ate caber na largura util, sem cortar texto.
+        fitted=[]
+        for text,font in rows:
+            size=30 if font is rows[0][1] and lab else 24
+            while size>14:
+                bbox=draw.textbbox((0,0),text,font=font)
+                if bbox[2]-bbox[0]<=QR_LABEL_WIDTH-24: break
+                size-=2; font=_font(size,text==lab)
+            fitted.append((text,font))
+        y=4
+        for text,font in fitted:
+            bbox=draw.textbbox((0,0),text,font=font); tw=bbox[2]-bbox[0]; th=bbox[3]-bbox[1]
+            x=QR_LABEL_WIDTH-12-tw
+            draw.rounded_rectangle([x-10,y-2,QR_LABEL_WIDTH-2,y+th+8],radius=6,fill=(0,0,0,190))
+            draw.text((x,y-bbox[1]),text,font=font,fill=(255,255,255,255))
+            y+=th+14
+        parent=os.path.dirname(os.path.abspath(output_path)); os.makedirs(parent,exist_ok=True)
+        tmp=output_path+".part.png"; img.save(tmp,"PNG"); os.replace(tmp,output_path)
+        return True,"generated_png"
+    except Exception as exc:
+        return False,f"{type(exc).__name__}: {exc}"[:200]
+
+
 def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
-                      label=None):
+                      label=None, label_input_index=None):
     """Filtro queima QR canto inferior direito seguro: pad
     termina y=800 em 1080p, acima da legenda (zona y>=820),
     sem cobrir card WAY (y648-784 x480-1440: QR x>=width-268).
@@ -2115,30 +2200,22 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
             return None
         enable = ":enable='" + "+".join(parts) + "'"
     _label_fx = ""
-    if isinstance(label, dict):
-        # Rotulo curto acima do QR + disclosure afiliado, so na
-        # janela CTA (mesmo enable). Texto saneado p/ drawtext.
-        def _clean(v):
-            import re as _re
-            return _re.sub(r"[^A-Za-z0-9 /.-]", "",
-                           str(v or ""))[:42].strip()
-        _lab, _dis = _clean(label.get("label")), \
-            _clean(label.get("disclosure"))
-        # Review #62: rotulo longo (DE/ES) centrado no QR
-        # vazava a borda direita; alinhar a direita dentro
-        # da tela (margem 24px).
-        if _lab:
-            _label_fx += (
-                f"drawtext=text='{_lab}':fontsize=30:"
-                "fontcolor=white:borderw=2:bordercolor=black:"
-                f"box=1:boxcolor=black@0.75:boxborderw=10:"
-                f"x={width-24}-text_w:y={y-96}{enable},")
-        if _dis:
-            _label_fx += (
-                f"drawtext=text='{_dis}':fontsize=24:"
-                "fontcolor=white:borderw=2:bordercolor=black:"
-                f"box=1:boxcolor=black@0.75:boxborderw=8:"
-                f"x={width-24}-text_w:y={y-52}{enable},")
+    if isinstance(label, dict) and label_input_index is not None:
+        # Rotulo PNG Pillow como input extra; drawtext/fontconfig
+        # fora do grafo (falha Windows 26/12). Sem PNG, sem rotulo.
+        try:
+            _idx=int(label_input_index)
+        except (TypeError,ValueError):
+            _idx=-1
+        if _idx>=2:
+            _lx=max(0,width-24-QR_LABEL_WIDTH)
+            _ly=max(0,y-QR_LABEL_HEIGHT-8)
+            _label_fx=(f"[{_idx}:v]format=rgba,scale={QR_LABEL_WIDTH}:"
+                       f"{QR_LABEL_HEIGHT}[qrlab];[vqr][qrlab]"
+                       f"overlay={_lx}:{_ly}{enable}[vlab];[vlab]")
+            return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
+                    f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}"
+                    f"{enable}[vqr];{_label_fx}")
     return (f"[1:v]scale={size}:{size},pad={size+24}:{size+24}:"
             f"12:12:white[qr];[0:v][qr]overlay={x-12}:{y-12}"
             f"{enable}[vqr];[vqr]{_label_fx}")
@@ -2312,7 +2389,7 @@ def _record_render_failure(job_data, stage, detail):
         job_data["_pilot_result"].update({
             "error": f"{stage}: {detail}",
             "failure_stage": stage,
-            "failure_detail": str(detail)[:500]})
+            "failure_detail": str(detail)[:2500]})
 
 
 def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_durations, total_audio_sec, job_data, is_short=False, music_mood="suspense", sfx_paths=[], thumb_path=None):
@@ -2531,7 +2608,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])
 
     # Combinar todos os nós de vídeo em um único stream
-    safe_srt = srt_path.replace("\\", "/").replace(":", "\\:")
+    safe_srt = ffmpeg_filter_path_escape(os.path.relpath(srt_path))
     
     # Pré-computa índice real da thumbnail (adicionada após música + SFX)
     # Índices: 0=audio, 1..N=vídeos, N+1=música, N+2..N+1+sfx=SFX, N+2+sfx=thumb
@@ -2749,7 +2826,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             job_data, "ffmpeg_filter_graph",
             "FFmpeg recusou o filter_complex "
             f"({best_enc['encoder']}): "
-            + str(getattr(res_long, "stderr", ""))[-400:])
+            + ffmpeg_error_tail(getattr(res_long, "stderr", "")))
         cleanup(); return False
     if res_long.returncode != 0:
         print(f"⚠️ [RENDER FAIL] Falha na aceleração {best_enc['encoder']}. Tentando fallback universal de CPU (libx264 ultrafast)...")
@@ -2794,7 +2871,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                     getattr(res_long, "stderr", ""))
                 else "ffmpeg_render_cpu",
                 "FFmpeg CPU falhou: "
-                + str(getattr(res_long, "stderr", ""))[-400:])
+                + ffmpeg_error_tail(getattr(res_long, "stderr", "")))
             cleanup(); return False
 
     if not is_short and (job_data or {}).get("skip_shorts"):
@@ -2806,53 +2883,92 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             float(sc.get("duration_seconds") or 0)
             for sc in ((job_data or {}).get("scenes") or [])
             if isinstance(sc, dict))
-        _qr_fx = qr_overlay_filter(
+        _qr_windows = qr_windows_scaled(
+            (job_data or {}).get("affiliate_qr_windows"),
+            _planned_total, total_audio_sec)
+        _qr_label = (job_data or {}).get("affiliate_qr_label")
+        _label_png = os.path.join(temp_dir, "affiliate_qr_label.png")
+        _label_ok, _label_reason = (False, "sem QR/label")
+        _qr_probe = qr_overlay_filter(
             (job_data or {}).get("affiliate_qr_path"), w, h,
-            windows=qr_windows_scaled(
-                (job_data or {}).get("affiliate_qr_windows"),
-                _planned_total, total_audio_sec),
-            label=(job_data or {}).get("affiliate_qr_label"))
-        if _qr_fx:
-            args_burn = [
-                ffmpeg_exe, "-i", output_long_clean,
-                "-loop", "1", "-i",
-                (job_data or {}).get("affiliate_qr_path"),
-                "-filter_complex",
-                _qr_fx + f"subtitles='{safe_srt}':force_style="
-                f"'Alignment=2,FontSize=18,Outline=2,Shadow=1,"
-                f"MarginV={LONG_SUBTITLE_MARGIN_V},"
-                "PrimaryColour=&H00FFFF&'[vout]",
-                "-map", "[vout]", "-map", "0:a",
-                "-c:v", best_enc["encoder"],
-                "-preset", best_enc["preset"],
-                "-pix_fmt", best_enc["pix_fmt"], "-shortest"]
-        else:
-            args_burn = [
-                ffmpeg_exe, "-i", output_long_clean,
-                "-vf", f"subtitles='{safe_srt}':force_style='Alignment=2,FontSize=18,Outline=2,Shadow=1,MarginV={LONG_SUBTITLE_MARGIN_V},PrimaryColour=&H00FFFF&'",
-                "-c:v", best_enc["encoder"], "-preset", best_enc["preset"],
-                "-pix_fmt", best_enc["pix_fmt"]
-            ]
-        if best_enc["args"]:
-            args_burn.extend(best_enc["args"])
-        args_burn.extend(["-c:a", "copy", output_long, "-y"])
-        res_burn = run_monitored_subprocess(to_relative_args(args_burn), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
-        if res_burn.returncode != 0:
-            args_burn_cpu = list(args_burn)
-            _i = args_burn_cpu.index("-c:v")
-            args_burn_cpu[_i+1] = "libx264"
-            _i = args_burn_cpu.index("-preset")
-            args_burn_cpu[_i+1] = "ultrafast"
-            _i = args_burn_cpu.index("-pix_fmt")
-            args_burn_cpu[_i+1] = "yuv420p"
-            # args_burn ja traz -c:a copy/output/-y
-            res_burn = run_monitored_subprocess(to_relative_args(args_burn_cpu), job_data=job_data, capture_output=True, text=True, stage="ffmpeg_execution")
-            if res_burn.returncode != 0:
-                _record_render_failure(
-                    job_data, "ffmpeg_subtitle_burn",
-                    "queima de legendas falhou: "
-                    + str(getattr(res_burn, "stderr", ""))[-400:])
-                cleanup(); return False
+            windows=_qr_windows)
+        if _qr_probe and isinstance(_qr_label, dict):
+            _label_ok, _label_reason = generate_qr_label_png(
+                _qr_label, _label_png)
+        def _declare_qr_status(status):
+            print(f"🎬 [QR] {status}")
+            if isinstance(job_data, dict):
+                job_data["affiliate_qr_label_status"] = status
+                if isinstance(job_data.get("_pilot_result"), dict):
+                    job_data["_pilot_result"][
+                        "affiliate_qr_label_status"] = status
+        def _burn_args(with_label, with_qr, cpu=False):
+            enc = "libx264" if cpu else best_enc["encoder"]
+            preset = "ultrafast" if cpu else best_enc["preset"]
+            pix = "yuv420p" if cpu else best_enc["pix_fmt"]
+            style = (f"subtitles='{safe_srt}':force_style="
+                     f"'Alignment=2,FontSize=18,Outline=2,Shadow=1,"
+                     f"MarginV={LONG_SUBTITLE_MARGIN_V},"
+                     "PrimaryColour=&H00FFFF&'")
+            if with_qr:
+                fx = qr_overlay_filter(
+                    (job_data or {}).get("affiliate_qr_path"), w, h,
+                    windows=_qr_windows, label=_qr_label,
+                    label_input_index=2 if with_label else None)
+                if not fx:
+                    return None
+                args = [ffmpeg_exe, "-i", output_long_clean,
+                        "-loop", "1", "-i",
+                        (job_data or {}).get("affiliate_qr_path")]
+                if with_label:
+                    args += ["-loop", "1", "-i", _label_png]
+                args += ["-filter_complex", fx + style + "[vout]",
+                         "-map", "[vout]", "-map", "0:a",
+                         "-c:v", enc, "-preset", preset,
+                         "-pix_fmt", pix, "-shortest"]
+            else:
+                args = [ffmpeg_exe, "-i", output_long_clean,
+                        "-vf", style, "-c:v", enc,
+                        "-preset", preset, "-pix_fmt", pix]
+            if best_enc["args"] and not cpu:
+                args.extend(best_enc["args"])
+            args.extend(["-c:a", "copy", output_long, "-y"])
+            return args
+        # Escada honesta: label PNG -> QR sem label -> so legenda.
+        # Rotulo/QR nunca derruba o video inteiro; fallback declarado.
+        _attempts = []
+        if _qr_probe and _label_ok:
+            _attempts.append((True, True, "generated_png"))
+        if _qr_probe:
+            _attempts.append((False, True,
+                              f"fallback_no_label: {_label_reason}"))
+        _attempts.append((False, False, "fallback_no_qr_no_label"))
+        res_burn = None
+        for _with_label, _with_qr, _status in _attempts:
+            for _cpu in (False, True):
+                _args = _burn_args(_with_label, _with_qr, cpu=_cpu)
+                if not _args:
+                    continue
+                res_burn = run_monitored_subprocess(
+                    to_relative_args(_args), job_data=job_data,
+                    capture_output=True, text=True,
+                    stage="ffmpeg_execution")
+                if res_burn.returncode == 0:
+                    _declare_qr_status(_status)
+                    break
+            if res_burn is not None and res_burn.returncode == 0:
+                break
+            if _status != _attempts[-1][2]:
+                _declare_qr_status(
+                    f"{_status} falhou; tentando fallback: "
+                    + ffmpeg_error_tail(
+                        getattr(res_burn, "stderr", ""), 500))
+        if res_burn is None or res_burn.returncode != 0:
+            _record_render_failure(
+                job_data, "ffmpeg_subtitle_burn",
+                "queima de legendas falhou: "
+                + ffmpeg_error_tail(getattr(res_burn, "stderr", "")))
+            cleanup(); return False
         try:
             if os.path.exists(output_long_clean):
                 os.remove(output_long_clean)
@@ -2864,7 +2980,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # Adapta o arquivo SRT para formato vertical dos Shorts (max 24 caracteres por linha)
         short_srt_path = srt_path.replace(".srt", "_shorts.srt")
         adapt_srt_for_shorts(srt_path, short_srt_path, max_chars_per_line=24)
-        safe_srt_shorts = short_srt_path.replace("\\", "/").replace(":", "\\:")
+        safe_srt_shorts = ffmpeg_filter_path_escape(os.path.relpath(short_srt_path))
         
         # [NOVO] Gerar Thumbnail Vertical (9:16)
         short_thumb_path = None
