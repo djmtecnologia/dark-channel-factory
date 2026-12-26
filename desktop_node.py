@@ -2585,7 +2585,22 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             # Para VÍDEOS: Usamos escala e crop estáticos e robustos, evitando resoluções dinâmicas que congelam o FFmpeg/QSV no Windows.
             # Como os vídeos de B-roll já possuem movimento natural, a escala estática mantém o fluxo 100% fluido e compatível.
             visual_fx = f"scale=w={w}:h={h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"
-            
+            _scenes_demo = (job_data or {}).get("scenes") or []
+            _motion_demo = ""
+            if i < len(_scenes_demo) and isinstance(_scenes_demo[i], dict):
+                _motion_demo = str(_scenes_demo[i].get("camera_motion")
+                                   or _scenes_demo[i].get("motion") or "")
+            if _motion_demo == "demo_zoom":
+                # Zoom/pan suave na demo (crop progressivo, sem
+                # zoompan que congela video): aproxima do centro
+                # ao longo do plano, destaque sem cortar output.
+                # Zoom leve (1.08) ancorado embaixo/centro: pan
+                # ate a borda cortava modulos e Run once/output.
+                _zw, _zh = int(w * 1.08), int(h * 1.08)
+                visual_fx = (
+                    f"scale=w={_zw}:h={_zh}:force_original_aspect_ratio=increase,"
+                    f"crop={w}:{h}:x='(iw-{w})/2':y='ih-{h}',"
+                    f"setsar=1,fps=30,trim=duration={dur}")
             if is_hook_scene:
                 # HOOK: Usamos uma escala estática maior (zoom estático de 1.15x) para aproximar o centro e dar forte pacing
                 visual_fx = f"scale=w={int(w*1.15)}:h={int(h*1.15)}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"
@@ -2623,7 +2638,18 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 and 0 < float(_ratio) <= 0.25:
             _demo_crop = (f"crop=iw:ih*(1-{float(_ratio):.4f}):0:"
                           f"ih*{float(_ratio):.4f},")
-        filter_complex += f"[{input_idx}:v]{_demo_crop}{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS{_trans},setsar=1,setpts=PTS-STARTPTS[v{i}];"
+        _seg_off = 0.0
+        _scenes_off = (job_data or {}).get("scenes") or []
+        if i < len(_scenes_off) and isinstance(_scenes_off[i], dict):
+            try:
+                _seg_off = max(0.0, float(
+                    _scenes_off[i].get("demo_segment_offset_seconds")
+                    or 0))
+            except (TypeError, ValueError):
+                _seg_off = 0.0
+        _seg_trim = (f"trim=start={_seg_off:.3f},setpts=PTS-STARTPTS,"
+                     if _seg_off > 0 and not is_image else "")
+        filter_complex += f"[{input_idx}:v]{_seg_trim}{_demo_crop}{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS{_trans},setsar=1,setpts=PTS-STARTPTS[v{i}];"
 
     
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])

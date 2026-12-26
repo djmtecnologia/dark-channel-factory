@@ -93,6 +93,7 @@ from cloud_hub.manual_dynamic import (
 from cloud_hub.pipa_media import (
     MUSIC_MIX, MUSIC_PROVENANCE, SCENE_PROVENANCE,
     plan_scene_mix, write_music_request, write_scene_requests)
+from cloud_hub.retention_engine import allocate_demo_first, retention_report
 from cloud_hub.bofu_engine import build_bofu_plan, load_affiliates_config
 from cloud_hub.playbook_integration import (
     apply_demo_assets, derive_demo_tool, playbook_report,
@@ -5631,7 +5632,8 @@ class OpportunityProduction:
             affiliate=affiliate, shots=full_shots,
             production_dir=production_dir,
             proof_seconds=proof_seconds,
-            bofu_plan=self._bofu_plan(profile), now=now)
+            bofu_plan=self._bofu_plan(profile), script=script,
+            now=now)
         _demo = self._playbook.get("demo") or {}
         if not _demo.get("ok"):
             _msg = ("missing_demo: demo real da ferramenta "
@@ -5660,6 +5662,20 @@ class OpportunityProduction:
                    else ""))
         # Demo validada entra de verdade nos planos way_4 (sem
         # isto o gate passava e o render usava B-roll licenciado).
+        if _demo.get("ok") and not proof_seconds:
+            # Demo-first 60-70% no longo; prova mantem fatia
+            # diagnostica com trecho demo (proof_slice).
+            allocate_demo_first(full_shots)
+            _retention = retention_report(
+                script, full_shots, demo_expected=True,
+                title=title)
+            self._playbook["retention"] = _retention
+            if not _retention.get("ok"):
+                raise OpportunityBlocked(
+                    "retention_gate: " + "; ".join(
+                        _retention.get("errors") or []),
+                    diagnostic={"playbook": self._playbook,
+                                "retention": _retention})
         self._demo_assets = apply_demo_assets(
             shots, _demo, production_dir)
         materialized = self._materialize_dynamic_shots(
@@ -5718,7 +5734,12 @@ class OpportunityProduction:
                 "motion": shot.get("motion"),
                 "demo_crop_top_ratio": (
                     (shot.get("selected_asset") or {}).get(
-                        "crop_top_ratio"))})
+                        "crop_top_ratio")),
+                "demo_segment_offset_seconds": (
+                    (shot.get("selected_asset") or {}).get(
+                        "demo_segment_offset_seconds")),
+                "pattern_interrupt": bool(
+                    shot.get("pattern_interrupt"))})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],
