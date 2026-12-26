@@ -132,3 +132,44 @@ def test_queue_generic_dates_do_not_promote():
     ordered = queue_order(items, NOW)
     assert [i["id"] for i in ordered] == ["a", "b"]
     assert ordered[0]["queue_tier"] == 3
+
+
+def test_demo_tool_derived_from_affiliate_product_name_make(tmp_path):
+    # Formato real do pipeline (_affiliate): product_name, nao product.
+    report = playbook_report(
+        opp={"id": "opp1"}, brief={"rival": "Zapier"},
+        profile_key="us_aibusinessus", language="en",
+        handle="@AIBusinessUS", title="7 Ways",
+        affiliate={"status": "product_configured",
+                   "product_name": "Make",
+                   "url": "https://www.make.com/en/register?pc=x",
+                   "disclosure": "Affiliate link"},
+        shots=SHOTS, production_dir=Path(tmp_path),
+        proof_seconds=60, now=NOW)
+    assert report["demo"]["tool"] == "Make"
+    request = json.loads(
+        (tmp_path / "demo-request.json").read_text())
+    assert request["tool"] == "Make"
+    assert request["requests"][0]["tool"] == "Make"
+    assert request["requests"][0]["scene_id"] == "way_4_demo_2"
+    assert "Ferramenta: Make" in (
+        tmp_path / "demo-request.md").read_text()
+    assert len(report["title_options"]) == 5
+
+
+def test_demo_tool_from_opportunity_config_and_absent_not_invented(tmp_path):
+    from cloud_hub.playbook_integration import derive_demo_tool
+    assert derive_demo_tool({}, {"affiliate_product": "Make"}) == "Make"
+    assert derive_demo_tool({"product_name": None}, {}, {}) == ""
+    assert derive_demo_tool({"product": "SEU_LINK_MAKE"}) == ""
+    report = playbook_report(
+        opp={"id": "opp1"}, brief={},
+        profile_key="us_aibusinessus", language="en", handle="",
+        title="7 Ways", affiliate={"status": "affiliate_pending",
+                                   "product_name": None},
+        shots=SHOTS, production_dir=Path(tmp_path),
+        proof_seconds=60, now=NOW)
+    assert report["demo"]["tool"] is None
+    request = json.loads(
+        (tmp_path / "demo-request.json").read_text())
+    assert request["tool"] is None

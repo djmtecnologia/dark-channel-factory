@@ -2508,7 +2508,7 @@ class OpportunityProduction:
                 shots=[{"index": 1, "section": "way_4",
                         "way_number": 4,
                         "duration_seconds": 6.5}]
-                if affiliate.get("product") else [],
+                if affiliate.get("product_name") or affiliate.get("product") else [],
                 production_dir=production_dir,
                 proof_seconds=proof_seconds,
                 bofu_plan=self._bofu_plan(profile),
