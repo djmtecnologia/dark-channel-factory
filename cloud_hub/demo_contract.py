@@ -476,9 +476,16 @@ def _asset_rejection(asset: Any, scene_id: str, tool: str,
     reasons: List[str] = []
 
     linked = asset_scene_ids(asset)
-    if _norm(scene_id) not in {_norm(s) for s in linked}:
-        reasons.append("scene_mismatch")
     asset_tool = _text(_first(asset, _TOOL_KEYS))
+    # Reuso auditavel por ferramenta (26/12): asset real registrado
+    # p/ uma cena demo cobre as demais cenas demo da MESMA
+    # ferramenta (mesmo arquivo/hash conferido abaixo); scene_id
+    # divergente com ferramenta igual nao e missing_demo. Sem
+    # ferramenta igual continua fail-closed.
+    if _norm(scene_id) not in {_norm(s) for s in linked} and not (
+            asset_tool and tool
+            and _norm(asset_tool) == _norm(tool)):
+        reasons.append("scene_mismatch")
     if not asset_tool:
         reasons.append("missing_tool")
     elif tool and _norm(asset_tool) != _norm(tool):
@@ -692,8 +699,13 @@ def validate_demo_assets(shots: Any, assets: Any,
         rejections = []
         linked_any = False
         for asset in asset_list:
-            if not isinstance(asset, dict) or _norm(scene_id) not in {
-                    _norm(s) for s in asset_scene_ids(asset)}:
+            if not isinstance(asset, dict):
+                continue
+            _linked = _norm(scene_id) in {
+                _norm(s) for s in asset_scene_ids(asset)}
+            _same_tool = bool(tool) and _norm(
+                _text(_first(asset, _TOOL_KEYS))) == _norm(tool)
+            if not (_linked or _same_tool):
                 continue
             linked_any = True
             reasons, size = _asset_rejection(
@@ -718,6 +730,9 @@ def validate_demo_assets(shots: Any, assets: Any,
                     winner, _SHA_KEYS)).casefold(),
                 "file_verified": True,
                 "size_bytes": winner_size,
+                "registered_scene_ids": asset_scene_ids(winner),
+                "reused_for_scene": _norm(scene_id) not in {
+                    _norm(s) for s in asset_scene_ids(winner)},
             })
             continue
         if assets_malformed:

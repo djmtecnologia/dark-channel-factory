@@ -164,10 +164,13 @@ def vetting_picks(candidates, beat, allowed, limit=6):
         except ValueError:
             way = None
     shot = {"beat": text, "way_number": way, "query": ""}
-    pool = [c for c in candidates
-            if c.get("preview_url")
-            and not blocked_candidate_reason(c)
-            and allowed(str(c.get("preview_url")))]
+    pool = []
+    for c in candidates:
+        preview = (c.get("preview_url") or c.get("thumbnail_url")
+                   or c.get("image_url"))
+        if preview and not blocked_candidate_reason(c) \
+                and allowed(str(preview)):
+            pool.append({**c, "preview_url": preview})
     return sorted(
         pool,
         key=lambda c: -candidate_rank_score(c, shot))[:limit]
@@ -5621,13 +5624,6 @@ class OpportunityProduction:
         shots = build_shot_list(script)
         full_shots = shots
         render_script = script
-        if proof_seconds:
-            render_script, shots = proof_slice(
-                script, shots, float(proof_seconds))
-            self._emit(
-                f"prova de {float(proof_seconds):.0f}s: "
-                f"{len(shots)} planos dinâmicos p/ Derik aprovar "
-                "o ritmo antes do render cheio; upload DESLIGADO")
         self._playbook = playbook_report(
             opp=opp, brief=brief, profile_key=opp["profile_key"],
             language=(profile.language or "en"),
@@ -5651,6 +5647,17 @@ class OpportunityProduction:
                     "materializar/renderizar",
                     diagnostic={"playbook": self._playbook,
                                 "demo": _demo})
+        if proof_seconds:
+            render_script, shots = proof_slice(
+                script, full_shots, float(proof_seconds),
+                include_demo=bool(_demo.get("ok")))
+            self._emit(
+                f"prova de {float(proof_seconds):.0f}s: "
+                f"{len(shots)} planos dinâmicos p/ Derik aprovar "
+                "o ritmo antes do render cheio; upload DESLIGADO"
+                + ("; trecho demo real incluído"
+                   if render_script.get("proof_demo_included")
+                   else ""))
         # Demo validada entra de verdade nos planos way_4 (sem
         # isto o gate passava e o render usava B-roll licenciado).
         self._demo_assets = apply_demo_assets(
