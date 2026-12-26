@@ -55,3 +55,32 @@ def test_rescue_deficit_counts_fallback_even_when_approved_covers():
                         "way_1": {"e", "f", "g"}},
                        {"hook": 1, "way_1": 1})
     assert d == {"hook": 1, "way_1": 1}, d
+
+
+def test_blocked_candidate_not_resurrected_by_evidence():
+    c = cand(1, tags="subscribe button channel smartphone calculator")
+    sel, _ = select_shot_candidates(
+        [SHOT], {"hook": [c]}, vetted_ids={"hook": {"pexels:1"}},
+        vetting_evidence=[ev("pexels:1")])
+    assert sel[0].get("relevance_fallback_graphic"), sel
+
+def test_evidence_of_other_candidate_does_not_count():
+    c = cand(1)
+    sel, _ = select_shot_candidates(
+        [SHOT], {"hook": [c]}, vetted_ids={"hook": {"pexels:1"}},
+        vetting_evidence=[ev("pexels:999")])
+    assert sel[0].get("relevance_fallback_graphic"), sel
+
+def test_single_weak_token_does_not_create_relevance():
+    c = cand(1, tags="beach sunset ocean")
+    sel, _ = select_shot_candidates(
+        [SHOT], {"hook": [c]}, vetted_ids={"hook": {"pexels:1"}},
+        vetting_evidence=[{**ev("pexels:1",
+                             desc="monthly beach sunset"),
+                           "correspondence": "nice monthly view"}])
+    assert sel[0].get("relevance_fallback_graphic"), sel
+    assert sel[0]["evidence_relevance_score"] is None
+
+def test_rescue_deficit_malformed_counts():
+    assert rescue_deficit({"hook": "x"}, {"hook": None},
+                          {"hook": None}, {"hook": -2}) == {"hook": 0}

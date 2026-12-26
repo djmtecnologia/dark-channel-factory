@@ -1030,6 +1030,14 @@ def evidence_relevance(candidate, shot, evidence):
     """
     if not isinstance(evidence, dict):
         return None
+    # Bloqueado por metadado (subscribe/codigo/logo) nunca volta
+    # pela evidencia: max(meta=-100, ev) ressuscitaria o veto.
+    if blocked_candidate_reason(candidate):
+        return None
+    if str(evidence.get("candidate_id") or "") != (
+            f"{candidate.get('source')}:"
+            f"{candidate.get('source_asset_id')}"):
+        return None
     if str(evidence.get("beat") or "") != str(shot.get("beat") or ""):
         return None
     if not valid_vetting_evidence(evidence):
@@ -1046,7 +1054,11 @@ def evidence_relevance(candidate, shot, evidence):
         shot.get("narration_excerpt"))) - _STOP - _GENERIC_TOKENS
     intent = _tokens(beat_visual_intent(
         str(shot.get("beat") or ""))) - _STOP - _GENERIC_TOKENS
-    if not (seen & direct) and len(seen & intent) < 2:
+    # Um token fraco solto ("monthly") nao cria relevancia:
+    # exige 2 diretos, ou 1 direto + 2 da intencao, ou 3 da
+    # intencao. Descricao compativel de verdade casa varios.
+    _d, _i = len(seen & direct), len(seen & intent)
+    if not (_d >= 2 or (_d >= 1 and _i >= 2) or _i >= 3):
         return None
     return MIN_RELEVANCE_SCORE + score / 100.0
 
@@ -1055,16 +1067,23 @@ def rescue_deficit(needed, preapproved, approved, fallback_by_beat):
     """Deficit de resgate: planos em fallback contam mesmo se a
     contagem de aprovados ja cobre a batida (aprovado pode nao
     servir a query do plano que faltou)."""
+    def _n(v):
+        try:
+            return max(0, int(v)) if not isinstance(v, bool) else 0
+        except (TypeError, ValueError):
+            return 0
     out = {}
     for beat, need in (needed or {}).items():
-        count_deficit = max(0, int(need or 0)
-                            - int((preapproved or {}).get(beat) or 0)
-                            - len((approved or {}).get(beat) or set()))
+        _ap = (approved or {}).get(beat)
+        count_deficit = max(0, _n(need)
+                            - _n((preapproved or {}).get(beat))
+                            - (len(_ap) if isinstance(
+                                _ap, (set, list, tuple)) else 0))
         out[beat] = max(count_deficit,
-                        int((fallback_by_beat or {}).get(beat) or 0))
+                        _n((fallback_by_beat or {}).get(beat)))
     for beat, fb in (fallback_by_beat or {}).items():
-        if beat not in out and int(fb or 0) > 0:
-            out[beat] = int(fb)
+        if beat not in out and _n(fb) > 0:
+            out[beat] = _n(fb)
     return out
 
 
@@ -1648,8 +1667,15 @@ def select_shot_candidates(
     evidence_by_key = {}
     for _ev in vetting_evidence or []:
         if isinstance(_ev, dict) and _ev.get("candidate_id"):
-            evidence_by_key[(str(_ev.get("beat") or ""),
-                             str(_ev["candidate_id"]))] = _ev
+            _k = (str(_ev.get("beat") or ""),
+                  str(_ev["candidate_id"]))
+            # Duplicado conflitante: fail-closed, nao last-wins.
+            if _k in evidence_by_key and \
+                    evidence_by_key[_k] is not None and \
+                    evidence_by_key[_k] != _ev:
+                evidence_by_key[_k] = None
+            elif _k not in evidence_by_key:
+                evidence_by_key[_k] = _ev
 
     def _effective(candidate, shot):
         meta = candidate_relevance(candidate, shot)
@@ -1773,6 +1799,18 @@ def select_shot_candidates(
             shot["kind"] = "graphic"
             shot["relevance_fallback_graphic"] = True
             shot["relevance_score"] = best_relevance
+            shot["metadata_relevance_score"] = max(
+                (candidate_relevance(c, shot) for c in pool),
+                default=None)
+            _evs = [evidence_relevance(
+                c, shot, evidence_by_key.get((
+                    str(shot.get("beat") or ""),
+                    f"{c.get('source')}:"
+                    f"{c.get('source_asset_id')}")))
+                for c in pool]
+            _evs = [e for e in _evs if e is not None]
+            shot["evidence_relevance_score"] = (
+                max(_evs) if _evs else None)
             shot["fallback_reason"] = (
                 "sem candidato licenciado com relevância >= "
                 f"{MIN_RELEVANCE_SCORE:.0f} p/ a narração; "
