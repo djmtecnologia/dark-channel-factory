@@ -1,13 +1,29 @@
+import hashlib
+import os
+import tempfile
 import unittest
+from pathlib import Path
 
 from cloud_hub.demo_contract import (
     demo_request_payload,
     is_tool_scene,
-    validate_demo_assets,
+)
+from cloud_hub.demo_contract import (
+    validate_demo_assets as _validate_demo_assets,
 )
 
-SHA = "a" * 64
+# Arquivo de demo real sob asset_root: o sha256 válido é o dos bytes.
+ASSET_ROOT = Path(tempfile.mkdtemp(prefix="demo_contract_"))
+(ASSET_ROOT / "assets").mkdir()
+DEMO_BYTES = b"demo real da ferramenta: antes/depois verificavel"
+(ASSET_ROOT / "assets" / "make_demo.mp4").write_bytes(DEMO_BYTES)
+SHA = hashlib.sha256(DEMO_BYTES).hexdigest()
 SHOT = {"scene_id": "way_1_demo", "kind": "tool_demo", "tool": "Make"}
+
+
+def validate_demo_assets(shots, assets, **kwargs):
+    kwargs.setdefault("asset_root", ASSET_ROOT)
+    return _validate_demo_assets(shots, assets, **kwargs)
 
 
 def valid_asset(**overrides):
@@ -214,6 +230,191 @@ class ValidateDemoAssetsTest(unittest.TestCase):
                                    "kind": "tool_demo"}], [])["ok"])
 
 
+class FailClosedBypassTest(unittest.TestCase):
+    def test_declared_hash_without_file_verification_rejected(self):
+        # Sem asset_root, hash só declarado (mesmo o verdadeiro)
+        # nunca satisfaz: a conferência dos bytes é obrigatória.
+        report = _validate_demo_assets([SHOT], [valid_asset()])
+        self.assertFalse(report["ok"])
+        self.assertIn("asset_root_required_for_file_verification",
+                      reasons(report))
+        self.assertFalse(report["file_verified"])
+
+    def test_fake_hash_and_missing_or_empty_file_rejected(self):
+        fake = valid_asset(sha256=hashlib.sha256(
+            b"outro conteudo").hexdigest())
+        report = validate_demo_assets([SHOT], [fake])
+        self.assertIn("demo_file_sha256_mismatch", reasons(report))
+
+        missing = valid_asset(path="assets/nao_existe.mp4")
+        report = validate_demo_assets([SHOT], [missing])
+        self.assertIn("demo_file_missing", reasons(report))
+
+        empty_path = ASSET_ROOT / "assets" / "vazio.mp4"
+        empty_path.write_bytes(b"")
+        empty = valid_asset(
+            path="assets/vazio.mp4",
+            sha256=hashlib.sha256(b"").hexdigest())
+        report = validate_demo_assets([SHOT], [empty])
+        self.assertFalse(report["ok"])
+        self.assertIn("placeholder_sha256_not_allowed",
+                      reasons(report))
+
+        bad_root = validate_demo_assets(
+            [SHOT], [valid_asset()],
+            asset_root=ASSET_ROOT / "sem_pasta")
+        self.assertIn("invalid_asset_root", reasons(bad_root))
+
+    def test_placeholder_and_malformed_sha_rejected(self):
+        for sha in ("a" * 64, "0" * 64, int("1" * 64),
+                    " " + SHA + " ", SHA[:-1] + "g"):
+            report = validate_demo_assets(
+                [SHOT], [valid_asset(sha256=sha)])
+            self.assertFalse(report["ok"], sha)
+
+    def test_path_traversal_absolute_and_schemes_rejected(self):
+        cases = [
+            ("../../secret.mp4", "path_traversal_not_allowed"),
+            ("assets/../../secret.mp4",
+             "path_traversal_not_allowed"),
+            ("assets\\..\\..\\secret.mp4",
+             "path_traversal_not_allowed"),
+            ("assets/%2e%2e/%2e%2e/secret.mp4",
+             "path_traversal_not_allowed"),
+            ("/etc/secret.mp4", "path_must_be_local_file"),
+            ("C:\\secret\\demo.mp4", "path_must_be_local_file"),
+            ("\\\\server\\share\\demo.mp4",
+             "path_must_be_local_file"),
+            ("//evil/share/demo.mp4", "path_must_be_local_file"),
+            ("~/demo.mp4", "path_must_be_local_file"),
+            ("file:assets/demo.mp4", "invalid_path"),
+            (" assets/make_demo.mp4 ", "invalid_path"),
+            ("assets//make_demo.mp4", "invalid_path"),
+            ("assets/./make_demo.mp4", "invalid_path"),
+            ("assets/make_demo.mp4?x=1", "invalid_path"),
+        ]
+        for path, code in cases:
+            report = validate_demo_assets(
+                [SHOT], [valid_asset(path=path)])
+            self.assertFalse(report["ok"], path)
+            self.assertIn(code, reasons(report), path)
+
+    def test_symlink_escaping_asset_root_rejected(self):
+        outside = Path(tempfile.mkdtemp(prefix="demo_outside_"))
+        secret = outside / "secret.mp4"
+        secret.write_bytes(DEMO_BYTES)
+        link = ASSET_ROOT / "assets" / "link_demo.mp4"
+        try:
+            os.symlink(secret, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink indisponível")
+        report = validate_demo_assets(
+            [SHOT], [valid_asset(path="assets/link_demo.mp4")])
+        self.assertFalse(report["ok"])
+        self.assertIn("path_escapes_asset_root", reasons(report))
+
+    def test_malformed_types_do_not_satisfy(self):
+        cases = [
+            valid_asset(rights_declared=False,
+                        rights_declaration=True),
+            valid_asset(before=True, after=1),
+            valid_asset(before="a", after="b"),
+            valid_asset(demo_kind="workflow",
+                        workflow_steps=[1, 2]),
+            valid_asset(demo_kind="workflow",
+                        workflow_steps="passo um, passo dois"),
+            valid_asset(provenance="pipa_request",
+                        request_status="fulfilled",
+                        request_id=True),
+            valid_asset(tool=True),
+            valid_asset(scene_ids=[True], scene_id=None),
+        ]
+        for asset in cases:
+            report = validate_demo_assets([SHOT], [asset])
+            self.assertFalse(report["ok"], asset)
+
+    def test_malformed_scene_fields_do_not_opt_out(self):
+        scenes = [
+            {"scene_id": "s", "requires_demo": "true"},
+            {"scene_id": "s", "requires_demo": 1},
+            {"scene_id": "s", "type": "tool_demo", "tool": "Make",
+             "requires_demo": False},
+            {"scene_id": "s", "scene_type": "demo", "tool": "Make",
+             "requires_demo": False},
+            {"scene_id": "s", "kind": ["tool_demo"], "tool": "Make",
+             "requires_demo": False},
+            {"scene_id": "s", "tool": ["Make"]},
+            {"scene_id": True, "kind": "tool_demo", "tool": "Make"},
+        ]
+        for scene in scenes:
+            self.assertTrue(is_tool_scene(scene), scene)
+            self.assertFalse(
+                validate_demo_assets([scene], [])["ok"], scene)
+
+    def test_substitutes_in_alternate_fields_and_flags_rejected(self):
+        cases = [
+            valid_asset(source="stock"),
+            valid_asset(media_source="licensed_stock"),
+            valid_asset(source="ai_generated"),
+            valid_asset(visual_kind="b_roll"),
+            valid_asset(asset_type="narration"),
+            valid_asset(is_stock=True),
+            valid_asset(ai_generated=True),
+            valid_asset(fake_ui=True),
+            valid_asset(narration_only=True),
+            valid_asset(b_roll="true"),
+        ]
+        for asset in cases:
+            report = validate_demo_assets([SHOT], [asset])
+            self.assertFalse(report["ok"], asset)
+            self.assertIn("generic_broll_not_demo",
+                          reasons(report), asset)
+
+    def test_capture_in_alternate_fields_rejected(self):
+        cases = [
+            valid_asset(acquisition_method="screen_capture"),
+            valid_asset(fulfillment="login"),
+            valid_asset(requires_login="true"),
+            valid_asset(login_required=True),
+        ]
+        for asset in cases:
+            report = validate_demo_assets([SHOT], [asset])
+            self.assertFalse(report["ok"], asset)
+            self.assertIn("screen_or_login_capture_forbidden",
+                          reasons(report), asset)
+
+    def test_conflicting_aliases_rejected(self):
+        cases = [
+            (valid_asset(file_path="../../secret.mp4"),
+             "conflicting_path_aliases"),
+            (valid_asset(hash="0" * 64),
+             "conflicting_sha256_aliases"),
+            (valid_asset(origin="stock"),
+             "conflicting_provenance_fields"),
+            (valid_asset(provenance="pipa_request",
+                         request_id="req-1",
+                         provenance_status="fulfilled",
+                         request_status="pending"),
+             "conflicting_provenance_fields"),
+            (valid_asset(rights={"declared": False}),
+             "rights_declaration_conflict"),
+            (valid_asset(tool_name="Semrush"),
+             "conflicting_tool_aliases"),
+        ]
+        for asset, code in cases:
+            report = validate_demo_assets([SHOT], [asset])
+            self.assertFalse(report["ok"], asset)
+            self.assertIn(code, reasons(report), asset)
+
+    def test_satisfied_report_marks_file_verified(self):
+        report = validate_demo_assets([SHOT], [valid_asset()])
+        self.assertTrue(report["ok"], report)
+        self.assertTrue(report["file_verified"])
+        self.assertTrue(report["satisfied"][0]["file_verified"])
+        self.assertEqual(report["satisfied"][0]["size_bytes"],
+                         len(DEMO_BYTES))
+
+
 class DemoRequestPayloadTest(unittest.TestCase):
     def test_payload_from_shot(self):
         payload = demo_request_payload(SHOT)
@@ -240,6 +441,14 @@ class DemoRequestPayloadTest(unittest.TestCase):
                                        ["rights_not_declared"])
         self.assertEqual(payload["scene_id"], "cena_9")
         self.assertEqual(payload["tool"], "Semrush")
+        self.assertEqual(payload["reasons"], ["rights_not_declared"])
+        self.assertEqual(
+            payload["verification_required"],
+            "file_bytes_sha256_under_asset_root")
+
+    def test_payload_reasons_string_is_not_split_into_chars(self):
+        payload = demo_request_payload("cena_9", "Semrush",
+                                       "rights_not_declared")
         self.assertEqual(payload["reasons"], ["rights_not_declared"])
 
 
