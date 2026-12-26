@@ -684,7 +684,7 @@ _WAY_QUERIES = {
         "person marking calendar review date pen",
         "budget cap spreadsheet planning screen"],
     6: ["spreadsheet cost per result analysis screen",
-        "calculator receipts spreadsheet cost analysis",
+        "subscription charges dashboard cost analysis screen",
         "person reviewing budget spreadsheet laptop office"],
     7: ["person cancelling paid plan invoice screen",
         "reviewing subscriptions list cancelling screen",
@@ -692,6 +692,33 @@ _WAY_QUERIES = {
 }
 _GENERIC_TOKENS = {"phone", "smartphone", "selfie", "city", "street",
                    "walking", "crowd", "party", "beach", "travel"}
+# Prova 26/12: calculadora/reuniao/grafico em papel dominaram
+# hook/way_1 com narracao de custo/ferramenta/automacao. Generico
+# sem tela/dashboard/workflow e rebaixado forte; preferencia e
+# dashboard/workflow/produto/demo/card de custo.
+_GENERIC_BROLL_TOKENS = {"calculator", "meeting", "whiteboard",
+                         "paper", "notebook", "sticky", "boardroom"}
+_SCREEN_TOKENS = {"dashboard", "workflow", "automation", "software",
+                  "screen", "builder", "demonstration", "app"}
+_COST_TOOL_TOKENS = {"cost", "costs", "tool", "tools", "automation",
+                     "software", "subscription", "subscriptions",
+                     "pricing", "charges", "workflow", "dashboard"}
+
+
+def generic_broll_penalty(candidate, shot) -> float:
+    meta = _tokens(candidate.get("tags_text")) | _tokens(
+        str(candidate.get("page_url") or "").replace("-", " "))
+    generic = _GENERIC_BROLL_TOKENS & meta
+    # "screen/app" generico nao salva calculadora/reuniao; so
+    # dashboard/workflow/automation de verdade isenta.
+    if not generic or (meta & {"dashboard", "workflow", "automation"}):
+        return 0.0
+    narr = _tokens(shot.get("narration_excerpt")) | _tokens(
+        shot.get("query")) | _tokens(shot.get("beat"))
+    if narr & _COST_TOOL_TOKENS or str(
+            shot.get("beat") or "") in ("hook", "way_1"):
+        return 12.0 * len(generic)
+    return 0.0
 _STOP = {"person", "people", "close", "up", "shot", "wide", "the",
          "with", "and", "desk", "laptop"}
 
@@ -1057,6 +1084,14 @@ def candidate_relevance(candidate: Dict[str, Any],
     generic = _GENERIC_TOKENS & meta
     if generic and not (generic & (query_tokens | beat_tokens)):
         score -= 4.0 * len(generic)
+    score -= generic_broll_penalty(candidate, shot)
+    # Bonus dashboard/workflow so quando narracao e custo/ferramenta
+    _narr = _tokens(shot.get("narration_excerpt")) | _tokens(
+        shot.get("query")) | _tokens(shot.get("beat"))
+    if (meta & {"dashboard", "workflow", "automation"}
+            and (_narr & _COST_TOOL_TOKENS
+                 or str(shot.get("beat") or "") in ("hook", "way_1"))):
+        score += 4.0
     return score
 
 
@@ -1083,6 +1118,8 @@ def evidence_relevance(candidate, shot, evidence):
         return None
     if vetting_description_blocked(evidence.get("description"),
                                    evidence.get("correspondence")):
+        return None
+    if generic_broll_penalty(candidate, shot) >= 12.0:
         return None
     score = float(evidence.get("relevance_score"))
     if score < 50:
@@ -1228,9 +1265,9 @@ _THEME_TOKENS = (
 )
 THEME_CAPS = {"hands_closeup": 3, "notebook_writing": 3, "money_cash": 4,
               "card_payment": 3,
-              "invoice_cost": 8, "spreadsheet_data": 8,
-              "screen_demo": 12, "planning_board": 8,
-              "workspace_generic": 8}
+              "invoice_cost": 3, "spreadsheet_data": 4,
+              "screen_demo": 12, "planning_board": 3,
+              "workspace_generic": 4}
 
 
 def visual_theme(candidate: Dict[str, Any]) -> str:

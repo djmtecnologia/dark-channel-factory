@@ -268,6 +268,7 @@ def apply_demo_assets(shots, demo_report, production_dir):
             "sha256": item.get("sha256"), "hash_basis": "bytes",
             "demo_provenance": item.get("provenance"),
             "demo_kind": item.get("demo_kind"),
+            "crop_top_ratio": item.get("crop_top_ratio"),
         }
         shot["demo_asset"] = out[int(shot.get("index") or 0)]
     return out

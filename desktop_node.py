@@ -1966,7 +1966,9 @@ def quality_gate_black_and_subtitle(video_path, duration_sec=None):
     if not lumas:
         return False, "quality gate: nenhuma amostra de frame legível"
     black = sum(1 for avg, peak in lumas if avg < 20 and peak < 48)
-    if black / len(lumas) > 0.25:
+    # Sem fade-to-black entre planos, preto amostrado e defeito:
+    # tolera no maximo 1 amostra (cena legitimamente escura).
+    if black > 1 or black / len(lumas) > 0.08:
         return False, (
             f"cenas pretas: {black}/{len(lumas)} amostras quase-pretas "
             f"(lumas={[(round(a), round(p)) for a, p in lumas]})"
@@ -2602,16 +2604,26 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         if i < len(scene_cues_map) and scene_cues_map[i]:
             visual_fx = _apply_visual_cue_fx(visual_fx, scene_cues_map[i], dur, is_image=is_image, w=w, h=h)
         
-        # Transição: fade mais lento no hook para maior impacto
-        fade_dur = 1.2 if is_hook_scene else 0.7
-        fade_in = "" if i == 0 else f"fade=t=in:st=0:d={fade_dur},"
-        trans_fx = f"{fade_in}fade=t=out:st={max(0, dur-fade_dur)}:d={fade_dur}"
+        # Corte seco entre planos: fade in/out por cena gerava
+        # frames pretos nas transicoes (QC 1/23 prova 26/12).
+        trans_fx = ""
         
         input_idx = 1 + i
         # Teto duro por cena: nenhum FX (cue/director) pode expandir o
         # segmento além de dur — expansão pós-trim gera preto infinito no
         # concat. trim+setpts antes do fade ancora fade-in/out em [0, dur].
-        filter_complex += f"[{input_idx}:v]{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS,{trans_fx},setsar=1,setpts=PTS-STARTPTS[v{i}];"
+        _trans = f",{trans_fx}" if trans_fx else ""
+        # Demo workflow: crop do topo remove banner/overlay de
+        # agente sem cortar modulos/output (ratio validado 0..0.25).
+        _crops = (job_data or {}).get("_scene_demo_crop") or []
+        _ratio = _crops[i] if i < len(_crops) else None
+        _demo_crop = ""
+        if not is_image and isinstance(_ratio, (int, float)) \
+                and not isinstance(_ratio, bool) \
+                and 0 < float(_ratio) <= 0.25:
+            _demo_crop = (f"crop=iw:ih*(1-{float(_ratio):.4f}):0:"
+                          f"ih*{float(_ratio):.4f},")
+        filter_complex += f"[{input_idx}:v]{_demo_crop}{visual_fx},{style_fx},fps=30,trim=duration={dur},setpts=PTS-STARTPTS{_trans},setsar=1,setpts=PTS-STARTPTS[v{i}];"
 
     
     concat_nodes = "".join([f"[v{i}]" for i in range(len(video_paths))])
@@ -3207,6 +3219,7 @@ def render_video(job_data):
         check_render_cancellation(job_data, stage="media_download")
 
         cenas = []
+        demo_crops = []
         clip_durations = []
         
         # Piloto de oportunidade aprovada: cenas já vêm com asset
@@ -3532,6 +3545,7 @@ def render_video(job_data):
                 continue
 
             cenas.append(p)
+            demo_crops.append(scene.get('demo_crop_top_ratio') if isinstance(scene, dict) else None)
             try:
                 ts = scene.get("timestamp", "0:00-0:10")
                 parts = ts.split("-")
@@ -3563,6 +3577,7 @@ def render_video(job_data):
                 quiz_frame = generate_quiz_frame(quiz_data, job_id, job_data)
                 if quiz_frame:
                     cenas.append(quiz_frame)
+                    demo_crops.append(None)
                     sfx_paths.append(fetch_sfx("ding") or None)
                     clip_durations.append(15) # 15 segundos para o quiz
             
@@ -3576,6 +3591,7 @@ def render_video(job_data):
                 }, scene_index=999)
                 if cta_affiliate_result and cta_affiliate_result[0]:
                     cenas.append(cta_affiliate_result[0])
+                    demo_crops.append(None)
                     sfx_paths.append(cta_affiliate_result[1])
                     clip_durations.append(12)
             
@@ -3589,6 +3605,7 @@ def render_video(job_data):
                 }, scene_index=1000)
                 if cta_result and cta_result[0]:
                     cenas.append(cta_result[0])
+                    demo_crops.append(None)
                     sfx_paths.append(cta_result[1])
                     clip_durations.append(10)
                     print("   ✅ Cenas finais injetadas com sucesso!")
@@ -3606,24 +3623,28 @@ def render_video(job_data):
         new_cenas = []
         new_durations = []
         new_sfx = []
+        new_demo_crops = []
         # Dinâmico: NUNCA fatiar (repetiria o mesmo asset se o TTS
         # alongar o áudio); plano único fica como está.
         MAX_DUR = float("inf") if job_data.get("dynamic_shots") else 4.5
-        for c, d, sfx in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths)))):
+        for c, d, sfx, dcrop in zip(cenas, clip_durations, sfx_paths + [None]*(max(0, len(cenas)-len(sfx_paths))), demo_crops + [None]*(max(0, len(cenas)-len(demo_crops)))):
             while d > MAX_DUR:
                 new_cenas.append(c)
                 new_durations.append(MAX_DUR)
                 new_sfx.append(sfx)
+                new_demo_crops.append(dcrop)
                 sfx = None  # Toca o sfx apenas na primeira parte do corte
                 d -= MAX_DUR
             if d > 0:
                 new_cenas.append(c)
                 new_durations.append(d)
                 new_sfx.append(sfx)
+                new_demo_crops.append(dcrop)
         
         cenas = new_cenas
         clip_durations = new_durations
         sfx_paths = new_sfx
+        demo_crops = new_demo_crops
 
         # 1. RENDERIZAÇÃO
         check_render_cancellation(job_data, stage="scene_processing")
@@ -3649,6 +3670,9 @@ def render_video(job_data):
         # Inject visual cues into job_data so assemble_production can read them
         # scene_visual_cues is aligned with cenas[] after pacing/dedup expansion
         job_data["_scene_visual_cues"] = scene_visual_cues
+        # Alinhado com cenas[] apos skip/injecoes/pacing, nao com
+        # scenes_list (crop na cena errada se algo for pulado).
+        job_data["_scene_demo_crop"] = demo_crops
 
         # Sprint 2.6 (Tarefa 3): Injeta direções cinematográficas por cena (apenas quando Director ativo)
         if director_plan.enabled:

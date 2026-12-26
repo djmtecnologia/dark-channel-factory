@@ -58,6 +58,28 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 DEMO_CONTRACT_VERSION = "demo_contract_v1"
+# Banner/overlay de agente no topo da gravacao (prova 26/12: barrinha
+# "Pipa" visivel): crop seguro padrao no workflow, configuravel no
+# manifesto via crop_top_ratio (0..0.25); fora disso fail-closed.
+DEMO_DEFAULT_CROP_TOP_RATIO = 0.08
+DEMO_MAX_CROP_TOP_RATIO = 0.25
+
+
+def demo_crop_top_ratio(asset):
+    """Ratio de crop do topo validado ou None se invalido."""
+    raw = (asset or {}).get("crop_top_ratio")
+    if raw is None:
+        return (DEMO_DEFAULT_CROP_TOP_RATIO
+                if _demo_kind(asset or {}) == "workflow" else 0.0)
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not 0.0 <= value <= DEMO_MAX_CROP_TOP_RATIO:
+        return None
+    return value
 
 ALLOWED_PROVENANCE = ("provided", "pipa_request")
 ACCEPTED_DEMO_KINDS = ("before_after", "workflow")
@@ -523,6 +545,8 @@ def _asset_rejection(asset: Any, scene_id: str, tool: str,
     if _generic_broll(asset, demo_kind):
         reasons.append("generic_broll_not_demo")
     reasons.extend(_evidence_reasons(asset, demo_kind))
+    if demo_crop_top_ratio(asset) is None:
+        reasons.append("invalid_crop_top_ratio")
     if _generic_terms_only(asset) and \
             "generic_broll_not_demo" not in reasons and \
             any(r.startswith("missing_") for r in reasons):
@@ -741,6 +765,7 @@ def validate_demo_assets(shots: Any, assets: Any,
                 "sha256": _text(_first(
                     winner, _SHA_KEYS)).casefold(),
                 "file_verified": True,
+                "crop_top_ratio": demo_crop_top_ratio(winner),
                 "size_bytes": winner_size,
                 "registered_scene_ids": asset_scene_ids(winner),
                 "reused_for_scene": _norm(scene_id) not in {
@@ -778,5 +803,6 @@ __all__ = [
     "DEMO_CONTRACT_VERSION", "ALLOWED_PROVENANCE",
     "ACCEPTED_DEMO_KINDS", "is_tool_scene", "asset_scene_ids",
     "asset_rejection_reasons", "demo_request_payload",
+    "demo_crop_top_ratio", "DEMO_DEFAULT_CROP_TOP_RATIO",
     "validate_demo_assets",
 ]

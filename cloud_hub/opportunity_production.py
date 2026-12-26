@@ -3573,7 +3573,7 @@ class OpportunityProduction:
                 str(x.get("beat")) for x in _fallbacks(selected)})
             extra_queries = {
                 "hook": ["credit card invoice laptop",
-                         "monthly bills calculator desk",
+                         "monthly subscription charges dashboard screen",
                          "software subscription cost screen"],
                 "way_1": ["software dashboard screen work",
                           "task planning software screen",
@@ -5715,7 +5715,10 @@ class OpportunityProduction:
                 "selected_asset": shot["selected_asset"],
                 "mix_role": shot.get("mix_role"),
                 "camera_motion": shot.get("camera_motion"),
-                "motion": shot.get("motion")})
+                "motion": shot.get("motion"),
+                "demo_crop_top_ratio": (
+                    (shot.get("selected_asset") or {}).get(
+                        "crop_top_ratio"))})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],
