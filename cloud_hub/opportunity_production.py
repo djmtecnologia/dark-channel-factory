@@ -2779,7 +2779,7 @@ class OpportunityProduction:
         if reasons:  # template quebrado é bug, não parcial silencioso
             raise OpportunityBlocked(
                 "template de roteiro inválido: " + "; ".join(reasons))
-        return script, {"source": "template_manual7",
+        return script, {"source": "template_bofu_tutorial",
                         "format": MANUAL_FORMAT,
                         "llm_calls_used": calls, "cached": False,
                         "llm_errors": errors}
@@ -3993,7 +3993,8 @@ class OpportunityProduction:
                             f"plano {index}: hook overlay e "
                             "symlink; recusado")
                     hook_path.write_bytes(render_hook_overlay(
-                        still, str(shot["on_screen_text"])))
+                        still, str(shot["on_screen_text"]),
+                        str(shot.get("on_screen_disclosure") or "")))
                     path = hook_path
                     sha = _sha256_file(path)
                     asset = {**asset, "asset_type": "image",
@@ -4075,7 +4076,8 @@ class OpportunityProduction:
                         raise OpportunityBlocked(
                             "hook Pipa e symlink; recusado")
                     _hook.write_bytes(render_hook_overlay(
-                        _still, str(m["on_screen_text"])))
+                        _still, str(m["on_screen_text"]),
+                        str(m.get("on_screen_disclosure") or "")))
                     _path, _sha = _hook, _sha256_file(_hook)
                     m["hook_overlay_burned"] = True
                 else:
@@ -4141,7 +4143,8 @@ class OpportunityProduction:
                             raise OpportunityBlocked(
                                 "hook Pipa e symlink; recusado")
                         _hook.write_bytes(render_hook_overlay(
-                            _still, str(m["on_screen_text"])))
+                            _still, str(m["on_screen_text"]),
+                            str(m.get("on_screen_disclosure") or "")))
                         _path, _sha = _hook, _sha256_file(_hook)
                         m["hook_overlay_burned"] = True
             m["local_asset_path"] = str(_path)

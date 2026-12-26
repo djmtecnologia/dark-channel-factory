@@ -304,26 +304,47 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
                  language: str, now: datetime,
                  shown: bool = False) -> Dict[str, Any]:
     if isinstance(bofu_plan, dict) and bofu_plan.get("products"):
-        return bofu_checklist(bofu_plan, now=now)
+        report = bofu_checklist(bofu_plan, now=now)
+        report["cost_status"] = (
+            "evidenced" if report.get("checks", {}).get(
+                "cost_source_and_date") else "pending_evidence")
+        return report
     product = derive_demo_tool(affiliate) or None
     if not product:
         return {"ok": False, "status": "affiliate_pending",
                 "errors": ["sem ferramenta/afiliado configurado"],
                 "publishes": False}
+    criteria = ["setup", "workflow_result", "limits", "cost"]
+    cost = (affiliate or {}).get("cost_evidence") or {}
+    disclosures = {
+        "en": "Affiliate disclosure: link in description; AI-assisted production.",
+        "es": "Aviso de afiliados: enlaces de afiliado en la descripción; producción asistida por IA.",
+        "fr": "Transparence affiliation : liens d'affiliation en description ; production assistée par IA.",
+        "de": "Affiliate-Offenlegung: Link in der Beschreibung; KI-unterstützte Produktion."}
     plan = {
-        "language": language,
+        "format": "review", "region": language,
+        "criteria": criteria,
         "products": [{
-            "name": product, "shown": bool(shown),
-            "criteria": {}, "verdict": None,
-            "affiliate_url": (affiliate or {}).get("url"),
+            "name": product, "key": product, "shown": bool(shown),
+            "criteria": {c: "pending_evidence"
+                         for c in criteria},
+            "worth_if": "the task repeats weekly and demo output is usable",
+            "skip_if": "the task is rare, unstable, or needs no automation",
+            "cost_evidence": cost,
         }],
-        "disclosure": (affiliate or {}).get("disclosure"),
+        "affiliate": {"product_key": product,
+                      "url": (affiliate or {}).get("url")},
+        "disclosure": disclosures.get(language, disclosures["en"]),
+        "disclosure_surfaces": ["on_screen", "description",
+                                "pinned_comment"],
         "qr_label": _QR_LABELS.get(language, _QR_LABELS["en"]),
         "qr_window": "cta",
+        "beats": [{"beat": "cta", "qr_on_screen": True}],
     }
     report = bofu_checklist(plan, now=now)
-    report["note"] = ("checklist do afiliado único; critérios/"
-                      "veredito/custo só com evidência declarada")
+    report["note"] = ("BoFu uma ferramenta; custo pending "
+                      "sem valor+fonte+data reais")
+    report["cost_status"] = ("evidenced" if report.get("checks", {}).get("cost_source_and_date") else "pending_evidence")
     return report
 
 
@@ -382,9 +403,12 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
     hook = None
     hook_error = None
     contradiction = _clean(brief.get("hook_contradiction")) or \
-        _clean(brief.get("pain"))
+        _clean(brief.get("pain")) or \
+        "Paying monthly and still finishing nothing"
     result = _clean(brief.get("hook_result")) or _clean(
-        brief.get("promise"))
+        brief.get("promise")) or \
+        (f"Watch {tool} run one workflow end to end"
+         if tool else "")
     if duration >= 30 and contradiction and result:
         try:
             hook = hook_plan(contradiction, result,
@@ -428,6 +452,7 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
         "hook_valid": (validate_hook_plan(hook) if hook else
                        {"ok": False, "errors": [hook_error]}),
         "rhythm": rhythm,
+        "pattern_interrupts": (rhythm or {}).get("pattern_interrupts_seconds", []),
         "rhythm_valid": (validate_rhythm_plan(rhythm) if rhythm else
                          {"ok": False, "errors": [rhythm_error]}),
         "demo": demo,
