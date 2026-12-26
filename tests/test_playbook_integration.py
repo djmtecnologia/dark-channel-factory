@@ -217,7 +217,8 @@ def test_register_demo_assets_hash_and_manifest(tmp_path):
     (demos / "make.mp4").write_bytes(b"real")
     (tmp_path / "demo-request.json").write_text(json.dumps(
         {"requests": [{"scene_id": "way_4_demo_2"}]}))
-    result = mod.register(Path(tmp_path), "Make")
+    result = mod.register(Path(tmp_path), "Make", rights_declared=True,
+                          sanitized=True, steps=["trigger", "review"])
     asset = result["assets"][0]
     assert asset["scene_id"] == "way_4_demo_2"
     assert asset["sha256"] == hashlib.sha256(b"real").hexdigest()
@@ -228,11 +229,15 @@ def test_register_demo_assets_hash_and_manifest(tmp_path):
 
 def test_proof_slice_ends_sentence_and_overlay_safe():
     from cloud_hub.manual_dynamic import (
-        OVERLAY_BAND, build_manual_script, proof_slice)
+        OVERLAY_BAND, build_manual_script, proof_slice,
+        validate_manual_script)
     script = build_manual_script(
         title="Make review", brief={}, affiliate_configured=True,
         affiliate_product="Make")
     assert script["format"] == "bofu_tutorial_v1"
+    assert validate_manual_script(
+        script, affiliate_configured=True,
+        affiliate_product="Make") == []
     hook = script["scenes"][0]["narration"]
     assert "disclosure" not in hook.lower()
     assert len(hook.split()) / 3.15 <= 12
@@ -241,4 +246,27 @@ def test_proof_slice_ends_sentence_and_overlay_safe():
     assert proof["proof_ends_sentence_complete"] is True
     assert proof["scenes"][-1]["narration"].rstrip().endswith((".", "!", "?"))
     assert shots[0]["duration_seconds"] <= 60
-    assert OVERLAY_BAND[3] < 400  # terco superior, longe da legenda
+    assert 180 <= OVERLAY_BAND[1] and OVERLAY_BAND[3] < 400  # visivel no zoom, longe da legenda
+
+
+def test_register_demo_review_no_invented_rights_or_steps(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "register_demo_assets2",
+        Path(__file__).parents[1] / "scripts" / "register_demo_assets.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    demos = tmp_path / "demos"; demos.mkdir()
+    (demos / "make.mp4").write_bytes(b"real")
+    for kwargs in ({}, {"rights_declared": True, "sanitized": True}):
+        try:
+            mod.register(Path(tmp_path), "Make", **kwargs)
+            raise AssertionError("deveria recusar sem declaracao/passos")
+        except ValueError:
+            pass
+    (demos / "make.mp4").write_bytes(b"")
+    try:
+        mod.register(Path(tmp_path), "Make", rights_declared=True,
+                     sanitized=True, steps=["a", "b"])
+        raise AssertionError("arquivo vazio deveria recusar")
+    except ValueError:
+        pass

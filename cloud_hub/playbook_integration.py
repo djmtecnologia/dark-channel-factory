@@ -304,7 +304,11 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
                  language: str, now: datetime,
                  shown: bool = False) -> Dict[str, Any]:
     if isinstance(bofu_plan, dict) and bofu_plan.get("products"):
-        return bofu_checklist(bofu_plan, now=now)
+        report = bofu_checklist(bofu_plan, now=now)
+        report["cost_status"] = (
+            "evidenced" if report.get("checks", {}).get(
+                "cost_source_and_date") else "pending_evidence")
+        return report
     product = derive_demo_tool(affiliate) or None
     if not product:
         return {"ok": False, "status": "affiliate_pending",
@@ -322,7 +326,7 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
         "criteria": criteria,
         "products": [{
             "name": product, "key": product, "shown": bool(shown),
-            "criteria": {c: "demonstrated_or_pending_evidence"
+            "criteria": {c: "pending_evidence"
                          for c in criteria},
             "worth_if": "the task repeats weekly and demo output is usable",
             "skip_if": "the task is rare, unstable, or needs no automation",

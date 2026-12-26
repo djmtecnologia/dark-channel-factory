@@ -54,7 +54,7 @@ GRAPHIC_MAX_RATIO = 0.25
 # Lower-third discreto dentro da area visivel do Ken Burns
 # (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
 # legenda (y>=820): faixa no topo saia do quadro no zoom.
-OVERLAY_BAND = (480, 96, 1440, 232)  # terco superior, longe da legenda
+OVERLAY_BAND = (480, 200, 1440, 336)  # terco superior dentro da area visivel do zoom (y>=180), longe da legenda
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -379,10 +379,10 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     # disclosure curto; Way 1 comeca ~20-25s.
     product = _clean_product(affiliate_product) if affiliate_configured else "one workflow"
     hook = (
-        f"This is the finished result, not another subscription. "
-        f"Watch {product} run one repeated task end to end, then "
-        "judge the cost, the limits, and whether it deserves a "
-        "place in your stack. No hype: input, steps, output.")
+        "One repeated task, end to end, not another subscription. "
+        f"Watch {product} run it step by step, then judge the "
+        "cost, the limits, and whether it deserves a place in "
+        "your stack. No hype: input, steps, output.")
     scenes.append({"index": 1, "section": "hook", "way_number": None,
                    "narration": hook,
                    "on_screen_text": "REAL WORKFLOW - REAL COST",
@@ -396,7 +396,7 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                     _clean_product(affiliate_product)
                     if affiliate_configured else None),
                 qr_available=qr_available),
-            "on_screen_text": f"WAY {i}/7"})
+            "on_screen_text": f"STEP {i}/7"})
     checklist_text = ". ".join(
         f"Check {n}: {item}" for n, item in enumerate(CHECKLIST, 1))
     scenes.append({
@@ -453,8 +453,8 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
             "that comparison is the whole point of this channel, "
             "and it is what separates a manual from another "
             "opinion video. "
-            "Which of "
-            "the seven ways will you run first, and what is your "
+            "Which step "
+            "will you run first, and what is your "
             "cost per finished result? Tell me in the comments. "
             f"Next video on this channel: {next_topic}. Subscribe "
             "so it finds you before your next renewal date does, "
@@ -505,7 +505,7 @@ def validate_manual_script(script: Any, *,
         narration = str(scene.get("narration") or "")
         total += _words(narration)
         full.append(narration)
-        if _words(narration) < 40:
+        if scene.get("section") != "hook" and _words(narration) < 40:
             reasons.append(f"{scene.get('section')}: narração curta")
         if "http://" in narration or "https://" in narration \
                 or "<" in narration:
@@ -635,7 +635,7 @@ def validate_manual_script(script: Any, *,
                 reasons.append("promessa garantida de renda/resultado")
                 break
     estimated = total / WORDS_PER_SECOND
-    if estimated < 420.0:
+    if estimated < 540.0:
         reasons.append(
             f"roteiro manual curto: {total} palavras ≈ "
             f"{estimated:.0f}s estimados, abaixo de 540s")
@@ -1469,6 +1469,9 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                                    if section == "hook"
                                    else scene.get(
                                        "on_screen_text")),
+                "on_screen_disclosure": (
+                    scene.get("on_screen_disclosure")
+                    if section == "hook" and n < 3 else None),
                 "motion": ("zoom_in" if section == "hook" and n < 3
                            else "cut"),
                 "kind": "graphic" if graphic else "licensed",
@@ -2479,7 +2482,8 @@ def render_graphic_overlay(base_image, text: str,
     return buffer.getvalue()
 
 
-def render_hook_overlay(base_image, text: str) -> bytes:
+def render_hook_overlay(base_image, text: str,
+                        subtitle: str = "") -> bytes:
     """Texto gigante do hook queimado sobre still da cena.
 
     Pos-#43: on_screen_text so ia nos metadados e o render nao
@@ -2531,9 +2535,19 @@ def render_hook_overlay(base_image, text: str) -> bytes:
         size -= 2
     f = font(size)
     x = (1920 - draw.textlength(value, font=f)) / 2
-    draw.text((x, (band[1] + band[3]) / 2), value,
-              fill=(255, 255, 255, 255), font=f, anchor="lm",
+    draw.text((x, (band[1] + band[3]) / 2 - (22 if subtitle else 0)),
+              value, fill=(255, 255, 255, 255), font=f, anchor="lm",
               stroke_width=5, stroke_fill=(0, 0, 0, 255))
+    if subtitle:
+        sub = str(subtitle)[:64].upper()
+        ssize = 30
+        while ssize > 16 and draw.textlength(
+                sub, font=font(ssize)) > max_w:
+            ssize -= 2
+        draw.text((960, band[3] - 34), sub,
+                  fill=(245, 197, 66, 255), font=font(ssize),
+                  anchor="mm", stroke_width=2,
+                  stroke_fill=(0, 0, 0, 255))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()
@@ -2550,7 +2564,8 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
         if remaining <= 0:
             break
         narration = str(scene.get("narration") or "")
-        sentences = re.findall(r"[^.!?]+[.!?]", narration)
+        sentences = re.findall(r"[^.!?]+[.!?]", narration) or \
+            ([narration.strip()] if narration.strip() else [])
         chosen = []
         for sentence in sentences:
             words = sentence.split()
@@ -2567,7 +2582,7 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
     proof_script = {**script, "scenes": scenes,
                     "proof_seconds": proof_seconds,
                     "proof_actual_seconds": round(actual_seconds, 2),
-                    "proof_ends_sentence_complete": True}
+                    "proof_ends_sentence_complete": bool(scenes)}
     proof_shots, cursor = [], 0.0
     for shot in shots:
         if cursor >= actual_seconds:
