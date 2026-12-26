@@ -1021,6 +1021,72 @@ def candidate_relevance(candidate: Dict[str, Any],
     return score
 
 
+def evidence_relevance(candidate, shot, evidence):
+    """Relevancia da evidencia visual aprovada p/ plano compativel.
+
+    Metadado fraco nao derruba candidato que o llava viu e aprovou
+    com descricao/correspondencia compativel com query/intencao da
+    batida. Sem compatibilidade textual, nao cria relevancia.
+    """
+    if not isinstance(evidence, dict):
+        return None
+    # Bloqueado por metadado (subscribe/codigo/logo) nunca volta
+    # pela evidencia: max(meta=-100, ev) ressuscitaria o veto.
+    if blocked_candidate_reason(candidate):
+        return None
+    if str(evidence.get("candidate_id") or "") != (
+            f"{candidate.get('source')}:"
+            f"{candidate.get('source_asset_id')}"):
+        return None
+    if str(evidence.get("beat") or "") != str(shot.get("beat") or ""):
+        return None
+    if not valid_vetting_evidence(evidence):
+        return None
+    if vetting_description_blocked(evidence.get("description"),
+                                   evidence.get("correspondence")):
+        return None
+    score = float(evidence.get("relevance_score"))
+    if score < 50:
+        return None
+    seen = _tokens(evidence.get("description")) | _tokens(
+        evidence.get("correspondence"))
+    direct = (_tokens(shot.get("query")) | _tokens(
+        shot.get("narration_excerpt"))) - _STOP - _GENERIC_TOKENS
+    intent = _tokens(beat_visual_intent(
+        str(shot.get("beat") or ""))) - _STOP - _GENERIC_TOKENS
+    # Um token fraco solto ("monthly") nao cria relevancia:
+    # exige 2 diretos, ou 1 direto + 2 da intencao, ou 3 da
+    # intencao. Descricao compativel de verdade casa varios.
+    _d, _i = len(seen & direct), len(seen & intent)
+    if not (_d >= 2 or (_d >= 1 and _i >= 2) or _i >= 3):
+        return None
+    return MIN_RELEVANCE_SCORE + score / 100.0
+
+
+def rescue_deficit(needed, preapproved, approved, fallback_by_beat):
+    """Deficit de resgate: planos em fallback contam mesmo se a
+    contagem de aprovados ja cobre a batida (aprovado pode nao
+    servir a query do plano que faltou)."""
+    def _n(v):
+        try:
+            return max(0, int(v)) if not isinstance(v, bool) else 0
+        except (TypeError, ValueError):
+            return 0
+    out = {}
+    for beat, need in (needed or {}).items():
+        _ap = (approved or {}).get(beat)
+        count_deficit = max(0, _n(need)
+                            - _n((preapproved or {}).get(beat))
+                            - (len(_ap) if isinstance(
+                                _ap, (set, list, tuple)) else 0))
+        out[beat] = max(count_deficit,
+                        _n((fallback_by_beat or {}).get(beat)))
+    for beat, fb in (fallback_by_beat or {}).items():
+        if beat not in out and _n(fb) > 0:
+            out[beat] = _n(fb)
+    return out
+
+
 _GRAYSCALE_PHRASES = ("grayscale", "greyscale", "black and white",
                       "black white", "monochrome", "monochromatic")
 
@@ -1578,7 +1644,8 @@ def select_shot_candidates(
         *, vetted_ids: Optional[set] = None,
         excluded_ids: Optional[Any] = None,
         photo_cap_override: Optional[int] = None,
-        preapproved_shots: Optional[Dict[int, Dict[str, Any]]] = None
+        preapproved_shots: Optional[Dict[int, Dict[str, Any]]] = None,
+        vetting_evidence: Optional[Sequence[Dict[str, Any]]] = None
         ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Escolhe asset único por plano: vídeo primeiro, foto com teto.
 
@@ -1597,6 +1664,31 @@ def select_shot_candidates(
         photo_cap = max(0, min(photo_cap,
                                int(photo_cap_override)))
     photos = 0
+    evidence_by_key = {}
+    for _ev in vetting_evidence or []:
+        if isinstance(_ev, dict) and _ev.get("candidate_id"):
+            _k = (str(_ev.get("beat") or ""),
+                  str(_ev["candidate_id"]))
+            # Duplicado conflitante: fail-closed, nao last-wins.
+            if _k in evidence_by_key and \
+                    evidence_by_key[_k] is not None and \
+                    evidence_by_key[_k] != _ev:
+                evidence_by_key[_k] = None
+            elif _k not in evidence_by_key:
+                evidence_by_key[_k] = _ev
+
+    def _effective(candidate, shot):
+        meta = candidate_relevance(candidate, shot)
+        key = (str(shot.get("beat") or ""),
+               f"{candidate.get('source')}:"
+               f"{candidate.get('source_asset_id')}")
+        ev = evidence_relevance(candidate, shot,
+                                evidence_by_key.get(key))
+        return max(meta, ev) if ev is not None else meta
+
+    def _rank(candidate, shot):
+        return _effective(candidate, shot) - \
+            grayscale_penalty(candidate) - closeup_penalty(candidate)
     missing: List[str] = []
     selected: List[Dict[str, Any]] = []
     for shot in shots:
@@ -1626,7 +1718,7 @@ def select_shot_candidates(
         # Relevância à narração primeiro (genérico perde), depois
         # vídeo antes de foto e maior resolução.
         pool.sort(key=lambda c: (
-            -candidate_rank_score(c, shot),
+            -_rank(c, shot),
             0 if c.get("asset_type") == "video" else 1,
             -int(c.get("width") or 0)))
         shot["blocklist_vetoes"] = sum(
@@ -1634,7 +1726,7 @@ def select_shot_candidates(
         chosen = None
         chosen_theme = None
         best_relevance = max(
-            (candidate_relevance(c, shot) for c in pool),
+            (_effective(c, shot) for c in pool),
             default=None)
         # Dedup tematico forte (P0.20): teto por categoria visual
         # (caderno <=3 no video) e sem repetir tema em planos
@@ -1644,7 +1736,7 @@ def select_shot_candidates(
          for candidate in pool:
             if chosen is not None:
                 break
-            if candidate_relevance(candidate, shot) < \
+            if _effective(candidate, shot) < \
                     MIN_RELEVANCE_SCORE:
                 continue
             _theme = visual_theme(candidate)
@@ -1707,6 +1799,18 @@ def select_shot_candidates(
             shot["kind"] = "graphic"
             shot["relevance_fallback_graphic"] = True
             shot["relevance_score"] = best_relevance
+            shot["metadata_relevance_score"] = max(
+                (candidate_relevance(c, shot) for c in pool),
+                default=None)
+            _evs = [evidence_relevance(
+                c, shot, evidence_by_key.get((
+                    str(shot.get("beat") or ""),
+                    f"{c.get('source')}:"
+                    f"{c.get('source_asset_id')}")))
+                for c in pool]
+            _evs = [e for e in _evs if e is not None]
+            shot["evidence_relevance_score"] = (
+                max(_evs) if _evs else None)
             shot["fallback_reason"] = (
                 "sem candidato licenciado com relevância >= "
                 f"{MIN_RELEVANCE_SCORE:.0f} p/ a narração; "
@@ -1716,8 +1820,15 @@ def select_shot_candidates(
                 f"plano {shot.get('index')} ({shot.get('beat')}): "
                 "sem candidato licenciado único aprovado")
         else:
-            shot["relevance_score"] = candidate_relevance(
+            shot["relevance_score"] = _effective(chosen, shot)
+            shot["metadata_relevance_score"] = candidate_relevance(
                 chosen, shot)
+            _ev = evidence_relevance(
+                chosen, shot, evidence_by_key.get((
+                    str(shot.get("beat") or ""),
+                    f"{chosen.get('source')}:"
+                    f"{chosen.get('source_asset_id')}")))
+            shot["evidence_relevance_score"] = _ev
             if chosen_theme:
                 theme_counts[chosen_theme] = \
                     theme_counts.get(chosen_theme, 0) + 1
