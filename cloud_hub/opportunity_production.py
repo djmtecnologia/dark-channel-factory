@@ -2779,7 +2779,7 @@ class OpportunityProduction:
         if reasons:  # template quebrado é bug, não parcial silencioso
             raise OpportunityBlocked(
                 "template de roteiro inválido: " + "; ".join(reasons))
-        return script, {"source": "template_manual7",
+        return script, {"source": "template_bofu_tutorial",
                         "format": MANUAL_FORMAT,
                         "llm_calls_used": calls, "cached": False,
                         "llm_errors": errors}

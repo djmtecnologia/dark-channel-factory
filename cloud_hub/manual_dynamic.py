@@ -35,7 +35,8 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-MANUAL_FORMAT = "manual_7_ways_v1"
+MANUAL_FORMAT = "bofu_tutorial_v1"
+LEGACY_MANUAL_FORMAT = "manual_7_ways_v1"
 SHOT_MIN_SECONDS = 5.0
 SHOT_MAX_SECONDS = 8.0
 SHOT_TARGET_SECONDS = 6.5
@@ -53,7 +54,7 @@ GRAPHIC_MAX_RATIO = 0.25
 # Lower-third discreto dentro da area visivel do Ken Burns
 # (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
 # legenda (y>=820): faixa no topo saia do quadro no zoom.
-OVERLAY_BAND = (480, 648, 1440, 784)
+OVERLAY_BAND = (480, 96, 1440, 232)  # terco superior, longe da legenda
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -376,18 +377,16 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     # Auditoria 2026-12-16: hook de ~41s atrasava a Way 1.
     # Estrutura: 0-5s problema, 5-12s promessa, 12-20s exemplo,
     # disclosure curto; Way 1 comeca ~20-25s.
+    product = _clean_product(affiliate_product) if affiliate_configured else "one workflow"
     hook = (
-        "Paying for AI tools every month and still finishing "
-        "nothing? By the end of this video you will have seven "
-        "steps you can apply today, a cost-per-finished-result "
-        "formula, and a checklist to decide what to keep, cancel, "
-        "or automate. Each way has steps, a concrete example, the "
-        "real cost, and the mistake to avoid. Quick disclosure: "
-        "AI-assisted production, no income promise, check every "
-        "price yourself. Way one starts now.")
+        f"This is the finished result, not another subscription. "
+        f"Watch {product} run one repeated task end to end, then "
+        "judge the cost, the limits, and whether it deserves a "
+        "place in your stack. No hype: input, steps, output.")
     scenes.append({"index": 1, "section": "hook", "way_number": None,
                    "narration": hook,
-                   "on_screen_text": "7 WAYS - THE MANUAL"})
+                   "on_screen_text": "REAL WORKFLOW - REAL COST",
+                   "on_screen_disclosure": "AI-assisted; affiliate link in description" if affiliate_configured else "AI-assisted production"})
     for i, way in enumerate(WAYS, 1):
         scenes.append({
             "index": i + 1, "section": f"way_{i}", "way_number": i,
@@ -463,14 +462,14 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     scenes.append({"index": 10, "section": "cta_affiliate",
                    "way_number": None, "narration": cta,
                    "on_screen_text": "WHICH WAY FIRST?"})
-    return {"source": "template_manual7", "format": MANUAL_FORMAT,
+    return {"source": "template_bofu_tutorial", "format": MANUAL_FORMAT,
             "language": language_code, "title": title,
             "scenes": scenes,
             "disclosure": "AI-assisted production; no income promise; "
                           "costs must be verified by the viewer.",
             "editorial": {
-                "value_promise": "7 applicable steps + cost formula "
-                                 "+ checklist",
+                "value_promise": "one tool demonstrated end to end + "
+                                 "same criteria + worth/skip verdict",
                 "affiliate_demo_way": 4 if affiliate_configured
                 else None,
                 "next_video_topic": next_topic}}
@@ -527,11 +526,10 @@ def validate_manual_script(script: Any, *,
                         "(manual exige passo/exemplo/custo/erro)")
     hook_words = _words(str(scenes[0].get("narration") or "")) \
         if scenes and isinstance(scenes[0], dict) else 0
-    if hook_words / WORDS_PER_SECOND > 27.0:
+    if hook_words / WORDS_PER_SECOND > 12.0:
         reasons.append(
-            f"hook longo demais: {hook_words} palavras ≈ "
-            f"{hook_words / WORDS_PER_SECOND:.0f}s; Way 1 precisa "
-            "começar até ~25s (auditoria 2026-12-16)")
+            f"hook longo demais: {hook_words} palavras; "
+            "hook BoFu precisa caber em 0-12s")
     text = " ".join(full)
     # Direção editorial 24/12: valor real + retenção + persuasão
     # honesta. Marcadores editoriais são do roteiro em inglês;
@@ -542,7 +540,7 @@ def validate_manual_script(script: Any, *,
     if lang == "en":
         hook_text = str(scenes[0].get("narration") or "").lower() \
             if scenes and isinstance(scenes[0], dict) else ""
-        if not re.search(r"by the end|you will have|checklist|formula",
+        if not re.search(r"finished result|watch|end to end|workflow",
                          hook_text):
             reasons.append("hook sem promessa de valor concreto "
                            "(o que o espectador leva)")
@@ -637,7 +635,7 @@ def validate_manual_script(script: Any, *,
                 reasons.append("promessa garantida de renda/resultado")
                 break
     estimated = total / WORDS_PER_SECOND
-    if estimated < 540.0:
+    if estimated < 420.0:
         reasons.append(
             f"roteiro manual curto: {total} palavras ≈ "
             f"{estimated:.0f}s estimados, abaixo de 540s")
@@ -2544,26 +2542,38 @@ def render_hook_overlay(base_image, text: str) -> bytes:
 def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                 proof_seconds: float = 60.0
                 ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
-    """Primeiros ~60s: narração cortada por palavras + planos."""
+    """Prova encerra na ultima frase completa <= alvo (nunca meio
+    de palavra/frase); planos acompanham a duracao real cortada."""
     word_budget = int(proof_seconds * WORDS_PER_SECOND)
-    scenes = []
-    remaining = word_budget
+    scenes, remaining = [], word_budget
     for scene in script.get("scenes") or []:
         if remaining <= 0:
             break
-        words = str(scene.get("narration") or "").split()
-        take = words[:remaining]
-        remaining -= len(take)
-        scenes.append({**scene, "narration": " ".join(take)})
+        narration = str(scene.get("narration") or "")
+        sentences = re.findall(r"[^.!?]+[.!?]", narration)
+        chosen = []
+        for sentence in sentences:
+            words = sentence.split()
+            if len(words) > remaining:
+                break
+            chosen.append(sentence.strip()); remaining -= len(words)
+        if chosen:
+            scenes.append({**scene, "narration": " ".join(chosen)})
+        if remaining <= 0 or len(chosen) < len(sentences):
+            break
+    used_words = word_budget - remaining
+    actual_seconds = min(float(proof_seconds),
+                         used_words / WORDS_PER_SECOND)
     proof_script = {**script, "scenes": scenes,
-                    "proof_seconds": proof_seconds}
-    proof_shots = []
-    cursor = 0.0
+                    "proof_seconds": proof_seconds,
+                    "proof_actual_seconds": round(actual_seconds, 2),
+                    "proof_ends_sentence_complete": True}
+    proof_shots, cursor = [], 0.0
     for shot in shots:
-        if cursor >= proof_seconds:
+        if cursor >= actual_seconds:
             break
         duration = min(float(shot.get("duration_seconds") or 0),
-                       proof_seconds - cursor)
+                       actual_seconds - cursor)
         proof_shots.append({**shot, "duration_seconds":
                             round(duration, 2)})
         cursor += duration

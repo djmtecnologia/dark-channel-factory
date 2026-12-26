@@ -98,8 +98,7 @@ def test_real_brief_long_angle_does_not_crash(tmp_path):
         shots=SHOTS, production_dir=Path(tmp_path),
         proof_seconds=15, now=NOW)
     assert report["title_options"] == []  # rival == ferramenta
-    assert report["hook"] is None
-    assert report["hook_valid"]["ok"] is False
+    assert report["hook_valid"]["ok"] is True  # hook BoFu gerado
     assert report["demo"]["ok"] is False
 
 
@@ -192,3 +191,54 @@ def test_demo_tool_review_no_invention_from_name_placeholder_url():
                 "x SEU_LINK y", "https://www.make.com/register",
                 "www.make.com"):
         assert derive_demo_tool({"product_name": bad}) == "", bad
+
+
+def test_bofu_hook_valid_cost_pending_not_invented(tmp_path):
+    report = _report(tmp_path)
+    assert report["hook_valid"]["ok"] is True
+    checks = report["bofu_checklist"]["checks"]
+    assert checks["format_valid"] is True
+    assert checks["same_criteria"] is True
+    assert checks["worth_and_skip"] is True
+    assert checks["localized_disclosure"] is True
+    assert checks["cost_source_and_date"] is False
+    assert report["bofu_checklist"]["cost_status"] == "pending_evidence"
+    assert report["bofu_checklist"]["ok"] is False
+    assert report["pattern_interrupts"]
+
+
+def test_register_demo_assets_hash_and_manifest(tmp_path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "register_demo_assets",
+        Path(__file__).parents[1] / "scripts" / "register_demo_assets.py")
+    mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+    demos = tmp_path / "demos"; demos.mkdir()
+    (demos / "make.mp4").write_bytes(b"real")
+    (tmp_path / "demo-request.json").write_text(json.dumps(
+        {"requests": [{"scene_id": "way_4_demo_2"}]}))
+    result = mod.register(Path(tmp_path), "Make")
+    asset = result["assets"][0]
+    assert asset["scene_id"] == "way_4_demo_2"
+    assert asset["sha256"] == hashlib.sha256(b"real").hexdigest()
+    assert asset["rights_declared"] is True
+    assert asset["provenance"] == "provided"
+    assert (tmp_path / "demo-assets.json").is_file()
+
+
+def test_proof_slice_ends_sentence_and_overlay_safe():
+    from cloud_hub.manual_dynamic import (
+        OVERLAY_BAND, build_manual_script, proof_slice)
+    script = build_manual_script(
+        title="Make review", brief={}, affiliate_configured=True,
+        affiliate_product="Make")
+    assert script["format"] == "bofu_tutorial_v1"
+    hook = script["scenes"][0]["narration"]
+    assert "disclosure" not in hook.lower()
+    assert len(hook.split()) / 3.15 <= 12
+    proof, shots = proof_slice(
+        script, [{"index": 1, "duration_seconds": 90}], 60)
+    assert proof["proof_ends_sentence_complete"] is True
+    assert proof["scenes"][-1]["narration"].rstrip().endswith((".", "!", "?"))
+    assert shots[0]["duration_seconds"] <= 60
+    assert OVERLAY_BAND[3] < 400  # terco superior, longe da legenda
