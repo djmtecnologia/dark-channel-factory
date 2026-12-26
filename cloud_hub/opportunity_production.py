@@ -95,7 +95,8 @@ from cloud_hub.pipa_media import (
     plan_scene_mix, write_music_request, write_scene_requests)
 from cloud_hub.bofu_engine import build_bofu_plan, load_affiliates_config
 from cloud_hub.playbook_integration import (
-    apply_demo_assets, playbook_report, queue_order)
+    apply_demo_assets, derive_demo_tool, playbook_report,
+    queue_order)
 from cloud_hub.opportunity_engine import (
     PREVIEW_ALLOWED_HOSTS, STATUS_APPROVED, THEME_LABELS, OpportunityBlocked,
     OpportunityConfig, _clean, _guarantee_reason, _loads, affiliate_fit_for,
@@ -2508,7 +2509,9 @@ class OpportunityProduction:
                 shots=[{"index": 1, "section": "way_4",
                         "way_number": 4,
                         "duration_seconds": 6.5}]
-                if affiliate.get("product") else [],
+                if derive_demo_tool(
+                    affiliate, opp, opp.get("brief") or {},
+                    self._bofu_plan(profile)) else [],
                 production_dir=production_dir,
                 proof_seconds=proof_seconds,
                 bofu_plan=self._bofu_plan(profile),

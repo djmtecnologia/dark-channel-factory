@@ -39,6 +39,64 @@ _QR_LABELS = {"en": "TOOL IN DESCRIPTION",
               "de": "TOOL IN DER BESCHREIBUNG"}
 
 
+_TOOL_FIELDS = ("product_name", "product", "tool", "tool_name",
+                "affiliate_product")
+# "name" so vale dentro de afiliado/produto BoFu: no topo da
+# oportunidade/brief e titulo/nome generico, nao ferramenta.
+_TOOL_NAME_FIELDS = _TOOL_FIELDS + ("name",)
+_TOOL_PLACEHOLDERS = {"", "null", "none", "pending", "todo", "tbd",
+                      "placeholder", "affiliate_pending",
+                      "not_configured", "(não configurada)",
+                      "(nao configurada)", "your_link", "seu_link",
+                      "link_aqui", "link aqui"}
+
+
+def _clean_tool(value):
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split()).strip()
+    upper = text.upper()
+    if text.casefold() in _TOOL_PLACEHOLDERS or \
+            "SEU_LINK" in upper or "YOUR_LINK" in upper or \
+            upper.startswith(("HTTP://", "HTTPS://", "WWW.")):
+        return ""
+    return text
+
+
+def derive_demo_tool(affiliate=None, opp=None, brief=None,
+                     bofu_plan=None):
+    """Ferramenta da demo a partir da config real, sem inventar.
+
+    O pipeline usa ``product_name`` (``_affiliate``/config de
+    afiliados), enquanto JSON manual usa ``product``; aceitar os
+    dois e os campos equivalentes da oportunidade/brief/BoFu.
+    Sem nenhuma fonte declarada, retorna "" (request tool null).
+    """
+    for source, fields in ((affiliate, _TOOL_NAME_FIELDS),
+                           (opp, _TOOL_FIELDS),
+                           (brief, _TOOL_FIELDS)):
+        if isinstance(source, dict):
+            for field in fields:
+                tool = _clean_tool(source.get(field))
+                if tool:
+                    return tool
+            nested = source.get("affiliate")
+            if isinstance(nested, dict):
+                for field in _TOOL_NAME_FIELDS:
+                    tool = _clean_tool(nested.get(field))
+                    if tool:
+                        return tool
+    if isinstance(bofu_plan, dict):
+        for product in bofu_plan.get("products") or []:
+            if isinstance(product, dict) and \
+                    product.get("shown") is True:
+                for field in _TOOL_NAME_FIELDS:
+                    tool = _clean_tool(product.get(field))
+                    if tool:
+                        return tool
+    return ""
+
+
 def channel_key(profile_key: str = "", language: str = "",
                 handle: str = "") -> str:
     text = f"{profile_key} {handle}".lower()
@@ -247,7 +305,7 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
                  shown: bool = False) -> Dict[str, Any]:
     if isinstance(bofu_plan, dict) and bofu_plan.get("products"):
         return bofu_checklist(bofu_plan, now=now)
-    product = (affiliate or {}).get("product")
+    product = derive_demo_tool(affiliate) or None
     if not product:
         return {"ok": False, "status": "affiliate_pending",
                 "errors": ["sem ferramenta/afiliado configurado"],
@@ -292,7 +350,10 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
     affiliate = affiliate if isinstance(affiliate, dict) else {}
     def _clean(value):
         return value.strip() if isinstance(value, str) else ""
-    tool = _clean(affiliate.get("product"))
+    tool = derive_demo_tool(affiliate, opp, brief, bofu_plan)
+    if tool:
+        affiliate = {**affiliate, "product": tool,
+                     "product_name": tool}
     rival = _clean(brief.get("rival")) or _clean(
         brief.get("competitor"))
     titles: List[Dict[str, Any]] = []
