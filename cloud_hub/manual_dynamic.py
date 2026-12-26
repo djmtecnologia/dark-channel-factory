@@ -2590,6 +2590,8 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
     for scene in script.get("scenes") or []:
         if remaining <= 0:
             break
+        if demo_scene is not None and scene is demo_scene:
+            continue  # entra uma vez, no trecho final reservado
         narration = str(scene.get("narration") or "")
         sentences = re.findall(r"[^.!?]+[.!?]", narration) or \
             ([narration.strip()] if narration.strip() else [])
@@ -2619,7 +2621,10 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                            "proof_demo_excerpt": True})
             remaining -= (demo_words - left)
         else:
-            remaining -= demo_words
+            # Sem frase completa no orcamento: demo nao entra
+            # (nem narracao nem planos), sem contar palavras.
+            demo_scene = None
+            remaining += demo_words
     used_words = (int(proof_seconds * WORDS_PER_SECOND)
                   - remaining) if demo_scene is not None else \
         word_budget - remaining

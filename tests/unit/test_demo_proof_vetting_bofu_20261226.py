@@ -57,3 +57,24 @@ def test_bofu_cost_evidence_region_and_link_shown():
     r=bofu_checklist(plan,now=datetime(2026,12,26,tzinfo=timezone.utc))
     assert r["checks"]["cost_source_and_date"], r
     assert r["checks"]["affiliate_link_only_shown"], r
+
+def test_demo_workflow_video_wins_over_image_and_unrelated_no_reuse(tmp_path):
+    img=_asset(tmp_path); img.update({"demo_kind":"before_after","before":"manual x","after":"pronto y","path":"demos/a.jpg"})
+    (tmp_path/"demos"/"a.jpg").write_bytes(b"real-demo-bytes")
+    vid=_asset(tmp_path,scene="way_4_demo_38")
+    shots=[{"scene_id":f"way_4_demo_{i}","tool":"Make","requires_demo":True} for i in range(34,42)]
+    r=validate_demo_assets(shots,[img,vid],asset_root=tmp_path)
+    assert r["ok"] and all(s["path"].endswith(".mp4") for s in r["satisfied"])
+    bad=dict(vid,scene_id="hook_1")
+    assert not validate_demo_assets(shots[:1],[bad],asset_root=tmp_path)["ok"]
+
+def test_proof_demo_no_duplicate_and_long_sentence_excluded():
+    script={"scenes":[{"section":"hook","narration":"Hook sentence here now."},
+                      {"section":"way_4","way_number":4,"narration":"Make runs workflow today."}]}
+    shots=[{"section":"hook","duration_seconds":7.5,"index":0},
+           {"section":"way_4","way_number":4,"duration_seconds":7.5,"index":34}]
+    s,_=proof_slice(script,shots,60,include_demo=True)
+    assert [x["section"] for x in s["scenes"]].count("way_4")==1
+    script["scenes"][1]["narration"]=" ".join(["word"]*100)+"."
+    s2,_=proof_slice(script,shots,60,include_demo=True)
+    assert not s2["proof_demo_included"]
