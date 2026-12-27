@@ -72,7 +72,8 @@ def test_monetization_make_real_stack_pending_no_placeholder():
     assert pkg["affiliate"]["url"] in pkg["pinned_comment"]
     assert "Affiliate disclosure" in pkg["pinned_comment"]
     for st in pkg["stack_status"].values():
-        assert st["status"] == "pending" and st["url"] is None
+        assert st["status"] in ("pending", "not_presented") \
+            and st["url"] is None
     publishable = pkg["roteiro"] + pkg["description"] + \
         (pkg["pinned_comment"] or "")
     assert not re.search(r"SEU_LINK|\{link_", publishable)
@@ -92,9 +93,52 @@ def test_price_only_with_source_date_region():
     good = _pkg(price_evidence={"amount": "9", "source":
                                 "https://www.make.com/pricing",
                                 "checked_at": "2026-12-26",
-                                "region": "en-US"})
-    assert "9 USD (https://www.make.com/pricing, 2026-12-26, " \
-           "en-US)" in good["roteiro"]
+                                "region": "en-US", "currency": "USD",
+                                "period": "month"})
+    assert "9 USD / month (https://www.make.com/pricing, " \
+           "2026-12-26, en-US)" in good["roteiro"]
+
+
+
+
+def test_review_no_repeated_long_sentences_or_false_compare_title():
+    import re as _re
+    from collections import Counter as _Counter
+    for lang in ("EN-US", "ES", "FR", "DE"):
+        for pilar in PILLARS:
+            pkg = _pkg(lang, pilar)
+            sentences = [x.strip().lower() for x in _re.split(
+                r"[.!?]+", pkg["roteiro"]) if len(x) > 80]
+            assert max(_Counter(sentences).values()) == 1
+            if pilar != "comparativo_bofu":
+                assert not any(" vs " in t for t in
+                               pkg["seo"]["titles"])
+
+
+def test_review_stack_link_only_if_named_in_script():
+    cfg = {"products": {
+        "make": {"name": "Make", "links": {
+            "en-US": "https://www.make.com/en/register?pc=x"}},
+        "gamma": {"name": "Gamma", "links": {
+            "en-US": "https://gamma.app/?ref=x"}}}}
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="tutorial_pratico",
+        ferramenta_foco="Make", tema_video="lead follow-up",
+        config=cfg, stack_presented=("gamma",))
+    assert pkg["stack_status"]["gamma"]["status"] == "not_presented"
+    assert "gamma.app" not in pkg["description"]
+
+
+def test_review_price_needs_currency_and_period():
+    base = {"amount": "9", "source": "https://www.make.com/pricing",
+            "checked_at": "2026-12-26", "region": "en-US"}
+    assert "9 USD" not in _pkg(price_evidence=base)["roteiro"]
+    wrong = {**base, "currency": "EUR", "period": "month"}
+    assert "9 USD" not in _pkg(price_evidence=wrong)["roteiro"]
+    good = {**base, "currency": "USD",
+            "period": "month, billed annually"}
+    assert "9 USD / month, billed annually" in \
+        _pkg(price_evidence=good)["roteiro"]
 
 
 if __name__ == "__main__":

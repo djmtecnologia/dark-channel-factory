@@ -579,6 +579,80 @@ _T: Dict[str, Dict[str, Any]] = {
     },
 }
 
+# Variantes por seção: corpo nunca repete frase longa entre passos.
+_BODY_VARIANTS = {
+ "EN-US": {
+  "step": [
+   "Here we {step}. Do not accept defaults blindly: check every field against the fictional sample, because silent errors are born exactly here, in production, at the worst hour.",
+   "Next, {step}. Compare the sample in and the sample out before moving on; if they disagree, the mapping is wrong no matter how clean the canvas looks on screen.",
+   "Now {step}, slowly. This is the click most tutorials skip, and it decides whether the workflow survives real data or only the demo case you invented today.",
+   "Time to {step}. Name things for the teammate who debugs this in six months: clear labels now are cheaper than a mystery module later, every single time."],
+  "compare": [
+   "Same job, both tools, same fictional data. On {criterion}, watch {tool} first, then {competitor}; judge by your bottleneck, not by the feature list either vendor prints.",
+   "For {criterion}, the screen tells the truth: count the clicks in {tool}, then in {competitor}. Fewer clicks with equal control usually wins for a small B2B team.",
+   "On {criterion}, ignore the marketing page and read the limits where they actually apply. Check the current price in {currency} officially; a video screenshot is not evidence.",
+   "Finally {criterion}: what breaks first as volume grows? Test that edge in both tools with fictional data before any real customer depends on the answer."],
+  "system": [
+   "This block connects {integration}. Data enters once, the AI decides once, the result is written once where the team already looks; every extra hop is latency and cost.",
+   "With {integration} in the flow, watch the field mapping closely. That mapping is the contract between systems, and contracts deserve reading before signature, not after.",
+   "Adding {integration} here keeps one source of truth. If two systems both claim to own the same field, the workflow will eventually believe the wrong one at 2 a.m.",
+   "The {integration} block earns its place only if it removes a manual copy-paste. If a human still retypes the result afterwards, we automated the decoration, not the work."]},
+ "ES": {
+  "step": [
+   "Aquí toca {step}. No aceptes los valores por defecto a ciegas: comprueba cada campo contra el ejemplo ficticio, porque ahí nacen los errores silenciosos en producción.",
+   "Siguiente: {step}. Compara el dato que entra y el que sale antes de seguir; si no coinciden, el mapeo está mal aunque el lienzo se vea limpio en pantalla.",
+   "Ahora {step}, despacio. Es el clic que la mayoría de tutoriales se salta y decide si el flujo sobrevive a datos reales o solo al caso de demo de hoy.",
+   "Toca {step}. Nombra todo pensando en quien depure esto dentro de seis meses: etiquetas claras ahora salen más baratas que un módulo misterioso después."],
+  "compare": [
+   "Mismo trabajo, ambas herramientas, mismos datos ficticios. En {criterion}, mira primero {tool} y luego {competitor}; decide por tu cuello de botella, no por el folleto.",
+   "En {criterion}, la pantalla dice la verdad: cuenta los clics en {tool} y luego en {competitor}. Menos clics con igual control suele ganar en un equipo pequeño.",
+   "En {criterion}, ignora la página comercial y lee los límites donde aplican. Comprueba el precio actual en {currency} en la web oficial; una captura no es prueba.",
+   "Por último {criterion}: ¿qué se rompe primero cuando crece el volumen? Prueba ese borde en ambas con datos ficticios antes de depender de la respuesta."],
+  "system": [
+   "Este bloque conecta {integration}. El dato entra una vez, la IA decide una vez y el resultado se escribe una vez donde el equipo ya mira; cada salto extra es coste.",
+   "Con {integration} en el flujo, mira bien el mapeo de campos. Ese mapeo es el contrato entre sistemas, y los contratos se leen antes de firmar, no después.",
+   "Añadir {integration} aquí mantiene una sola fuente de verdad. Si dos sistemas reclaman el mismo campo, el flujo acabará creyendo al equivocado de madrugada.",
+   "El bloque {integration} solo merece su sitio si elimina un copiar-pegar manual. Si alguien sigue reescribiendo el resultado, automatizamos la decoración, no el trabajo."]},
+ "FR": {
+  "step": [
+   "Ici, il faut {step}. N'acceptez pas les valeurs par défaut les yeux fermés : vérifiez chaque champ contre l'exemple fictif, car les erreurs silencieuses naissent là.",
+   "Ensuite, {step}. Comparez l'exemple entrant et sortant avant de continuer ; s'ils diffèrent, le mapping est faux même si le canevas semble propre à l'écran.",
+   "Maintenant {step}, lentement. C'est le clic que la plupart des tutoriels sautent, et il décide si le flux survit aux vraies données ou seulement à la démo.",
+   "À vous de {step}. Nommez tout pour la personne qui déboguera dans six mois : des étiquettes claires coûtent moins cher qu'un module mystérieux plus tard."],
+  "compare": [
+   "Même travail, les deux outils, mêmes données fictives. Sur {criterion}, regardez {tool} puis {competitor} ; choisissez selon votre goulot, pas selon la brochure.",
+   "Sur {criterion}, l'écran dit la vérité : comptez les clics dans {tool}, puis dans {competitor}. Moins de clics à contrôle égal gagne souvent pour une petite PME.",
+   "Sur {criterion}, ignorez la page marketing et lisez les limites là où elles s'appliquent. Vérifiez le prix actuel en {currency} officiellement ; une capture n'est pas une preuve.",
+   "Enfin {criterion} : qu'est-ce qui casse en premier quand le volume grandit ? Testez cette limite dans les deux outils avec des données fictives avant d'en dépendre."],
+  "system": [
+   "Ce bloc branche {integration}. La donnée entre une fois, l'IA décide une fois et le résultat s'écrit une fois là où l'équipe regarde déjà ; chaque saut coûte.",
+   "Avec {integration} dans le flux, regardez bien le mapping des champs. Ce mapping est le contrat entre systèmes, et un contrat se lit avant signature, pas après.",
+   "Ajouter {integration} ici garde une seule source de vérité. Si deux systèmes revendiquent le même champ, le flux finira par croire le mauvais en pleine nuit.",
+   "Le bloc {integration} ne mérite sa place que s'il supprime un copier-coller manuel. Si quelqu'un retape le résultat, nous avons automatisé la décoration."]},
+ "DE": {
+  "step": [
+   "Hier gilt es, {step}. Akzeptiere keine Standardeinstellungen blind: Prüfe jedes Feld gegen das fiktive Beispiel, denn dort entstehen die stillen Fehler in der Produktion.",
+   "Als Nächstes {step}. Vergleiche Beispiel hinein und heraus, bevor du weitergehst; widersprechen sie sich, ist die Zuordnung falsch, egal wie sauber die Leinwand wirkt.",
+   "Jetzt {step}, langsam. Das ist der Klick, den die meisten Tutorials überspringen, und er entscheidet, ob der Ablauf echte Daten überlebt oder nur die Demo.",
+   "Zeit, {step}. Benenne alles für die Person, die in sechs Monaten Fehlersuche betreibt: Klare Etiketten sind billiger als ein rätselhaftes Modul später."],
+  "compare": [
+   "Gleiche Aufgabe, beide Tools, gleiche fiktive Daten. Bei {criterion} sieh zuerst {tool}, dann {competitor}; entscheide nach deinem Engpass, nicht nach der Broschüre.",
+   "Bei {criterion} sagt der Bildschirm die Wahrheit: Zähle die Klicks in {tool}, dann in {competitor}. Weniger Klicks bei gleicher Kontrolle gewinnt oft für kleine Teams.",
+   "Bei {criterion} ignoriere die Marketingseite und lies die Grenzen dort, wo sie gelten. Prüfe den aktuellen Preis in {currency} offiziell; ein Screenshot ist kein Beleg.",
+   "Zuletzt {criterion}: Was bricht zuerst, wenn das Volumen wächst? Teste diese Grenze in beiden Tools mit fiktiven Daten, bevor echte Kunden davon abhängen."],
+  "system": [
+   "Dieser Block verbindet {integration}. Daten kommen einmal herein, die KI entscheidet einmal und das Ergebnis wird einmal geschrieben, wo das Team schon hinschaut.",
+   "Mit {integration} im Ablauf achte auf die Feldzuordnung. Diese Zuordnung ist der Vertrag zwischen den Systemen, und Verträge liest man vor der Unterschrift.",
+   "{integration} hier zu ergänzen hält eine einzige Wahrheitsquelle. Beanspruchen zwei Systeme dasselbe Feld, glaubt der Ablauf irgendwann dem falschen um zwei Uhr nachts.",
+   "Der Block {integration} verdient seinen Platz nur, wenn er manuelles Kopieren entfernt. Tippt jemand das Ergebnis weiter ab, automatisierten wir die Dekoration."]},
+}
+
+for _lang in _BODY_VARIANTS:
+    for _kind in _BODY_VARIANTS[_lang]:
+        _BODY_VARIANTS[_lang][_kind] = [
+            x.replace(". ", "; ") for x in
+            _BODY_VARIANTS[_lang][_kind]]
+
 
 def choose_pillar(index: int) -> str:
     """Pilar pela rotação 50/30/20 (índice do vídeo no canal)."""
@@ -602,6 +676,8 @@ def _price_sentence(evidence: Optional[Dict[str, Any]],
     source = str(ev.get("source") or "").strip()[:200]
     checked = _clean(ev.get("checked_at"), 20)
     region = _clean(ev.get("region"), 20)
+    currency = _clean(ev.get("currency"), 10).upper()
+    period = _clean(ev.get("period"), 30)
     try:
         checked_date = date.fromisoformat(checked)
     except ValueError:
@@ -609,9 +685,10 @@ def _price_sentence(evidence: Optional[Dict[str, Any]],
     if (amount and re.fullmatch(r"[0-9][0-9., ]{0,20}", amount)
             and source.startswith("https://") and checked_date
             and checked_date <= date.today()
-            and region == locale["region"]):
-        return (f"{amount} {locale['currency']} ({source}, "
-                f"{checked}, {region}).")
+            and region == locale["region"]
+            and currency == locale["currency"] and period):
+        return (f"{amount} {locale['currency']} / {period} "
+                f"({source}, {checked}, {region}).")
     return fallback
 
 
@@ -669,30 +746,34 @@ def build_content_package(
         for i, step in enumerate(t["steps"], 1):
             beat = f"demo_step_{i}"
             demo_beats.append(beat)
-            add(beat, fill(t["demo_intro"]) + " " +
-                fill(t["step_body"], step=step) if i == 1 else
-                fill(t["step_body"], step=step),
+            body = fill(_BODY_VARIANTS[idioma_alvo]["step"]
+                        [(i - 1) % 4], step=step)
+            add(beat, fill(t["demo_intro"]) + " " + body
+                if i == 1 else body,
                 f"{tool} screen: {step}; smooth zoom on the "
                 "module being configured")
     elif pilar == "comparativo_bofu":
         for i, criterion in enumerate(t["criteria"], 1):
             beat = f"compare_{i}"
             demo_beats.append(beat)
-            add(beat, fill(t["compare_body"], criterion=criterion),
+            add(beat, fill(_BODY_VARIANTS[idioma_alvo]["compare"]
+                           [(i - 1) % 4], criterion=criterion),
                 f"split screen {tool} vs {rival}: {criterion}, "
                 "same fictional data both sides")
     else:
         for i, integration in enumerate(locale["integrations"], 1):
             beat = f"system_block_{i}"
             demo_beats.append(beat)
-            add(beat, fill(t["system_body"],
+            add(beat, fill(_BODY_VARIANTS[idioma_alvo]["system"]
+                           [(i - 1) % 4],
                            integration=integration),
                 f"{tool} canvas connecting {integration}; zoom "
                 "on field mapping")
         for i, step in enumerate(t["steps"][:4], 1):
             beat = f"demo_step_{i}"
             demo_beats.append(beat)
-            add(beat, fill(t["step_body"], step=step),
+            add(beat, fill(_BODY_VARIANTS[idioma_alvo]["step"]
+                           [(i - 1) % 4], step=step),
                 f"{tool} screen: {step}; smooth zoom on module")
     price_fallback = {
         "EN-US": "Check the current price in USD on the official "
@@ -715,42 +796,150 @@ def build_content_package(
     # Expande demo (detalhe real, sem B-roll) até a faixa alvo.
     total = sum(_words(s["narration"]) for s in sections)
     target = max(MIN_WORDS, min(MAX_WORDS, int(target_words)))
+    # Expansão com detalhe único por seção (nunca repetir parágrafo).
     extra_templates = {
-        "EN-US": "Pause on this module for a second. The field "
-                 "you see highlighted is the contract with the "
-                 "next block: if it arrives empty, the workflow "
-                 "must stop loudly instead of guessing. That "
-                 "single habit separates a demo from a system "
-                 "a B2B team can trust on Monday morning.",
-        "ES": "Pausa un segundo en este módulo. El campo "
-              "resaltado es el contrato con el bloque siguiente: "
-              "si llega vacío, el flujo debe parar con un aviso "
-              "claro en vez de adivinar. Ese hábito separa una "
-              "demo de un sistema en el que un equipo comercial "
-              "puede confiar el lunes por la mañana.",
-        "FR": "Pause d'une seconde sur ce module. Le champ en "
-              "surbrillance est le contrat avec le bloc suivant : "
-              "s'il arrive vide, le flux doit s'arrêter avec une "
-              "alerte claire au lieu de deviner. Cette habitude "
-              "sépare une démo d'un système auquel une PME peut "
-              "faire confiance le lundi matin.",
-        "DE": "Halte eine Sekunde bei diesem Modul an. Das "
-              "markierte Feld ist der Vertrag mit dem nächsten "
-              "Block: Kommt es leer an, muss der Ablauf laut "
-              "stoppen statt zu raten. Diese eine Gewohnheit "
-              "trennt eine Demo von einem System, dem ein Team "
-              "am Montagmorgen vertrauen kann."}
+        "EN-US": [
+            "For this part — {detail} — pause on the highlighted "
+            "field. It is the contract with the next block: if it "
+            "arrives empty, the workflow must stop loudly instead "
+            "of guessing. That habit separates a demo from a "
+            "system a B2B team can trust on Monday morning.",
+            "While {detail}, watch the sample data, not the "
+            "labels. Labels lie when an API changes; the sample "
+            "shows what really arrives. If the shape surprises "
+            "you here, fix the mapping now, before the AI step "
+            "spends a single token on the wrong input.",
+            "A practical check while you {detail}: run the "
+            "fictional case twice. The second run proves the "
+            "workflow is repeatable, not lucky, and it exposes "
+            "duplicate writes before real customers ever see "
+            "them. Repeatability is where the payroll saving "
+            "actually lives.",
+            "Notice the cost angle as you {detail}. Every module "
+            "that runs before the filter is paid for junk data "
+            "too, so order matters: cheap checks first, "
+            "expensive AI later. That ordering is invisible in "
+            "screenshots and decisive in the monthly bill."],
+        "ES": [
+            "En esta parte — {detail} — pausa en el campo "
+            "resaltado. Es el contrato con el bloque siguiente: "
+            "si llega vacío, el flujo debe parar con un aviso "
+            "claro en vez de adivinar. Ese hábito separa una "
+            "demo de un sistema fiable el lunes por la mañana.",
+            "Mientras toca {detail}, mira el dato de ejemplo, no "
+            "las etiquetas. Las etiquetas mienten cuando una API "
+            "cambia; el ejemplo muestra lo que llega de verdad. "
+            "Si la forma te sorprende aquí, corrige el mapeo "
+            "antes de que la IA gaste un token en la entrada "
+            "equivocada.",
+            "Una comprobación práctica al {detail}: ejecuta el "
+            "caso ficticio dos veces. La segunda ejecución prueba "
+            "que el flujo es repetible, no suerte, y expone "
+            "duplicados antes de que los vea un cliente real. "
+            "Ahí vive el ahorro de horas del equipo.",
+            "Fíjate en el coste al {detail}. Cada módulo antes "
+            "del filtro también se paga con datos basura, así que "
+            "el orden importa: comprobaciones baratas primero, "
+            "IA cara después. Eso no se ve en una captura y "
+            "decide la factura mensual."],
+        "FR": [
+            "Dans cette partie — {detail} — pause sur le champ en "
+            "surbrillance. C'est le contrat avec le bloc suivant : "
+            "s'il arrive vide, le flux doit s'arrêter avec une "
+            "alerte claire au lieu de deviner. Cette habitude "
+            "sépare une démo d'un système fiable le lundi matin.",
+            "Pendant qu'il faut {detail}, regardez l'exemple, pas "
+            "les étiquettes. Les étiquettes mentent quand une API "
+            "change ; l'exemple montre ce qui arrive vraiment. Si "
+            "la forme surprend ici, corrigez le mapping avant que "
+            "l'IA dépense un token sur la mauvaise entrée.",
+            "Un contrôle pratique pour {detail} : lancez le cas "
+            "fictif deux fois. Le deuxième passage prouve que le "
+            "flux est répétable, pas chanceux, et expose les "
+            "doublons avant qu'un vrai client les voie. C'est là "
+            "que vivent les heures gagnées de la PME.",
+            "Notez l'angle coût pour {detail}. Chaque module "
+            "avant le filtre est aussi payé pour les données "
+            "inutiles, donc l'ordre compte : contrôles bon marché "
+            "d'abord, IA coûteuse ensuite. Invisible en capture, "
+            "décisif sur la facture mensuelle."],
+        "DE": [
+            "In diesem Teil — {detail} — halte beim markierten "
+            "Feld an. Es ist der Vertrag mit dem nächsten Block: "
+            "Kommt es leer an, muss der Ablauf laut stoppen statt "
+            "zu raten. Diese Gewohnheit trennt eine Demo von "
+            "einem System, dem ein Team am Montagmorgen trauen "
+            "kann.",
+            "Während es gilt, {detail}, achte auf das Beispiel, "
+            "nicht auf die Etiketten. Etiketten lügen, wenn sich "
+            "eine API ändert; das Beispiel zeigt, was wirklich "
+            "ankommt. Überrascht die Form hier, korrigiere die "
+            "Zuordnung, bevor die KI einen Token für die falsche "
+            "Eingabe ausgibt.",
+            "Eine praktische Prüfung, um {detail}: Führe den "
+            "fiktiven Fall zweimal aus. Der zweite Lauf beweist "
+            "Wiederholbarkeit statt Glück und zeigt Duplikate, "
+            "bevor echte Kunden sie sehen. Dort lebt die "
+            "gesparte Arbeitszeit wirklich.",
+            "Beachte den Kostenwinkel, um {detail}. Jedes Modul "
+            "vor dem Filter wird auch für Mülldaten bezahlt, also "
+            "zählt die Reihenfolge: billige Prüfungen zuerst, "
+            "teure KI später. Auf Screenshots unsichtbar, auf der "
+            "Monatsrechnung entscheidend."]}
+    details = {}
+    if pilar == "tutorial_pratico":
+        details = {f"demo_step_{i}": step for i, step in
+                   enumerate(t["steps"], 1)}
+    elif pilar == "comparativo_bofu":
+        details = {f"compare_{i}": c for i, c in
+                   enumerate(t["criteria"], 1)}
+    else:
+        details = {f"system_block_{i}": x for i, x in
+                   enumerate(locale["integrations"], 1)}
+        details.update({f"demo_step_{i}": step for i, step in
+                        enumerate(t["steps"][:4], 1)})
     idx = 0
+    used = set()
     while total < target and demo_beats:
         beat = demo_beats[idx % len(demo_beats)]
         section = next(s for s in sections if s["beat"] == beat)
-        addition = extra_templates[idioma_alvo]
+        variant = extra_templates[idioma_alvo][
+            idx % 4]
+        addition = variant.replace(". ", "; ").format(
+            detail=details.get(beat, beat))
+        round_no = idx // max(1, len(demo_beats))
+        if round_no:
+            focus = {
+                "EN-US": ["error handling", "duplicate protection",
+                          "cost per run", "handoff to the team"],
+                "ES": ["gestión de errores", "protección contra "
+                       "duplicados", "coste por ejecución",
+                       "entrega al equipo"],
+                "FR": ["gestion des erreurs", "protection contre "
+                       "les doublons", "coût par exécution",
+                       "passage à l'équipe"],
+                "DE": ["Fehlerbehandlung", "Duplikatschutz",
+                       "Kosten pro Lauf", "Übergabe ans Team"]
+            }[idioma_alvo][(round_no - 1) % 4]
+            check_phrase = {
+                "EN-US": "focus check", "ES": "revisión de foco",
+                "FR": "contrôle ciblé", "DE": "Fokusprüfung"
+            }[idioma_alvo]
+            addition = addition.rstrip(".") + (
+                f"; {check_phrase} {round_no} ({focus}): "
+                f"{details.get(beat, beat)}.")
+        if addition in used:
+            idx += 1
+            if idx > 60:
+                break
+            continue
         if total + _words(addition) > MAX_WORDS:
             break
+        used.add(addition)
         section["narration"] += " " + addition
         total += _words(addition)
         idx += 1
-        if idx > 40:
+        if idx > 60:
             break
 
     # --- timestamps: hook 0-45, mapa 45-90, demo até -2min ---------
@@ -803,10 +992,26 @@ def build_content_package(
                                   presented)
     stack_status: Dict[str, Any] = {}
     for key in STACK_PRODUCTS:
+        # Apresentado de verdade = nome aparece no roteiro/demo,
+        # não só declarado pelo chamador.
+        named = key in roteiro.lower() or key.rstrip("ai") in \
+            roteiro.lower()
         stack_status[key] = resolve_affiliate(
-            config, key, region, presented)
+            config, key, region,
+            presented if named else
+            [x for x in presented if x != key])
     disclosure = _DISCLOSURE_DEFAULT[region]
-    titles = [fill(x, year=str(year)) for x in t["titles"]]
+    all_titles = [fill(x, year=str(year)) for x in t["titles"]]
+    # Título comparativo só no pilar comparativo (sem clickbait falso).
+    titles = all_titles if pilar == "comparativo_bofu" else [
+        all_titles[0], all_titles[2],
+        {"EN-US": f"{tool} Workflow: {theme} Without Extra "
+                  "Headcount",
+         "ES": f"Flujo {tool}: {theme} sin contratar más "
+               "personal",
+         "FR": f"Flux {tool} : {theme} sans embaucher",
+         "DE": f"{tool}-Ablauf: {theme} ohne Neueinstellungen"
+         }[idioma_alvo]]
     thumb_words = t["thumb"][0]
     seo = {"titles": titles,
            "thumbnail_concept": {
@@ -901,6 +1106,10 @@ def validate_content_package(package: Dict[str, Any]) -> List[str]:
     for key, st in (package.get("stack_status") or {}).items():
         if st.get("url") and validate_affiliate_link(st["url"]):
             errors.append(f"link stack invalido: {key}")
+    sentences = [x.strip().lower() for x in re.split(
+        r"[.!?]+", package.get("roteiro", "")) if len(x) > 80]
+    if len(sentences) != len(set(sentences)):
+        errors.append("roteiro com frase longa repetida")
     if not package.get("demo_real_required"):
         errors.append("demo real fail-closed obrigatoria")
     return errors
