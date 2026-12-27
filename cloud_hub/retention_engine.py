@@ -16,12 +16,16 @@ DEMO_MIN_RATIO = 0.50
 BROLL_MAX_SECONDS = 5.0
 PATTERN_INTERRUPT_EVERY = (30.0, 45.0)
 _OPEN_LOOP = re.compile(
-    r"(?i)\b(but|mas|however)\b[\s\S]{0,220}?\b(way "
-    r"(two|three|four|five|six|seven)|step \d|chapter|"
-    r"checklist|next video)\b|\?")
+    r"(?i)\b(but|mas|pero|mais|aber|however)\b[\s\S]{0,220}?"
+    r"\b(way (two|three|four|five|six|seven)|step \d|"
+    r"chapter|cap[ií]tulo|chapitre|kapitel|checklist|"
+    r"next video|pr[oó]ximo v[ií]deo|prochaine vid[eé]o|"
+    r"n[aä]chstes video)\b|\?")
 _PAYOFF = re.compile(r"(?i)\bpayoff\b|here is the answer|"
                      r"the answer is|now the verdict")
-_VERDICT = re.compile(r"(?i)verdict|worth it|skip it|vale|não vale")
+_VERDICT = re.compile(
+    r"(?i)verdict|worth it|skip it|vale|não vale|veredicto|"
+    r"vale la pena|vaut le coup|lohnt sich|fazit")
 
 
 def _seconds(shot: Dict[str, Any]) -> float:
@@ -146,7 +150,8 @@ def retention_report(script: Dict[str, Any],
     payoff = any(_PAYOFF.search(t) for t in narrations[-2:])
     verdict = any(_VERDICT.search(t) for t in narrations[-2:])
     next_tease = bool(narrations and re.search(
-        r"(?i)next video|próximo vídeo", narrations[-1]))
+        r"(?i)next video|próximo vídeo|próximo video|"
+        r"prochaine vidéo|nächstes video", narrations[-1]))
     total = sum(_seconds(s) for s in shots or [])
     demo_seconds = sum(_seconds(s) for s in shots or [] if _is_demo(s))
     demo_ratio = round(demo_seconds / total, 3) if total else 0.0

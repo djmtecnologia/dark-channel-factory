@@ -663,6 +663,392 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                     "demo_target_ratio": 0.65}}})
 
 
+# ----------------------------------------------------------------------
+# Content Architect ligado ao caminho real (Derik 27/12: "não mudou
+# nada" — o pacote do PR #78 existia mas a prova seguia template
+# 7 Ways/B-roll). As seções do pacote viram as 10 cenas do pipeline
+# (hook + 7 capítulos + erros + CTA) p/ preservar demo way_4, QR e
+# gates, mas narração/planos são demo/diagrama/card — zero B-roll.
+# ----------------------------------------------------------------------
+
+ARCHITECT_FORMAT = "content_architect_v1"
+_GENERIC_BROLL_TERMS = (
+    "calculator", "rent", "lease", "candlestick", "trading chart",
+    "wireframe", "kanban", "trello", "meeting room", "paperwork",
+    "sticky notes", "whiteboard meeting")
+_RETENTION_LINES = {
+    "en": {
+        "hook_q": "But which step actually saves money first, and "
+                  "which one quietly burns it?",
+        "cliff": "But chapter {n} is where most people lose "
+                 "money without noticing.",
+        "payoff": "Payoff time: here is the answer the hook "
+                  "promised, as a checklist you can apply today.",
+        "next": "Next video on this channel: the real monthly "
+                "cost of an AI stack, measured line by line. "
+                "Which step will you run first? Tell me in the "
+                "comments."},
+    "es": {
+        "hook_q": "¿Pero qué paso ahorra dinero primero y cuál "
+                  "lo quema en silencio?",
+        "cliff": "Pero el capítulo {n} es donde la mayoría "
+                 "pierde dinero sin notarlo.",
+        "payoff": "Momento del payoff: aquí está la respuesta "
+                  "prometida, como checklist para aplicar hoy.",
+        "next": "Próximo vídeo del canal: el coste real mensual "
+                "de una stack de IA, línea por línea. ¿Qué paso "
+                "vas a ejecutar primero? Cuéntame en comentarios."},
+    "fr": {
+        "hook_q": "Mais quelle étape économise d'abord, et "
+                  "laquelle brûle l'argent en silence ?",
+        "cliff": "Mais le chapitre {n} est celui où la plupart "
+                 "perdent de l'argent sans le voir.",
+        "payoff": "Moment du payoff : voici la réponse promise, "
+                  "en checklist applicable aujourd'hui.",
+        "next": "Prochaine vidéo de la chaîne : le coût mensuel "
+                "réel d'une stack IA, ligne par ligne. Quelle "
+                "étape allez-vous lancer en premier ? Dites-le "
+                "en commentaire."},
+    "de": {
+        "hook_q": "Aber welcher Schritt spart zuerst Geld, und "
+                  "welcher verbrennt es leise?",
+        "cliff": "Aber Kapitel {n} ist der Schritt, bei dem die "
+                 "meisten unbemerkt Geld verlieren.",
+        "payoff": "Payoff-Zeit: hier ist die versprochene "
+                  "Antwort als Checkliste für heute.",
+        "next": "Nächstes Video auf diesem Kanal: die echten "
+                "monatlichen Kosten eines KI-Stacks, Zeile für "
+                "Zeile. Welchen Schritt startest du zuerst? "
+                "Schreib es in die Kommentare."},
+}
+
+
+def _sentences(text: str) -> List[str]:
+    return [s.strip() for s in
+            re.findall(r"[^.!?]+[.!?]", str(text or ""))
+            if s.strip()]
+
+
+def build_architect_script(package: Dict[str, Any], *,
+                           language_code: str = "en-US",
+                           affiliate_configured: bool = False,
+                           qr_available: bool = True
+                           ) -> Dict[str, Any]:
+    """Pacote content_architect -> roteiro renderizável (10 cenas).
+
+    hook = resultado+demo+pergunta (<=12s de narração; resto do
+    hook do pacote abre o capítulo do mapa), way_1 = mapa lógico
+    (diagrama), way_2..way_7 = capítulos demo agrupados em ordem,
+    checklist = erros/otimização, cta = veredito+blueprint.
+    """
+    lang = str(language_code or "en")[:2].lower()
+    lines = _RETENTION_LINES.get(lang, _RETENTION_LINES["en"])
+    sections = [s for s in package.get("sections") or []
+                if isinstance(s, dict)]
+    by_beat = {str(s.get("beat")): s for s in sections}
+    demo_sections = [s for s in sections if str(s.get("beat"))
+                     not in ("hook", "mapa_logico",
+                             "erros_otimizacao", "veredito_cta")]
+    if not by_beat.get("hook") or not demo_sections:
+        raise ValueError("pacote architect sem hook/demo")
+    tool = str(package.get("ferramenta_foco") or "the tool")
+    # Hook curto: primeiras frases até ~30 palavras + pergunta.
+    hook_sentences = _sentences(by_beat["hook"].get("narration"))
+    hook_parts, hook_words = [], 0
+    for sentence in hook_sentences:
+        if hook_parts and hook_words + _words(sentence) > 30:
+            break
+        hook_parts.append(sentence)
+        hook_words += _words(sentence)
+    hook_rest = " ".join(hook_sentences[len(hook_parts):])
+    hook_text = " ".join(hook_parts + [lines["hook_q"]])
+    scenes: List[Dict[str, Any]] = [{
+        "index": 1, "section": "hook", "way_number": None,
+        "architect_beat": "hook", "visual_kind": "demo",
+        "narration": hook_text,
+        "screen": by_beat["hook"].get("screen") or
+        f"{tool} workflow finishing the job; result first",
+        "on_screen_text": "REAL WORKFLOW - REAL RESULT",
+        "on_screen_disclosure": (
+            "AI-assisted; affiliate link in description"
+            if affiliate_configured else "AI-assisted production")}]
+    mapa = by_beat.get("mapa_logico") or {}
+    scenes.append({
+        "index": 2, "section": "way_1", "way_number": 1,
+        "architect_beat": "mapa_logico", "visual_kind": "diagram",
+        # Mapa e diagrama curto (~45s no longo, ~15s na prova);
+        # resto do hook abre o primeiro capitulo demo, senao a
+        # prova vira 80% diagrama parado.
+        "narration": " ".join(
+            _sentences(mapa.get("narration"))[:2]
+            + [lines["cliff"].format(n=2)]),
+        "screen": mapa.get("screen") or
+        "diagram: trigger -> AI -> action",
+        "on_screen_text": "TRIGGER > AI > ACTION"})
+    # Capítulos demo em 6 baldes ordenados (way_2..way_7); way_4
+    # segue sendo capítulo demo narrado (contrato demo/QR).
+    buckets: List[List[Dict[str, Any]]] = [[] for _ in range(6)]
+    for i, section in enumerate(demo_sections):
+        buckets[min(5, i * 6 // max(1, len(demo_sections)))] \
+            .append(section)
+    # Sem repetir narracao: capitulo faltante = metade do mais
+    # longo (comparativo tem 5 criterios p/ 6 capitulos).
+    while any(not b for b in buckets):
+        longest = max(buckets, key=lambda b: sum(
+            _words(str(x.get("narration") or "")) for x in b))
+        section = longest[-1]
+        sentences = _sentences(section.get("narration"))
+        half = max(1, len(sentences) // 2)
+        longest[-1] = {**section, "narration":
+                       " ".join(sentences[:half])}
+        empty = next(b for b in buckets if not b)
+        empty.append({**section,
+                      "beat": str(section.get("beat")) + "_b",
+                      "narration": " ".join(sentences[half:])})
+    for n, bucket in enumerate(buckets, start=2):
+        narration = " ".join(
+            str(s.get("narration") or "") for s in bucket)
+        if n == 2 and hook_rest:
+            narration = hook_rest + " " + narration
+        if n < 7:
+            narration = (narration + " " + lines["cliff"]
+                         .format(n=n)).strip()
+        scenes.append({
+            "index": n + 1, "section": f"way_{n}",
+            "way_number": n,
+            "architect_beat": "+".join(
+                str(s.get("beat")) for s in bucket),
+            "visual_kind": "demo",
+            "narration": narration,
+            "screen": "; ".join(
+                str(s.get("screen") or "") for s in bucket),
+            "on_screen_text": f"DEMO {n - 1}/6"})
+    erros = by_beat.get("erros_otimizacao") or {}
+    scenes.append({
+        "index": 9, "section": "checklist", "way_number": None,
+        "architect_beat": "erros_otimizacao",
+        "visual_kind": "card",
+        "narration": (lines["payoff"] + " "
+                      + str(erros.get("narration") or "")),
+        "screen": erros.get("screen") or
+        "checklist card: mistakes that burn operations",
+        "on_screen_text": "MISTAKES THAT BURN MONEY"})
+    cta_section = by_beat.get("veredito_cta") or {}
+    cta_text = str(cta_section.get("narration") or "")
+    if affiliate_configured and qr_available and \
+            "qr" not in cta_text.lower():
+        cta_text += (" The QR code on screen opens the same "
+                     "blueprint link.")
+    cta_text = (cta_text + " " + lines["next"]).strip()
+    scenes.append({
+        "index": 10, "section": "cta_affiliate",
+        "way_number": None, "architect_beat": "veredito_cta",
+        "visual_kind": "demo", "narration": cta_text,
+        "screen": cta_section.get("screen") or
+        f"{tool} finished workflow; blueprint CTA",
+        "on_screen_text": "BLUEPRINT IN DESCRIPTION"})
+    titles = ((package.get("seo") or {}).get("titles") or [])
+    # Review #79: capitulos da descricao do pacote seguiam a
+    # spec (hook 0:45, total 12min), nao o roteiro renderizavel
+    # (~10min, hook curto). Regrava timestamps reais por cena.
+    _desc = str(package.get("description") or "")
+    if _desc:
+        _cursor = 0.0
+        _chapter_lines = []
+        for _scene in scenes:
+            _chapter_lines.append(
+                f"{int(_cursor // 60):02d}:{int(_cursor % 60):02d} "
+                f"{_scene.get('architect_beat')}")
+            _cursor += _words(str(_scene.get("narration") or "")) \
+                / WORDS_PER_SECOND
+        _lines, _replaced = [], False
+        for _line in _desc.splitlines():
+            if re.match(r"^\d{2}:\d{2} ", _line):
+                if not _replaced:
+                    _lines.extend(_chapter_lines)
+                    _replaced = True
+                continue
+            _lines.append(_line)
+        if _replaced:
+            _desc = "\n".join(_lines)
+    script = {
+        "source": "content_architect", "format": ARCHITECT_FORMAT,
+        "language": language_code,
+        "title": titles[0] if titles else tool,
+        "scenes": scenes,
+        "content_architect": {
+            "pilar": package.get("pilar"),
+            "idioma_alvo": package.get("idioma_alvo"),
+            "ferramenta_foco": tool,
+            "tema_video": package.get("tema_video"),
+            "moeda": package.get("moeda"),
+            "seo_titles": titles,
+            "thumbnail_concept": (package.get("seo") or {}).get(
+                "thumbnail_concept"),
+            "chapters": [s["architect_beat"] for s in scenes],
+            "asset_map": package.get("asset_map"),
+            "description": _desc or package.get("description"),
+            "pinned_comment": package.get("pinned_comment"),
+            "affiliate": package.get("affiliate"),
+            "stack_status": package.get("stack_status")},
+        "tutorial_blueprint": [
+            {"beat": s.get("beat"), "screen": s.get("screen")}
+            for s in sections],
+        "demo_steps_expected": [str(s.get("beat"))
+                                for s in demo_sections],
+        "disclosure": "AI-assisted production; no income "
+                      "promise; costs must be verified.",
+        "editorial": {
+            "value_promise": "real demo end to end + verdict",
+            "affiliate_demo_way": 4 if affiliate_configured
+            else None,
+            "retention": {
+                "format": "content_architect_documentary",
+                "hook_open_loop": True,
+                "chapters": [s["section"] for s in scenes],
+                "cliffhanger_each_chapter": True,
+                "payoff_section": "checklist",
+                "verdict_section": "cta_affiliate",
+                "demo_target_ratio": 0.65}}}
+    return stamp_script_cache(script)
+
+
+def validate_architect_script(script: Any, *,
+                              affiliate_configured: bool = False
+                              ) -> List[str]:
+    reasons: List[str] = []
+    if not isinstance(script, dict) or \
+            script.get("format") != ARCHITECT_FORMAT:
+        return ["roteiro nao e content_architect_v1"]
+    scenes = script.get("scenes") or []
+    expected = (["hook"] + [f"way_{i}" for i in range(1, 8)]
+                + ["checklist", "cta_affiliate"])
+    if [s.get("section") for s in scenes
+            if isinstance(s, dict)] != expected:
+        reasons.append("secoes architect divergentes")
+    title = str(script.get("title") or "")
+    if re.search(r"(?i)\b7\s+ways\b|seven ways", title):
+        reasons.append("titulo 7 Ways no formato architect")
+    arch = script.get("content_architect") or {}
+    if arch.get("pilar") not in ("tutorial_pratico",
+                                 "comparativo_bofu",
+                                 "sistema_completo"):
+        reasons.append("pilar architect ausente/invalido")
+    for scene in scenes:
+        if scene.get("visual_kind") not in ("demo", "diagram",
+                                            "card"):
+            reasons.append(
+                f"{scene.get('section')}: visual_kind "
+                f"{scene.get('visual_kind')!r} (B-roll proibido)")
+        screen = str(scene.get("screen") or "").lower()
+        if any(term in screen for term in _GENERIC_BROLL_TERMS):
+            reasons.append(
+                f"{scene.get('section')}: tela B-roll generica")
+    hook = str((scenes[0] if scenes else {}).get("narration")
+               or "")
+    if "?" not in hook:
+        reasons.append("hook architect sem pergunta aberta")
+    if _words(hook) / WORDS_PER_SECOND > 15.0:
+        reasons.append("hook architect longo demais (>15s)")
+    total = sum(_words(str(s.get("narration") or ""))
+                for s in scenes)
+    if not 540.0 <= total / WORDS_PER_SECOND <= 700.0:
+        reasons.append(
+            f"roteiro architect {total} palavras fora da faixa "
+            "540-700s estimados")
+    text = " ".join(str(s.get("narration") or "")
+                    for s in scenes).lower()
+    if affiliate_configured and not re.search(
+            r"affiliate|commission|afiliad|commission|"
+            r"provision", text):
+        # Disclosure pode estar na descricao/on-screen; narracao
+        # do pacote ja traz blueprint+link. Exige ao menos um.
+        if "blueprint" not in text:
+            reasons.append("CTA architect sem blueprint/disclosure")
+    return reasons
+
+
+def architect_proof_report(script: Dict[str, Any],
+                           shots: Sequence[Dict[str, Any]],
+                           *, require_assets: bool = False
+                           ) -> Dict[str, Any]:
+    """Gate da prova: formato novo visivel ou reprova.
+
+    Prova antiga (7 Ways/B-roll/demo so no fim) nunca passa:
+    exige pilar, demo cedo, zero licenciado/B-roll generico.
+    """
+    total = sum(float(s.get("duration_seconds") or 0)
+                for s in shots or [])
+    demo = [s for s in shots or []
+            if s.get("kind") == "demo" or s.get("demo_first")
+            or (s.get("selected_asset") or {}).get("source")
+            == "demo_real"]
+    demo_seconds = sum(float(s.get("duration_seconds") or 0)
+                       for s in demo)
+    licensed = [s for s in shots or []
+                if s.get("kind") == "licensed"]
+    generic = [s for s in shots or [] if any(
+        term in str(s.get("query") or "").lower()
+        for term in _GENERIC_BROLL_TERMS)]
+    cursor, first_demo_start = 0.0, None
+    for shot in shots or []:
+        if shot in demo and first_demo_start is None:
+            first_demo_start = cursor
+        cursor += float(shot.get("duration_seconds") or 0)
+    arch = (script or {}).get("content_architect") or {}
+    errors: List[str] = []
+    if (script or {}).get("format") != ARCHITECT_FORMAT:
+        errors.append("prova fora do formato content_architect")
+    if not arch.get("pilar"):
+        errors.append("prova sem pilar content_architect")
+    if licensed:
+        errors.append(
+            f"prova com {len(licensed)} plano(s) licenciado/B-roll")
+    # Review #79: gate pre-materializacao contava kind=demo sem
+    # asset; pos-materializacao exige demo_real de verdade e
+    # barra substituicao por cena gerada/licenciada.
+    substituted = [s for s in shots or []
+                   if s.get("kind") == "demo"
+                   and (s.get("selected_asset") or {}).get("source")
+                   not in (None, "demo_real")]
+    if substituted:
+        errors.append(
+            f"prova com {len(substituted)} plano(s) demo "
+            "substituido(s) por asset nao-demo")
+    if require_assets:
+        missing_asset = [s for s in shots or []
+                         if s.get("kind") == "demo"
+                         and (s.get("selected_asset") or {})
+                         .get("source") != "demo_real"]
+        if missing_asset:
+            errors.append(
+                f"prova com {len(missing_asset)} plano(s) demo "
+                "sem asset demo_real materializado (missing_demo)")
+    if generic:
+        errors.append("prova com B-roll generico "
+                      "(calculadora/papel/aluguel/codigo/...)")
+    if first_demo_start is None or first_demo_start > 15.0:
+        errors.append(
+            f"demo real tarde na prova (inicio "
+            f"{first_demo_start}); exige <=15s")
+    ratio = round(demo_seconds / total, 3) if total else 0.0
+    if ratio < 0.40:
+        errors.append(f"demo {ratio:.0%} da prova abaixo de 40%")
+    return {"ok": not errors, "errors": errors,
+            "pilar": arch.get("pilar"),
+            "idioma_alvo": arch.get("idioma_alvo"),
+            "ferramenta_foco": arch.get("ferramenta_foco"),
+            "chapters": arch.get("chapters") or [],
+            "demo_ratio": ratio,
+            "demo_seconds": round(demo_seconds, 1),
+            "total_seconds": round(total, 1),
+            "first_demo_start_seconds": (
+                round(first_demo_start, 1)
+                if first_demo_start is not None else None),
+            "licensed_shots": len(licensed),
+            "shot_kinds": [s.get("kind") for s in shots or []]}
+
+
 def validate_manual_script(script: Any, *,
                            affiliate_configured: bool,
                            guarantee_reason: Optional[Callable] = None,
@@ -1473,6 +1859,9 @@ def hook_overlay_allowed(shot: Dict[str, Any]) -> bool:
     """Texto queimado só nos planos de abertura do hook (0-7s)."""
     if str(shot.get("beat") or "") != "hook":
         return False
+    if shot.get("kind") == "demo":
+        # Demo real em movimento no hook: overlay viraria still.
+        return False
     if not shot.get("on_screen_text"):
         return False
     try:
@@ -1532,9 +1921,12 @@ def audit_manual_script(script: Dict[str, Any], *, title: str,
     coerencia com o titulo e registra a origem real: template
     nunca e apresentado como roteiro integral do LLM."""
     info = script_info or {}
-    reasons = validate_manual_script(
-        script, affiliate_configured=affiliate_configured,
-        guarantee_reason=guarantee_reason)
+    _architect = script.get("format") == ARCHITECT_FORMAT
+    reasons = (validate_architect_script(
+        script, affiliate_configured=affiliate_configured)
+        if _architect else validate_manual_script(
+            script, affiliate_configured=affiliate_configured,
+            guarantee_reason=guarantee_reason))
     ways = []
     for scene in script.get("scenes") or []:
         section = str(scene.get("section") or "")
@@ -1563,10 +1955,14 @@ def audit_manual_script(script: Dict[str, Any], *, title: str,
     title_low = (title or "").lower()
     source = str(info.get("source") or script.get("source") or "")
     return {
-        "ok": not reasons and len(ways) == 7 and {
-            w["way_number"] for w in ways} == set(range(1, 8)) and all(
-            w["has_steps"] and w["has_example"] and w["has_cost"]
-            and w["has_mistake"] for w in ways),
+        "ok": (not reasons if _architect else
+               not reasons and len(ways) == 7 and {
+                   w["way_number"] for w in ways} == set(range(1, 8))
+               and all(w["has_steps"] and w["has_example"]
+                       and w["has_cost"] and w["has_mistake"]
+                       for w in ways)),
+        "format": script.get("format"),
+        "content_architect": script.get("content_architect"),
         "reasons": reasons,
         "ways": ways,
         "words": words,
@@ -1678,6 +2074,83 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
     A cada ~35s entra um gráfico local (número/checklist), custo
     zero e natureza visual diferente do B-roll.
     """
+    if script.get("format") == ARCHITECT_FORMAT:
+        # Architect: tela da ferramenta e o video. Planos demo
+        # (gravacao real, fail-closed), diagrama do mapa e card
+        # de erros — nenhum plano licenciado/B-roll generico.
+        shots = []
+        cursor = 0.0
+        segment = 0
+        for scene in script.get("scenes") or []:
+            section = str(scene.get("section") or "")
+            visual = str(scene.get("visual_kind") or "demo")
+            words = _words(str(scene.get("narration") or ""))
+            section_seconds = max(3.0, words / WORDS_PER_SECOND)
+            # Review #79: round() deixava mapa grafico de 9,5s
+            # parado na prova; teto de corte 8s por plano.
+            count = max(1, int(math.ceil(
+                section_seconds / SHOT_MAX_SECONDS)),
+                int(round(section_seconds
+                          / SHOT_TARGET_SECONDS)))
+            if section == "hook":
+                count = max(3, int(round(
+                    section_seconds / 3.0)))  # cortes abertura
+            duration = section_seconds / count
+            sentences = _sentences(scene.get("narration"))
+            for n in range(count):
+                kind = "graphic" if visual in ("diagram", "card") \
+                    else "demo"
+                shot = {
+                    "index": len(shots) + 1,
+                    "beat": section, "section": section,
+                    "way_number": scene.get("way_number"),
+                    "architect_beat": scene.get("architect_beat"),
+                    "visual_kind": visual,
+                    "start_seconds": round(cursor, 2),
+                    "duration_seconds": round(duration, 2),
+                    "narration_excerpt": (
+                        sentences[min(n, len(sentences) - 1)]
+                        if sentences else "")[:200],
+                    "query": str(scene.get("screen") or
+                                 "tool screen demonstration"),
+                    "on_screen_text": (
+                        scene.get("on_screen_text")
+                        if n == 0 else None),
+                    "on_screen_disclosure": (
+                        scene.get("on_screen_disclosure")
+                        if section == "hook" and n == 0 else None),
+                    "motion": "demo_zoom" if kind == "demo"
+                    else "cut",
+                    "camera_motion": "demo_zoom"
+                    if kind == "demo" else "cut",
+                    "kind": kind,
+                    "graphic_style": (
+                        "overlay_lower_third"
+                        if kind == "graphic" else None),
+                    "overlay_seconds": 2.5
+                    if kind == "graphic" else None,
+                    "preferred_type": "video",
+                    "demo_first": kind == "demo",
+                    "visual_role": visual,
+                }
+                if kind == "demo":
+                    shot["demo_segment_index"] = segment
+                    shot["demo_zoom"] = {
+                        "from": 1.0, "to": 1.08,
+                        "highlight": ("center", "left_third",
+                                      "right_third")[segment % 3]}
+                    segment += 1
+                shots.append(shot)
+                cursor += duration
+        # Offsets cumulativos na timeline (segmentos distintos da
+        # mesma gravacao; nunca o mesmo trecho repetido).
+        offset = 0.0
+        for shot in shots:
+            if shot.get("kind") == "demo":
+                shot["demo_segment_offset_seconds"] = round(
+                    offset, 3)
+                offset += float(shot["duration_seconds"]) + 0.001
+        return shots
     shots: List[Dict[str, Any]] = []
     cursor = 0.0
     since_graphic = 0.0
@@ -1830,14 +2303,17 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     for shot in shots:
         asset = shot.get("selected_asset") or {}
         sha = shot.get("downloaded_sha256") or asset.get("sha256")
-        if sha:
+        _demo_seg = (asset.get("source") == "demo_real"
+                     and shot.get("demo_segment_offset_seconds")
+                     is not None)
+        if sha and not _demo_seg:
             if sha in seen_sha:
                 reasons.append(
                     f"asset repetido (SHA256) nos planos "
                     f"{seen_sha[sha]} e {shot.get('index')}")
             seen_sha[str(sha)] = int(shot.get("index") or 0)
         source_id = asset.get("source_asset_id")
-        if source_id:
+        if source_id and not _demo_seg:
             key = f"{asset.get('source')}:{source_id}"
             if key in seen_id:
                 reasons.append(
@@ -1891,7 +2367,12 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
                     "pipa_gemini_web_scene" or
                     asset.get("source") ==
                     "pipa_gemini_web_scene")
-        if role == "graphic":
+        if shot.get("kind") == "demo" or \
+                asset.get("source") == "demo_real":
+            vtype = "demo_video"
+        elif shot.get("visual_kind") in ("diagram", "card"):
+            vtype = str(shot["visual_kind"])
+        elif role == "graphic":
             vtype = "graphic"
         elif _is_hook_motion(shot, asset):
             vtype = "hook_motion_still"
@@ -1924,8 +2405,12 @@ def rhythm_gate(shots: Sequence[Dict[str, Any]], *,
     _pending_designated = any(
         s.get("scene_request_status") == "pending_pipa"
         for s in shots)
+    _architect_visual = bool(visual_types) and set(
+        visual_types) <= {"demo_video", "diagram", "card",
+                          "graphic"} and \
+        "demo_video" in visual_types
     if total >= 30 and len(visual_types) < 3 and \
-            not _pending_designated:
+            not _pending_designated and not _architect_visual:
         reasons.append(
             f"monotono: so {len(visual_types)} tipo(s) visual(is) "
             f"{sorted(visual_types)} (minimo 3: video gerado/"
@@ -2055,6 +2540,15 @@ def select_shot_candidates(
             last_theme = "generated_scene"
             last_frame = frozenset()
             last_family = False
+            selected.append(shot)
+            continue
+        if shot.get("kind") == "demo":
+            # Architect/demo-first: sem demo real validada o plano
+            # NUNCA cai p/ B-roll licenciado (fail-closed).
+            missing.append(
+                f"plano {shot.get('index')} ({shot.get('beat')}): "
+                "demo real ausente (missing_demo); B-roll nao "
+                "substitui")
             selected.append(shot)
             continue
         pool = list(candidates_by_beat.get(str(shot.get("beat")))
@@ -2852,6 +3346,56 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
     include_demo (demo real registrada/validada): reserva o trecho
     final da prova p/ a cena way_4/demo, p/ Derik auditar a demo
     na tela dentro dos 60s; sem demo, corte atual inalterado."""
+    if script.get("format") == ARCHITECT_FORMAT:
+        # Prova architect cronologica: hook (demo resultado) ->
+        # mapa (diagrama) -> capitulos demo. Demo cedo por
+        # construcao; nada de trecho demo reservado no fim nem
+        # B-roll de abertura.
+        budget = int(proof_seconds * WORDS_PER_SECOND)
+        scenes, remaining = [], budget
+        for scene in script.get("scenes") or []:
+            if remaining <= 0:
+                break
+            chosen = []
+            for sentence in _sentences(scene.get("narration")):
+                words = sentence.split()
+                if len(words) > remaining:
+                    break
+                chosen.append(sentence)
+                remaining -= len(words)
+            if chosen:
+                scenes.append({**scene,
+                               "narration": " ".join(chosen)})
+            if remaining <= 0 or len(chosen) < len(
+                    _sentences(scene.get("narration"))):
+                break
+        used = budget - remaining
+        actual = min(float(proof_seconds),
+                     used / WORDS_PER_SECOND)
+        proof_script = {**script, "scenes": scenes,
+                        "proof_seconds": proof_seconds,
+                        "proof_actual_seconds": round(actual, 2),
+                        "proof_ends_sentence_complete": bool(scenes),
+                        "proof_demo_included": True}
+        proof_shots, cursor = [], 0.0
+        for shot in shots:
+            if cursor >= actual:
+                break
+            duration = min(float(shot.get("duration_seconds")
+                                 or 0), actual - cursor)
+            if duration <= 0:
+                continue
+            proof_shots.append({**shot, "duration_seconds":
+                                round(duration, 2)})
+            cursor += duration
+        # Reindexa p/ materializacao/demo por indice.
+        for i, shot in enumerate(proof_shots, 1):
+            shot["index"] = i
+        proof_script["proof_demo_included"] = any(
+            s.get("kind") == "demo" for s in proof_shots)
+        proof_script["architect_proof"] = architect_proof_report(
+            proof_script, proof_shots)
+        return proof_script, proof_shots
     word_budget = int(proof_seconds * WORDS_PER_SECOND)
     demo_scene = None
     demo_words = 0
