@@ -382,13 +382,16 @@ def script_template_hash() -> str:
     regenera em vez de narrar hook de template velho."""
     import inspect
     parts = [str(SCRIPT_CACHE_VERSION), MANUAL_FORMAT]
+    # _way_narration/CHECKLIST sao a maior parte da narracao:
+    # fora do hash, mudanca neles reaproveitava cache velho.
     for obj in (build_manual_script, validate_manual_script,
-                _clean_product):
+                _clean_product, _way_narration):
         try:
             parts.append(inspect.getsource(obj))
         except (OSError, TypeError):
             parts.append(getattr(obj, "__name__", "?"))
     parts.append(repr(WAYS))
+    parts.append(repr(CHECKLIST))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
@@ -918,8 +921,10 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "trello app screen",
                     "software logo screen", "kanban board screen", "kanban",
                     "task board", "project board", "cards in columns",
-                    "column cards", "rent due", "monthly rent",
-                    "lease agreement", "rental agreement", "rent bill",
+                    "column cards", "task cards", "sticky notes",
+                    "rent due", "monthly rent", "rent payment",
+                    "lease agreement", "lease documents",
+                    "rental agreement", "rent bill",
                     "code screen", "screen with code",
                     "laptop with code", "monitor with code",
                     "programming language code",
@@ -1094,7 +1099,9 @@ _VETTING_BLOCKED_PHRASES = (
     "kanban board", "kanban", "task board", "project board",
     "cards in columns", "cards arranged in columns",
     "columns of cards", "task cards", "sticky notes board",
-    "rent due", "monthly rent", "lease agreement",
+    "sticky notes", "columns of sticky notes",
+    "rent due", "monthly rent", "rent payment", "lease agreement",
+    "lease documents", "lease papers",
     "rental agreement", "rent bill", "rental property papers",
     "code on a laptop", "code on the laptop",
     "screen showing code", "screen with code",

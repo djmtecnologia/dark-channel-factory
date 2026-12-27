@@ -55,6 +55,14 @@ def test_kanban_e_aluguel_vetados():
     assert not vetting_description_blocked(
         "automation workflow dashboard with green checkmarks, "
         "no kanban board visible")
+    # Review: variantes que passavam (sticky/rent/lease/task-cards)
+    for desc in ("a board with columns of sticky notes",
+                 "rent payment papers on desk",
+                 "apartment lease documents"):
+        assert vetting_description_blocked(desc), desc
+    for meta in ("sticky notes wall planning",
+                 "rent-payment papers", "task-cards columns"):
+        assert blocked_candidate_reason({"tags_text": meta}), meta
 
 
 if __name__ == "__main__":
