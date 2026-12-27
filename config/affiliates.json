@@ -55,6 +55,61 @@
         "fr-FR": "https://SEU_LINK_FR"
       },
       "name": "Semrush"
+    },
+    "brevo": {
+      "name": "Brevo",
+      "category": "SaaS stack complementar",
+      "links": {
+        "en-US": "https://SEU_LINK_EN",
+        "es-ES": "https://SEU_LINK_ES",
+        "fr-FR": "https://SEU_LINK_FR",
+        "de-DE": "https://SEU_LINK_DE"
+      },
+      "status_note": "pending: link nao configurado; nunca publicar placeholder"
+    },
+    "hubspot": {
+      "name": "HubSpot",
+      "category": "SaaS stack complementar",
+      "links": {
+        "en-US": "https://SEU_LINK_EN",
+        "es-ES": "https://SEU_LINK_ES",
+        "fr-FR": "https://SEU_LINK_FR",
+        "de-DE": "https://SEU_LINK_DE"
+      },
+      "status_note": "pending: link nao configurado; nunca publicar placeholder"
+    },
+    "elevenlabs": {
+      "name": "ElevenLabs",
+      "category": "SaaS stack complementar",
+      "links": {
+        "en-US": "https://SEU_LINK_EN",
+        "es-ES": "https://SEU_LINK_ES",
+        "fr-FR": "https://SEU_LINK_FR",
+        "de-DE": "https://SEU_LINK_DE"
+      },
+      "status_note": "pending: link nao configurado; nunca publicar placeholder"
+    },
+    "gamma": {
+      "name": "Gamma",
+      "category": "SaaS stack complementar",
+      "links": {
+        "en-US": "https://SEU_LINK_EN",
+        "es-ES": "https://SEU_LINK_ES",
+        "fr-FR": "https://SEU_LINK_FR",
+        "de-DE": "https://SEU_LINK_DE"
+      },
+      "status_note": "pending: link nao configurado; nunca publicar placeholder"
+    },
+    "reclaim": {
+      "name": "Reclaim.ai",
+      "category": "SaaS stack complementar",
+      "links": {
+        "en-US": "https://SEU_LINK_EN",
+        "es-ES": "https://SEU_LINK_ES",
+        "fr-FR": "https://SEU_LINK_FR",
+        "de-DE": "https://SEU_LINK_DE"
+      },
+      "status_note": "pending: link nao configurado; nunca publicar placeholder"
     }
   }
 }
