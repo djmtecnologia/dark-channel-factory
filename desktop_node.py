@@ -1760,7 +1760,7 @@ def generate_quiz_frame(quiz_data, job_id, job_data=None):
         print(f"❌ [QUIZ ERROR] {e}")
         return None
 
-def generate_subtitles_locally(audio_path, job_id):
+def generate_subtitles_locally(audio_path, job_id, known_text=None):
     print(f"📝 [WHISPER] Transcrevendo áudio...")
     srt_path = os.path.join(OUTPUT_DIR, f"subs_{job_id}.srt")
     try:
@@ -1774,6 +1774,20 @@ def generate_subtitles_locally(audio_path, job_id):
             start = int(segment['start'] * 1000)
             end = int(segment['end'] * 1000)
             text = segment['text'].strip()
+            # Whisper quebra marca/numero do hook ("Watch make
+            # Finish 1...") mesmo com roteiro correto: corrigir
+            # com o roteiro conhecido e falhar fechado se restar.
+            try:
+                from cloud_hub.manual_dynamic import (
+                    correct_subtitle_text, subtitle_hook_gate_reasons)
+                text = correct_subtitle_text(text, known_text=known_text)
+                if segment['start'] < 15 and \
+                        subtitle_hook_gate_reasons(text):
+                    raise RuntimeError(
+                        'legenda do hook quebrada apos correcao: '
+                        + text[:80])
+            except ImportError:
+                pass
             subs.append(SSAEvent(start=start, end=end, text=text))
         subs.save(srt_path)
         return srt_path
@@ -3240,7 +3254,7 @@ def render_video(job_data):
         generate_voice_master(script_text, audio_path, voice=voice_id, language=job_data.get("language", "en-US"), job_data=job_data)
 
         check_render_cancellation(job_data, stage="subtitles")
-        srt_path = generate_subtitles_locally(audio_path, job_id)
+        srt_path = generate_subtitles_locally(audio_path, job_id, known_text=script_text)
         if not srt_path: return False
         check_render_cancellation(job_data, stage="media_download")
 
