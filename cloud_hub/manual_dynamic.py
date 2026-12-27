@@ -401,7 +401,7 @@ MAKE_DEMO_RECORDING_CHECKLIST = [
 MAKE_TUTORIAL_WAYS = [
     ("Create the scenario before you touch any settings",
      "a blank Make scenario named for the job it finishes",
-     "zero on the free plan while you learn",
+     "check the current free-plan limits before you learn",
      "starting from a giant template you cannot debug"),
     ("Use a fictional form as the trigger",
      "a test form response with invented data only",
@@ -409,15 +409,15 @@ MAKE_TUTORIAL_WAYS = [
      "testing with real customer data on camera"),
     ("Connect the form and pick one test response",
      "the trigger reads the fictional answers you just sent",
-     "reconnecting accounts costs time, not credits",
+     "reconnecting accounts costs setup time; verify credit rules",
      "skipping the test response and guessing field names"),
     ("Add a filter so junk never runs the scenario",
      "only complete fictional entries pass the filter",
-     "filtered-out entries should not burn downstream steps",
+     "verify how filtered-out entries count in the current plan",
      "letting every empty submission trigger paid actions"),
     ("Add one action that finishes the job",
      "the result lands where a human can review it today",
-     "each module run counts toward your operations",
+     "verify how each module run counts toward usage",
      "chaining five actions before the first one works"),
     ("Click Run once and read the output like an auditor",
      "green checks plus an execution log you can inspect",
@@ -444,12 +444,27 @@ def correct_subtitle_text(text, known_text=None, product=None):
         m = re.search(r"\bWatch\s+([A-Z][\w&.-]*)\s+finish\s+one\b",
                       str(known_text))
         prod = m.group(1) if m else ""
+    verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
+             "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
     if prod:
         low = re.escape(prod.lower())
-        out = re.sub(r"\b([Ww]atch|[Tt]ry|[Uu]se|[Ss]ee|inside|with|in|on)\s+"
+        # So posicao de marca (watch/try/use/see): "in make money"
+        # e verbo comum, nao pode virar "in Make money".
+        out = re.sub(r"\b([Ww]atch|[Tt]ry|[Uu]se|[Ss]ee)\s+"
                      + low + r"\b", lambda m: m.group(1) + " " + prod, out)
-        out = re.sub(r"\b" + re.escape(prod) + r"\s+([A-Z][a-z]+)\b",
+        # So verbo conhecido volta a minusculo: nome proprio apos a
+        # marca ("Make Google Forms") nao pode ser rebaixado.
+        out = re.sub(r"\b" + re.escape(prod) + r"\s+(" + verbs + r")\b",
                      lambda m: prod + " " + m.group(1).lower(), out)
+    # Whisper pode partir o hook em segmentos ("Watch make" /
+    # "Finish 1 repeated..."): segmento comecando no verbo
+    # capitalizado tambem corrige quando o roteiro diz o verbo
+    # minusculo.
+    if known_text:
+        m = re.match(r"^(" + verbs + r")\b", out)
+        if m and re.search(r"\b" + m.group(1).lower() + r"\s+one\b",
+                           str(known_text)):
+            out = m.group(1).lower() + out[m.end(1):]
     if known_text and re.search(r"\bone\s+(repeated|task)\b",
                                  str(known_text), re.I):
         out = re.sub(r"\b1\s+(repeated|task)\b", r"one \1", out)
@@ -459,10 +474,14 @@ def correct_subtitle_text(text, known_text=None, product=None):
 def subtitle_hook_gate_reasons(text):
     """Gate fail-closed: hook quebrado na legenda bloqueia render."""
     reasons = []
-    if re.search(r"\b[a-z]{2,}\s+(Finish|Start|Save|Cut|Build|"
+    # "click/press Run once" e ingles correto (botao): nao barrar.
+    if re.search(r"\b(?!(?:click|press|tap|hit|choose|select)\s)"
+                 r"[a-z]{2,}\s+(Finish|Start|Save|Cut|Build|"
                  r"Automate|Run|Stop|Pay|Use|Try|Get|See|Learn|"
                  r"Avoid|Replace|Turn|Send|Create)\b", str(text or "")):
         reasons.append("legenda hook com verbo capitalizado no meio")
+    if re.search(r"^Finish\s+(one|1)\b", str(text or "")):
+        reasons.append("legenda hook partida com verbo capitalizado")
     if re.search(r"\b1\s+(repeated|task)\b", str(text or "")):
         reasons.append("legenda hook com numeral '1'")
     return reasons
@@ -575,8 +594,11 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
             "Verdict: worth it only if it replaces manual hours; "
             "skip it if the task is rare. Your move today: run the checklist, pick the one way "
             "that attacks your biggest leak, and finish it this "
-            f"week. If way four is your leak, {product} is the "
-            "tool demonstrated in this video for that repeated "
+            "week. "
+            + (f"If this workflow is your leak, {product} is the "
+               if product.lower() == "make" else
+               f"If way four is your leak, {product} is the ")
+            + "tool demonstrated in this video for that repeated "
             "manual task, with human review kept in the loop. "
             "The link is in the description and in the pinned "
             "comment"

@@ -36,8 +36,32 @@ def test_make_tutorial_blueprint_and_demo_steps():
     narr = " ".join(x["narration"] for x in s["scenes"]).lower()
     assert "fictional form" in narr and "run once" in narr
 
+def test_subtitle_correction_no_false_positives():
+    known = "Watch Make finish one repeated task end to end."
+    # Segmento partido do Whisper tambem corrige.
+    assert correct_subtitle_text(
+        "Finish 1 repeated task end to end.",
+        known_text=known) == "finish one repeated task end to end."
+    assert subtitle_hook_gate_reasons("Finish one repeated task")
+    # Botao "Run once"/"Start" e ingles correto: nao barrar.
+    assert not subtitle_hook_gate_reasons("press Start, then click Run once")
+    # Verbo comum "make" nao vira marca; nome proprio nao rebaixa.
+    assert correct_subtitle_text(
+        "steps in make money fast", known_text=known) == \
+        "steps in make money fast"
+    assert correct_subtitle_text(
+        "Watch Make Google Forms connect", known_text=known) == \
+        "Watch Make Google Forms connect"
+    # CTA do tutorial Make nao fala "way four" (way 4 virou filtro).
+    s = build_manual_script(title="t", brief={},
+        affiliate_configured=True, affiliate_product="Make")
+    cta = s["scenes"][-1]["narration"]
+    assert "way four is your leak" not in cta
+    assert "this workflow is your leak" in cta
+
 if __name__ == "__main__":
     test_hook_product_make_and_lowercase()
     test_whisper_subtitle_corrected_from_known_script()
     test_make_tutorial_blueprint_and_demo_steps()
-    print("3/3 PASS")
+    test_subtitle_correction_no_false_positives()
+    print("4/4 PASS")

@@ -1769,25 +1769,30 @@ def generate_subtitles_locally(audio_path, job_id, known_text=None):
         model = _get_whisper_model()
         with _whisper_transcribe_lock:
             result = model.transcribe(audio_path, verbose=False, fp16=False)
+        # Whisper quebra marca/numero do hook ("Watch make
+        # Finish 1...") mesmo com roteiro correto: corrigir com
+        # o roteiro conhecido e falhar fechado se restar. Com
+        # roteiro conhecido, import quebrado tambem falha
+        # fechado (sem known_text, caminho legado segue).
+        correct_subtitle_text = subtitle_hook_gate_reasons = None
+        try:
+            from cloud_hub.manual_dynamic import (
+                correct_subtitle_text, subtitle_hook_gate_reasons)
+        except ImportError:
+            if known_text:
+                raise
         subs = SSAFile()
         for segment in result['segments']:
             start = int(segment['start'] * 1000)
             end = int(segment['end'] * 1000)
             text = segment['text'].strip()
-            # Whisper quebra marca/numero do hook ("Watch make
-            # Finish 1...") mesmo com roteiro correto: corrigir
-            # com o roteiro conhecido e falhar fechado se restar.
-            try:
-                from cloud_hub.manual_dynamic import (
-                    correct_subtitle_text, subtitle_hook_gate_reasons)
+            if correct_subtitle_text is not None:
                 text = correct_subtitle_text(text, known_text=known_text)
                 if segment['start'] < 15 and \
                         subtitle_hook_gate_reasons(text):
                     raise RuntimeError(
                         'legenda do hook quebrada apos correcao: '
                         + text[:80])
-            except ImportError:
-                pass
             subs.append(SSAEvent(start=start, end=end, text=text))
         subs.save(srt_path)
         return srt_path
