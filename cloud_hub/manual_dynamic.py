@@ -37,6 +37,10 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 MANUAL_FORMAT = "bofu_tutorial_v1"
 LEGACY_MANUAL_FORMAT = "manual_7_ways_v1"
+# Cache de roteiro: template/validacao mudou -> cache velho nao
+# reaproveita (hook quebrado persistiu na prova 26/12 22:28).
+# Bump manual + hash do template/validacao no carimbo.
+SCRIPT_CACHE_VERSION = 2
 SHOT_MIN_SECONDS = 5.0
 SHOT_MAX_SECONDS = 8.0
 SHOT_TARGET_SECONDS = 6.5
@@ -59,7 +63,7 @@ OVERLAY_BAND = (480, 200, 1440, 336)  # terco superior dentro da area visivel do
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
 # reaproveita silencioso.
-BLOCKLIST_VERSION = 9
+BLOCKLIST_VERSION = 10  # v10: kanban/task-board + aluguel ficticio (prova 26/12 22:28)
 HOOK_OPENING_SECONDS = 7.0
 HOOK_OPENING_SHOTS = 3
 SUBTITLE_ZONE_TOP = 820
@@ -371,6 +375,38 @@ def _clean_product(product: Optional[str]) -> str:
     return name or "the linked tool"
 
 
+def script_template_hash() -> str:
+    """Hash do template+validacao atuais (fonte das funcoes).
+
+    Mudou build/validate/WAYS -> hash muda -> cache antigo
+    regenera em vez de narrar hook de template velho."""
+    import inspect
+    parts = [str(SCRIPT_CACHE_VERSION), MANUAL_FORMAT]
+    # _way_narration/CHECKLIST sao a maior parte da narracao:
+    # fora do hash, mudanca neles reaproveitava cache velho.
+    for obj in (build_manual_script, validate_manual_script,
+                _clean_product, _way_narration):
+        try:
+            parts.append(inspect.getsource(obj))
+        except (OSError, TypeError):
+            parts.append(getattr(obj, "__name__", "?"))
+    parts.append(repr(WAYS))
+    parts.append(repr(CHECKLIST))
+    return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
+
+
+def stamp_script_cache(script: Dict[str, Any]) -> Dict[str, Any]:
+    script["cache_version"] = SCRIPT_CACHE_VERSION
+    script["template_hash"] = script_template_hash()
+    return script
+
+
+def script_cache_current(script: Any) -> bool:
+    return (isinstance(script, dict)
+            and script.get("cache_version") == SCRIPT_CACHE_VERSION
+            and script.get("template_hash") == script_template_hash())
+
+
 def build_manual_script(*, title: str, brief: Dict[str, Any],
                         affiliate_configured: bool,
                         language_code: str = "en-US",
@@ -474,7 +510,7 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     scenes.append({"index": 10, "section": "cta_affiliate",
                    "way_number": None, "narration": cta,
                    "on_screen_text": "WHICH WAY FIRST?"})
-    return {"source": "template_bofu_tutorial", "format": MANUAL_FORMAT,
+    return stamp_script_cache({"source": "template_bofu_tutorial", "format": MANUAL_FORMAT,
             "language": language_code, "title": title,
             "scenes": scenes,
             "disclosure": "AI-assisted production; no income promise; "
@@ -492,7 +528,7 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                     "cliffhanger_each_chapter": True,
                     "payoff_section": "checklist",
                     "verdict_section": "cta_affiliate",
-                    "demo_target_ratio": 0.65}}}
+                    "demo_target_ratio": 0.65}}})
 
 
 def validate_manual_script(script: Any, *,
@@ -723,7 +759,7 @@ _BEAT_QUERIES = {
              "person cancelling unused subscriptions laptop"],
     "checklist": ["checklist clipboard checking items pen",
                   "digital checklist dashboard screen demonstration",
-                  "planning checklist sticky notes wall"],
+                  "checklist review dashboard screen"],
     "cta_affiliate": ["person reviewing automation results dashboard screen",
                       "person comparing software cost report screen",
                       "person planning budget spreadsheet screen"],
@@ -883,7 +919,12 @@ _BLOCKED_PHRASES = ("subscription button", "subscription channel",
                     "asana app screen", "notion app screen",
                     "slack app screen", "jira app screen",
                     "trello app screen",
-                    "software logo screen", "kanban board screen",
+                    "software logo screen", "kanban board screen", "kanban",
+                    "task board", "project board", "cards in columns",
+                    "column cards", "task cards", "sticky notes",
+                    "rent due", "monthly rent", "rent payment",
+                    "lease agreement", "lease documents",
+                    "rental agreement", "rent bill",
                     "code screen", "screen with code",
                     "laptop with code", "monitor with code",
                     "programming language code",
@@ -1055,7 +1096,14 @@ _VETTING_BLOCKED_PHRASES = (
     "protest crowd", "protest march", "people on the street",
     "trello", "asana logo", "notion logo", "slack logo",
     "jira logo", "tool logo", "app logo", "software logo",
-    "kanban board", "code on a laptop", "code on the laptop",
+    "kanban board", "kanban", "task board", "project board",
+    "cards in columns", "cards arranged in columns",
+    "columns of cards", "task cards", "sticky notes board",
+    "sticky notes", "columns of sticky notes",
+    "rent due", "monthly rent", "rent payment", "lease agreement",
+    "lease documents", "lease papers",
+    "rental agreement", "rent bill", "rental property papers",
+    "code on a laptop", "code on the laptop",
     "screen showing code", "screen with code",
     "laptop showing code", "monitor showing code",
     "programming code on screen", "lines of programming",

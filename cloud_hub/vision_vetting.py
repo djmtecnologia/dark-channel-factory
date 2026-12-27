@@ -122,7 +122,7 @@ DEFAULT_TIMEOUT_SECONDS = 420
 # Pos-#43: cache hit reaproveitou aprovacoes anteriores a
 # blocklist v3/v4 (CAD/codigo voltaram). Versao entra na chave
 # e no meta: bump invalida todo cache antigo e re-veta.
-VETTING_CACHE_VERSION = 5  # blocklist v9 devtools/grafico
+VETTING_CACHE_VERSION = 6  # blocklist v10 kanban/aluguel: re-veta tudo
 
 
 def _env_int(name: str, default: int, lo: int, hi: int) -> int:
@@ -494,7 +494,9 @@ def vet_single_image(image_path: str, narration: str, intent: str,
         "JSON only: description, correspondence, "
         "incompatible_elements, relevance_score 0-100, decision "
         "APPROVE/REJECT, justification. REJECT code/glitch/"
-        "subscribe/green-screen/watermark/unrelated.")
+        "subscribe/green-screen/watermark/unrelated. REJECT "
+        "kanban/task-board/Trello-like columns of cards and "
+        "papers showing rent/lease/fictional money amounts.")
     parsed = client.generate(prompt, data, single_image_schema(),
                              cache_key_parts=f"single|{intent}")
     meta = parsed.pop("_vetting_meta", {})
