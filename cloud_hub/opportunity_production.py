@@ -2995,7 +2995,13 @@ class OpportunityProduction:
                         "page_url", "download_url", "license",
                         "license_url", "author", "attribution",
                         "attribution_required", "width", "height",
-                        "sha256", "hash_basis")}})
+                        "sha256", "hash_basis",
+                        # Demo real: sem estes campos o crop do
+                        # banner se perdia na materializacao e a
+                        # barrinha voltava no render (prova 21:26).
+                        "crop_top_ratio",
+                        "demo_segment_offset_seconds", "demo_kind",
+                        "demo_provenance", "demo_zoom")}})
         return materialized
 
 
@@ -4022,7 +4028,13 @@ class OpportunityProduction:
                         "page_url", "download_url", "license",
                         "license_url", "author", "attribution",
                         "attribution_required", "width", "height",
-                        "sha256", "hash_basis")}})
+                        "sha256", "hash_basis",
+                        # Demo real: sem estes campos o crop do
+                        # banner se perdia na materializacao e a
+                        # barrinha voltava no render (prova 21:26).
+                        "crop_top_ratio",
+                        "demo_segment_offset_seconds", "demo_kind",
+                        "demo_provenance", "demo_zoom")}})
         # Contrato scene-requests (Pipa Gemini web): grava pedido
         # por plano; cena ultra realista ja gerada tem prioridade
         # sobre banco licenciado. Ausente: fallback atual, prova
@@ -5734,7 +5746,14 @@ class OpportunityProduction:
                 "motion": shot.get("motion"),
                 "demo_crop_top_ratio": (
                     (shot.get("selected_asset") or {}).get(
+                        "crop_top_ratio")
+                    if (shot.get("selected_asset") or {}).get(
+                        "crop_top_ratio") is not None
+                    else (shot.get("demo_asset") or {}).get(
                         "crop_top_ratio")),
+                "demo_first": bool(shot.get("demo_first")),
+                "proof_demo_excerpt": bool(
+                    shot.get("proof_demo_excerpt")),
                 "demo_segment_offset_seconds": (
                     (shot.get("selected_asset") or {}).get(
                         "demo_segment_offset_seconds")),
@@ -5864,7 +5883,7 @@ class OpportunityProduction:
                 MUSIC_PROVENANCE if (getattr(
                     self, "_music_request", {}) or {})
                 .get("fulfilled") else None),
-            # QR so entra no render com janela CTA/way_4 real;
+            # QR so entra no render com janela de CTA final real;
             # prova truncada sem CTA: sem QR, sem rotulo.
             "affiliate_qr_windows": _qr_windows,
             "affiliate_qr_path": (qr.get("path") if _qr_windows

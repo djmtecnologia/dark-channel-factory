@@ -362,6 +362,12 @@ def _way_narration(index: int, way: Dict[str, Any],
 def _clean_product(product: Optional[str]) -> str:
     name = re.sub(r"[^\w .+&-]", " ", str(product or ""), flags=re.UNICODE)
     name = " ".join(name.split())[:40].strip()
+    # Marca minuscula quebra o hook ("Watch make Finish..."):
+    # nome todo minusculo alfabetico vira Capitalizado (Make);
+    # marcas com digito/simbolo (n8n) ficam como estao.
+    if name and name == name.lower() and any(c.isalpha() for c in name) \
+            and not any(c.isdigit() for c in name):
+        name = name[0].upper() + name[1:]
     return name or "the linked tool"
 
 
@@ -560,6 +566,29 @@ def validate_manual_script(script: Any, *,
                            "(o que o espectador leva)")
         if "?" not in hook_text:
             reasons.append("hook sem pergunta aberta (open loop)")
+        # Ingles quebrado da prova 21:26: "Watch make Finish 1
+        # repeated task" (marca minuscula + verbo capitalizado
+        # no meio + numeral). Rejeita p/ LLM/template corrigir.
+        hook_raw = str(scenes[0].get("narration") or "") \
+            if scenes and isinstance(scenes[0], dict) else ""
+        if re.search(r"\b[a-z]{2,}\s+(Finish|Start|Save|Cut|"
+                     r"Build|Automate|Run|Stop|Pay|Use|Try|Get|"
+                     r"See|Learn|Avoid|Replace|Turn|Send|Create)\b",
+                     hook_raw):
+            reasons.append("hook com verbo capitalizado no meio "
+                           "da frase (ingles quebrado)")
+        if re.search(r"\b1\s+(repeated|task)\b", hook_raw):
+            reasons.append("hook com numeral '1' (usar 'one')")
+        _prod = _clean_product(affiliate_product) \
+            if affiliate_product else ""
+        for _tok in _prod.split():
+            if _tok[:1].isupper() and re.search(
+                    r"\b" + re.escape(_tok.lower()) + r"\b",
+                    hook_raw):
+                reasons.append(
+                    f"hook com marca minuscula ({_tok.lower()!r}; "
+                    f"esperado {_tok!r})")
+                break
         _tail = " ".join(str(s.get("narration") or "").lower()
                          for s in scenes[-2:] if isinstance(s, dict))
         if "payoff" not in _tail:
@@ -2731,16 +2760,23 @@ def shot_sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 def affiliate_qr_windows(script_scenes, proof_seconds=None):
-    """Janelas QR: so way_4/CTA real da narracao.
+    """Janelas QR: SO no CTA final narrado (prova 21:26).
 
-    Prova truncada sem CTA/way_4 nao mostra QR nem promete:
-    sem janela real, lista vazia (nada de ultimos 12s).
-    proof_seconds None/0 = render cheio sem corte; valor
-    invalido (bool/NaN/inf/negativo/texto) = sem QR."""
+    QR sobre way_4/B-roll antes da demo (45s, reuniao) e proibido:
+    janela so em cena cta_affiliate que seja a ultima secao e
+    comece depois do primeiro plano demo marcado. Prova truncada
+    sem CTA real incluido nao mostra QR. proof_seconds None/0 =
+    render cheio; invalido (bool/NaN/inf/negativo/texto) = sem QR.
+    """
+    scenes = [sc for sc in (script_scenes or [])
+              if isinstance(sc, dict)]
+    sections = [str(sc.get("section") or "") for sc in scenes
+                if str(sc.get("section") or "")]
+    if not sections or sections[-1] != "cta_affiliate":
+        return []
     windows, cursor = [], 0.0
-    for scene in script_scenes or []:
-        if not isinstance(scene, dict):
-            continue
+    first_demo_start = None
+    for scene in scenes:
         _dur = scene.get("duration_seconds")
         try:
             duration = 0.0 if isinstance(_dur, bool) else \
@@ -2749,18 +2785,20 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
             duration = 0.0
         if not math.isfinite(duration) or duration < 0:
             duration = 0.0
-        way = scene.get("way_number")
-        try:
-            way = int(way) if way is not None and not \
-                isinstance(way, bool) else None
-        except (TypeError, ValueError):
-            way = None
-        if duration > 0 and (way == 4 or
-                scene.get("section") in ("cta_affiliate",
-                                         "way_4")):
+        asset = scene.get("selected_asset") or {}
+        is_demo = bool(scene.get("demo_first")
+                       or scene.get("proof_demo_excerpt")
+                       or scene.get("demo_asset")
+                       or (isinstance(asset, dict)
+                           and asset.get("source") == "demo_real"))
+        if is_demo and first_demo_start is None:
+            first_demo_start = cursor
+        if duration > 0 and scene.get("section") == "cta_affiliate":
             windows.append([round(cursor, 2),
                             round(cursor + duration, 2)])
         cursor += duration
+    if first_demo_start is not None:
+        windows = [w for w in windows if w[0] >= first_demo_start]
     if proof_seconds is not None and proof_seconds != 0:
         try:
             limit = float(proof_seconds)

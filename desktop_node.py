@@ -3571,7 +3571,14 @@ def render_video(job_data):
                 continue
 
             cenas.append(p)
-            demo_crops.append(scene.get('demo_crop_top_ratio') if isinstance(scene, dict) else None)
+            _dcrop = scene.get('demo_crop_top_ratio') if isinstance(scene, dict) else None
+            if _dcrop is None and isinstance(scene, dict) and (
+                    (scene.get('selected_asset') or {}).get('source') == 'demo_real'
+                    or scene.get('demo_first') or scene.get('proof_demo_excerpt')):
+                # Demo sem ratio propagado: padrao seguro remove
+                # barra/banner do topo (prova 21:26), nunca zero.
+                _dcrop = 0.12
+            demo_crops.append(_dcrop)
             try:
                 ts = scene.get("timestamp", "0:00-0:10")
                 parts = ts.split("-")

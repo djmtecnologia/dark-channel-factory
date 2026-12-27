@@ -5,7 +5,7 @@ from cloud_hub.manual_dynamic import candidate_relevance, generic_broll_penalty
 
 
 def test_demo_crop_default_and_configurable(tmp_path):
-    assert demo_crop_top_ratio({"demo_kind": "workflow"}) == 0.08
+    assert demo_crop_top_ratio({"demo_kind": "workflow"}) == 0.12
     assert demo_crop_top_ratio(
         {"demo_kind": "workflow", "crop_top_ratio": 0.12}) == 0.12
     assert demo_crop_top_ratio(
@@ -26,7 +26,7 @@ def test_demo_satisfied_carries_crop(tmp_path):
                "workflow_steps": ["open", "run"]}]
     rep = validate_demo_assets(shots, assets, asset_root=str(tmp_path))
     assert rep["ok"], rep
-    assert rep["satisfied"][0]["crop_top_ratio"] == 0.08
+    assert rep["satisfied"][0]["crop_top_ratio"] == 0.12
 
 
 def test_generic_broll_rebaixado_vs_dashboard():

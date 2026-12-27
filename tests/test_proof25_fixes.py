@@ -17,7 +17,7 @@ def test_blocklist_v7():
  assert not vetting_description_blocked("dashboard without app icons")
 def test_qr_windows():
  scenes=[{"duration_seconds":60,"way_number":1},{"duration_seconds":60,"way_number":4},{"duration_seconds":60,"way_number":5},{"duration_seconds":30,"section":"cta_affiliate"}]
- assert affiliate_qr_windows(scenes)==[[60,120],[180,210]]
+ assert affiliate_qr_windows(scenes)==[[180,210]]  # so CTA final, nunca way_4/B-roll
  assert affiliate_qr_windows([{"duration_seconds":63,"way_number":1}],60)==[]  # prova sem CTA: sem QR
 def test_qr_enable(tmp_path=None):
  import tempfile,os,struct,zlib
@@ -46,7 +46,7 @@ def test_blocklist_v7_no_false_positive():
  assert not vetting_description_blocked("woman applying face mask skincare")
 
 def test_qr_windows_robust_and_scaled():
- assert affiliate_qr_windows([{"duration_seconds":"60","way_number":"4"},{"duration_seconds":float("nan")},{"duration_seconds":30,"section":"cta_affiliate"}])==[[0,90]]
+ assert affiliate_qr_windows([{"duration_seconds":"60","way_number":"4","section":"way_4"},{"duration_seconds":float("nan")},{"duration_seconds":30,"section":"cta_affiliate"}])==[[60,90]]
  assert affiliate_qr_windows([{"duration_seconds":"abc","way_number":4}])==[]
 
 def test_incompatible_rejected_rest_ok():
