@@ -848,6 +848,29 @@ def build_architect_script(package: Dict[str, Any], *,
         f"{tool} finished workflow; blueprint CTA",
         "on_screen_text": "BLUEPRINT IN DESCRIPTION"})
     titles = ((package.get("seo") or {}).get("titles") or [])
+    # Review #79: capitulos da descricao do pacote seguiam a
+    # spec (hook 0:45, total 12min), nao o roteiro renderizavel
+    # (~10min, hook curto). Regrava timestamps reais por cena.
+    _desc = str(package.get("description") or "")
+    if _desc:
+        _cursor = 0.0
+        _chapter_lines = []
+        for _scene in scenes:
+            _chapter_lines.append(
+                f"{int(_cursor // 60):02d}:{int(_cursor % 60):02d} "
+                f"{_scene.get('architect_beat')}")
+            _cursor += _words(str(_scene.get("narration") or "")) \
+                / WORDS_PER_SECOND
+        _lines, _replaced = [], False
+        for _line in _desc.splitlines():
+            if re.match(r"^\d{2}:\d{2} ", _line):
+                if not _replaced:
+                    _lines.extend(_chapter_lines)
+                    _replaced = True
+                continue
+            _lines.append(_line)
+        if _replaced:
+            _desc = "\n".join(_lines)
     script = {
         "source": "content_architect", "format": ARCHITECT_FORMAT,
         "language": language_code,
@@ -864,7 +887,7 @@ def build_architect_script(package: Dict[str, Any], *,
                 "thumbnail_concept"),
             "chapters": [s["architect_beat"] for s in scenes],
             "asset_map": package.get("asset_map"),
-            "description": package.get("description"),
+            "description": _desc or package.get("description"),
             "pinned_comment": package.get("pinned_comment"),
             "affiliate": package.get("affiliate"),
             "stack_status": package.get("stack_status")},
@@ -946,7 +969,8 @@ def validate_architect_script(script: Any, *,
 
 
 def architect_proof_report(script: Dict[str, Any],
-                           shots: Sequence[Dict[str, Any]]
+                           shots: Sequence[Dict[str, Any]],
+                           *, require_assets: bool = False
                            ) -> Dict[str, Any]:
     """Gate da prova: formato novo visivel ou reprova.
 
@@ -980,6 +1004,26 @@ def architect_proof_report(script: Dict[str, Any],
     if licensed:
         errors.append(
             f"prova com {len(licensed)} plano(s) licenciado/B-roll")
+    # Review #79: gate pre-materializacao contava kind=demo sem
+    # asset; pos-materializacao exige demo_real de verdade e
+    # barra substituicao por cena gerada/licenciada.
+    substituted = [s for s in shots or []
+                   if s.get("kind") == "demo"
+                   and (s.get("selected_asset") or {}).get("source")
+                   not in (None, "demo_real")]
+    if substituted:
+        errors.append(
+            f"prova com {len(substituted)} plano(s) demo "
+            "substituido(s) por asset nao-demo")
+    if require_assets:
+        missing_asset = [s for s in shots or []
+                         if s.get("kind") == "demo"
+                         and (s.get("selected_asset") or {})
+                         .get("source") != "demo_real"]
+        if missing_asset:
+            errors.append(
+                f"prova com {len(missing_asset)} plano(s) demo "
+                "sem asset demo_real materializado (missing_demo)")
     if generic:
         errors.append("prova com B-roll generico "
                       "(calculadora/papel/aluguel/codigo/...)")
@@ -2042,8 +2086,12 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             visual = str(scene.get("visual_kind") or "demo")
             words = _words(str(scene.get("narration") or ""))
             section_seconds = max(3.0, words / WORDS_PER_SECOND)
-            count = max(1, int(round(
-                section_seconds / SHOT_TARGET_SECONDS)))
+            # Review #79: round() deixava mapa grafico de 9,5s
+            # parado na prova; teto de corte 8s por plano.
+            count = max(1, int(math.ceil(
+                section_seconds / SHOT_MAX_SECONDS)),
+                int(round(section_seconds
+                          / SHOT_TARGET_SECONDS)))
             if section == "hook":
                 count = max(3, int(round(
                     section_seconds / 3.0)))  # cortes abertura

@@ -139,6 +139,38 @@ def test_architect_can_be_disabled_only_by_env(monkeypatch):
     assert OpportunityProduction._architect_enabled() is True
 
 
+
+def test_review79_graphic_cap_description_and_asset_gate():
+    # Mapa grafico nao pode virar plano parado >8s na prova.
+    script, _ = _script()
+    shots = build_shot_list(script)
+    assert max(s["duration_seconds"] for s in shots) <= 8.0
+    # Capitulos da descricao seguem o roteiro real (hook curto),
+    # nao a spec do pacote (hook 0:45 / total 12min).
+    desc = script["content_architect"]["description"]
+    assert "00:00 hook" in desc
+    assert "00:45 mapa_logico" not in desc
+    # Gate pos-materializacao: demo sem asset demo_real reprova,
+    # substituicao por cena gerada reprova mesmo sem require.
+    proof_script, proof_shots = proof_slice(
+        script, shots, 60, include_demo=True)
+    report = architect_proof_report(
+        proof_script, proof_shots, require_assets=True)
+    assert not report["ok"]
+    assert any("missing_demo" in e for e in report["errors"])
+    fake = [dict(s) for s in proof_shots]
+    for shot in fake:
+        if shot["kind"] == "demo":
+            shot["selected_asset"] = {
+                "source": "pipa_gemini_web_scene"}
+    report = architect_proof_report(proof_script, fake)
+    assert not report["ok"]
+    assert any("substituido" in e for e in report["errors"])
+    # Pinned blueprint do pacote chega ao script p/ o resultado.
+    pinned = script["content_architect"]["pinned_comment"]
+    assert "blueprint" in pinned.lower()
+    assert AFFILIATE["url"] in pinned
+
 if __name__ == "__main__":
     import tempfile
     for name, fn in sorted(list(globals().items())):
