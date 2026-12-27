@@ -375,6 +375,118 @@ def _clean_product(product: Optional[str]) -> str:
     return name or "the linked tool"
 
 
+# Blueprint tutorial original (referencia estrutural 26/12, sem
+# copiar footage/rosto/voz/texto de terceiros): resultado ->
+# cenario -> trigger formulario ficticio -> filtro -> acao ->
+# Run once -> output -> custo/limites -> veredito -> CTA.
+MAKE_TUTORIAL_BLUEPRINT = [
+    {"chapter": "hook_result", "demo_step": "show_finished_output_first"},
+    {"chapter": "create_scenario", "demo_step": "create_blank_scenario"},
+    {"chapter": "form_trigger", "demo_step": "add_form_watch_responses_trigger_fictional_form"},
+    {"chapter": "connect_form", "demo_step": "connect_fictional_form_and_pick_test_response"},
+    {"chapter": "filter", "demo_step": "add_filter_only_valid_fictional_entries"},
+    {"chapter": "action", "demo_step": "add_action_that_saves_or_sends_result"},
+    {"chapter": "run_once", "demo_step": "click_run_once"},
+    {"chapter": "output", "demo_step": "show_success_output_and_execution_log"},
+    {"chapter": "cost_limits", "demo_step": "show_plan_credits_and_limits_official_page"},
+    {"chapter": "verdict_cta", "demo_step": "verdict_and_affiliate_cta_qr"},
+]
+MAKE_DEMO_RECORDING_CHECKLIST = [
+    "dados 100% ficticios (formulario/respostas de teste)",
+    "sem e-mail, chat, banner de agente ou notificacao na tela",
+    "gravar um trecho por capitulo do blueprint, na ordem",
+    "zoom nos cliques: trigger, filtro, Run once, output",
+    "mostrar output de sucesso e log, sem dados pessoais",
+]
+MAKE_TUTORIAL_WAYS = [
+    ("Create the scenario before you touch any settings",
+     "a blank Make scenario named for the job it finishes",
+     "check the current free-plan limits before you learn",
+     "starting from a giant template you cannot debug"),
+    ("Use a fictional form as the trigger",
+     "a test form response with invented data only",
+     "one operation per test response you send",
+     "testing with real customer data on camera"),
+    ("Connect the form and pick one test response",
+     "the trigger reads the fictional answers you just sent",
+     "reconnecting accounts costs setup time; verify credit rules",
+     "skipping the test response and guessing field names"),
+    ("Add a filter so junk never runs the scenario",
+     "only complete fictional entries pass the filter",
+     "verify how filtered-out entries count in the current plan",
+     "letting every empty submission trigger paid actions"),
+    ("Add one action that finishes the job",
+     "the result lands where a human can review it today",
+     "verify how each module run counts toward usage",
+     "chaining five actions before the first one works"),
+    ("Click Run once and read the output like an auditor",
+     "green checks plus an execution log you can inspect",
+     "a failed run still teaches you where it broke",
+     "turning on scheduling before Run once succeeds"),
+    ("Price the limits before you scale the scenario",
+     "credits and operations measured from your own test runs",
+     "the honest price is usage, not the entry plan",
+     "scaling first and discovering the ceiling later"),
+]
+
+
+def correct_subtitle_text(text, known_text=None, product=None):
+    """Corrige legenda Whisper usando o roteiro conhecido.
+
+    Causa raiz 26/12 23:30: roteiro correto ("Watch Make finish
+    one..."), Whisper transcreveu "Watch make Finish 1...".
+    Marca conhecida volta a capitalizada, verbo apos marca volta
+    a minusculo e "1 repeated/task" volta a "one" quando o
+    roteiro conhecido diz "one"."""
+    out = str(text or "")
+    prod = _clean_product(product) if product else ""
+    if not prod and known_text:
+        m = re.search(r"\bWatch\s+([A-Z][\w&.-]*)\s+finish\s+one\b",
+                      str(known_text))
+        prod = m.group(1) if m else ""
+    verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
+             "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
+    if prod:
+        low = re.escape(prod.lower())
+        # So posicao de marca (watch/try/use/see): "in make money"
+        # e verbo comum, nao pode virar "in Make money".
+        out = re.sub(r"\b([Ww]atch|[Tt]ry|[Uu]se|[Ss]ee)\s+"
+                     + low + r"\b", lambda m: m.group(1) + " " + prod, out)
+        # So verbo conhecido volta a minusculo: nome proprio apos a
+        # marca ("Make Google Forms") nao pode ser rebaixado.
+        out = re.sub(r"\b" + re.escape(prod) + r"\s+(" + verbs + r")\b",
+                     lambda m: prod + " " + m.group(1).lower(), out)
+    # Whisper pode partir o hook em segmentos ("Watch make" /
+    # "Finish 1 repeated..."): segmento comecando no verbo
+    # capitalizado tambem corrige quando o roteiro diz o verbo
+    # minusculo.
+    if known_text:
+        m = re.match(r"^(" + verbs + r")\b", out)
+        if m and re.search(r"\b" + m.group(1).lower() + r"\s+one\b",
+                           str(known_text)):
+            out = m.group(1).lower() + out[m.end(1):]
+    if known_text and re.search(r"\bone\s+(repeated|task)\b",
+                                 str(known_text), re.I):
+        out = re.sub(r"\b1\s+(repeated|task)\b", r"one \1", out)
+    return out
+
+
+def subtitle_hook_gate_reasons(text):
+    """Gate fail-closed: hook quebrado na legenda bloqueia render."""
+    reasons = []
+    # "click/press Run once" e ingles correto (botao): nao barrar.
+    if re.search(r"\b(?!(?:click|press|tap|hit|choose|select)\s)"
+                 r"[a-z]{2,}\s+(Finish|Start|Save|Cut|Build|"
+                 r"Automate|Run|Stop|Pay|Use|Try|Get|See|Learn|"
+                 r"Avoid|Replace|Turn|Send|Create)\b", str(text or "")):
+        reasons.append("legenda hook com verbo capitalizado no meio")
+    if re.search(r"^Finish\s+(one|1)\b", str(text or "")):
+        reasons.append("legenda hook partida com verbo capitalizado")
+    if re.search(r"\b1\s+(repeated|task)\b", str(text or "")):
+        reasons.append("legenda hook com numeral '1'")
+    return reasons
+
+
 def script_template_hash() -> str:
     """Hash do template+validacao atuais (fonte das funcoes).
 
@@ -392,6 +504,8 @@ def script_template_hash() -> str:
             parts.append(getattr(obj, "__name__", "?"))
     parts.append(repr(WAYS))
     parts.append(repr(CHECKLIST))
+    parts.append(repr(MAKE_TUTORIAL_BLUEPRINT))
+    parts.append(repr(MAKE_TUTORIAL_WAYS))
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()[:16]
 
 
@@ -435,7 +549,14 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
         scenes.append({
             "index": i + 1, "section": f"way_{i}", "way_number": i,
             "narration": _way_narration(
-                i, way,
+                i, ({"title": MAKE_TUTORIAL_WAYS[i-1][0],
+                     "steps": [MAKE_TUTORIAL_WAYS[i-1][0],
+                               "Follow the demo step on screen",
+                               "Check the output before moving on"],
+                     "example": MAKE_TUTORIAL_WAYS[i-1][1],
+                     "cost": MAKE_TUTORIAL_WAYS[i-1][2],
+                     "mistake": MAKE_TUTORIAL_WAYS[i-1][3]}
+                    if product.lower() == "make" else way),
                 affiliate_product=(
                     _clean_product(affiliate_product)
                     if affiliate_configured else None),
@@ -473,8 +594,11 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
             "Verdict: worth it only if it replaces manual hours; "
             "skip it if the task is rare. Your move today: run the checklist, pick the one way "
             "that attacks your biggest leak, and finish it this "
-            f"week. If way four is your leak, {product} is the "
-            "tool demonstrated in this video for that repeated "
+            "week. "
+            + (f"If this workflow is your leak, {product} is the "
+               if product.lower() == "make" else
+               f"If way four is your leak, {product} is the ")
+            + "tool demonstrated in this video for that repeated "
             "manual task, with human review kept in the loop. "
             "The link is in the description and in the pinned "
             "comment"
@@ -513,6 +637,14 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     return stamp_script_cache({"source": "template_bofu_tutorial", "format": MANUAL_FORMAT,
             "language": language_code, "title": title,
             "scenes": scenes,
+            "tutorial_blueprint": (MAKE_TUTORIAL_BLUEPRINT
+                if product.lower() == "make" else []),
+            "demo_steps_expected": ([b["demo_step"] for b in
+                MAKE_TUTORIAL_BLUEPRINT]
+                if product.lower() == "make" else []),
+            "demo_recording_checklist": (
+                MAKE_DEMO_RECORDING_CHECKLIST
+                if product.lower() == "make" else []),
             "disclosure": "AI-assisted production; no income promise; "
                           "costs must be verified by the viewer.",
             "editorial": {

@@ -66,6 +66,33 @@ DEMO_CONTRACT_VERSION = "demo_contract_v1"
 DEMO_DEFAULT_CROP_TOP_RATIO = 0.12
 DEMO_MAX_CROP_TOP_RATIO = 0.25
 
+# Passos esperados da demo tutorial Make (blueprint original
+# 26/12): registro deve declarar estes demo_steps, dados
+# ficticios, sem e-mail/chat/banner na gravacao.
+EXPECTED_DEMO_STEPS = {
+    "make": [
+        "show_finished_output_first", "create_blank_scenario",
+        "add_form_watch_responses_trigger_fictional_form",
+        "connect_fictional_form_and_pick_test_response",
+        "add_filter_only_valid_fictional_entries",
+        "add_action_that_saves_or_sends_result",
+        "click_run_once", "show_success_output_and_execution_log",
+        "show_plan_credits_and_limits_official_page",
+        "verdict_and_affiliate_cta_qr",
+    ],
+}
+DEMO_RECORDING_CHECKLIST = [
+    "dados ficticios apenas", "sem e-mail/chat/banner visivel",
+    "um trecho por capitulo, na ordem do blueprint",
+    "zoom em trigger/filtro/Run once/output",
+]
+
+
+def expected_demo_steps(tool):
+    return list(EXPECTED_DEMO_STEPS.get(
+        str(tool or "").strip().lower(), []))
+
+
 
 def demo_crop_top_ratio(asset):
     """Ratio de crop do topo validado ou None se invalido."""
