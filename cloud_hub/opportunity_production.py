@@ -88,6 +88,7 @@ from cloud_hub.manual_dynamic import (
     hook_overlay_allowed, motion_graphic_text, render_graphic_card,
     render_graphic_overlay, render_hook_overlay,
     rhythm_gate, rescue_deficit, select_shot_candidates,
+    script_cache_current, stamp_script_cache,
     validate_manual_script,
 )
 from cloud_hub.pipa_media import (
@@ -2477,6 +2478,8 @@ class OpportunityProduction:
                            cached_script and (
                                cached_script.get("format")
                                != MANUAL_FORMAT
+                               or not script_cache_current(
+                                   cached_script)
                                or (cached_estimated is not None
                                    and cached_estimated
                                    < SCRIPT_MIN_ESTIMATED_SECONDS)))},
@@ -2684,6 +2687,7 @@ class OpportunityProduction:
             next_video_topic=brief.get("next_video_topic"),
             qr_available=self._qr_available())["scenes"]
         if cached and cached.get("format") == MANUAL_FORMAT and \
+                script_cache_current(cached) and \
                 not validate_manual_script(
                     cached,
                     affiliate_configured=bool(affiliate.get("url")),
@@ -2751,6 +2755,7 @@ class OpportunityProduction:
                         qr_available=self._qr_available(),
                         language_code=language_code)
                     if not reasons:
+                        stamp_script_cache(candidate)
                         candidate.setdefault("source", "llm_local")
                         candidate["language"] = language_code
                         candidate["title"] = title
@@ -3089,6 +3094,9 @@ class OpportunityProduction:
             "candlestick/trading/stock charts or any graph/chart "
             "screen, "
             "Trello/Asana/Notion/Slack/Jira or any tool/app logo, "
+            "kanban/task/project boards or columns of task cards "
+            "(even without a visible logo), papers/documents "
+            "showing rent, lease or fictional money amounts, "
             "CAD/3D rendering or architectural models, blurred "
             "hands, abstract/random-number graphs, cartoon or "
             "flat/2D animation characters, medical heart/ECG "
