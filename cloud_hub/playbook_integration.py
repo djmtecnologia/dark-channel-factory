@@ -249,10 +249,12 @@ def apply_demo_assets(shots, demo_report, production_dir):
             continue
         if not (shot.get("section") == "way_4"
                 or shot.get("way_number") == 4
-                or shot.get("demo_first")):
+                or shot.get("demo_first")
+                or shot.get("kind") == "demo"):
             continue
         item = satisfied.get(f"way_4_demo_{shot.get('index')}")
-        if not item and shot.get("demo_first"):
+        if not item and (shot.get("demo_first")
+                         or shot.get("kind") == "demo"):
             # Demo-first: reusa o workflow validado (video vence
             # imagem) com segmento/zoom proprios por plano.
             workflow = [v for v in satisfied.values()

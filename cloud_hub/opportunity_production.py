@@ -77,8 +77,9 @@ from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
     BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows,
     MIN_RELEVANCE_SCORE,
-    PHOTO_MAX_RATIO, WAYS,
-    build_manual_script, vetting_description_blocked,
+    ARCHITECT_FORMAT, PHOTO_MAX_RATIO, WAYS,
+    architect_proof_report, build_architect_script,
+    build_manual_script, validate_architect_script, vetting_description_blocked,
     blocked_candidate_reason, build_shot_list,
     candidate_rank_score, candidate_relevance, contact_sheet_vetting,
     merge_rescue_vetting,
@@ -2415,10 +2416,18 @@ class OpportunityProduction:
             "opportunity_id": opp["id"],
             "opportunity_status": opp["status"],
             "score": opp.get("score"),
-            "title_final": manual_title(opp.get("brief") or {}),
+            "title_final": self._architect_title(
+                opp, opp.get("brief") or {},
+                self._affiliate(opp, profile),
+                _LANGUAGE_CODES.get(
+                    (profile.language or "en")[:2], "en-US"),
+                rank=rank),
             "title_approved_original": opp.get("title_final")
             or opp.get("title_suggested"),
-            "editorial_format": MANUAL_FORMAT,
+            "editorial_format": (ARCHITECT_FORMAT
+                if self._architect_enabled() else MANUAL_FORMAT),
+            "content_architect": {
+                "enabled": self._architect_enabled()},
             "dynamic_shots": {
                 "target_shot_seconds": [5, 8],
                 "expected_shots_full": [80, 100],
@@ -2511,7 +2520,11 @@ class OpportunityProduction:
                 profile_key=opp["profile_key"],
                 language=(profile.language or "en"),
                 handle=profile.channel_handle,
-                title=manual_title(opp.get("brief") or {}),
+                title=self._architect_title(
+                    opp, opp.get("brief") or {}, affiliate,
+                    _LANGUAGE_CODES.get(
+                        (profile.language or "en")[:2], "en-US"),
+                    rank=rank),
                 affiliate=affiliate,
                 shots=[{"index": 1, "section": "way_4",
                         "way_number": 4,
@@ -2674,11 +2687,133 @@ class OpportunityProduction:
         return bool(importlib.util.find_spec("qrcode")
                     or importlib.util.find_spec("segno"))
 
+    # -- content architect (caminho real, Derik 27/12) -------------
+    @staticmethod
+    def _architect_enabled() -> bool:
+        # Padrao LIGADO: prova/longo usam content_architect.
+        # OPP_CONTENT_ARCHITECT=0 volta ao template legado (so
+        # diagnostico; gate da prova architect nao se aplica).
+        return os.getenv("OPP_CONTENT_ARCHITECT", "1").strip() \
+            .lower() not in ("0", "false", "off", "no")
+
+    def _architect_package(self, opp, brief, affiliate,
+                           language_code, rank=None):
+        """Pacote architect do perfil: idioma/pilar/ferramenta.
+
+        Cache por oportunidade na execucao (titulo/roteiro/
+        descricao saem do MESMO pacote). Pilar: env
+        OPP_CONTENT_PILLAR ou rotacao 50/30/20 pelo rank.
+        """
+        cache = getattr(self, "_architect_cache", None)
+        if cache is None:
+            cache = self._architect_cache = {}
+        key = str(opp.get("id") or "")
+        if key in cache:
+            return cache[key]
+        from cloud_hub.content_architect import (
+            PILLARS, build_content_package, choose_pillar)
+        idioma = {"en": "EN-US", "es": "ES", "fr": "FR",
+                  "de": "DE"}.get(
+                      str(language_code or "en")[:2].lower(),
+                      "EN-US")
+        pilar = os.getenv("OPP_CONTENT_PILLAR", "").strip() \
+            .lower()
+        if pilar not in PILLARS:
+            pilar = choose_pillar(max(0, int(rank or 1) - 1))
+        tool = (derive_demo_tool(affiliate, opp, brief,
+                                 self._bofu_plan_for_architect())
+                or "Make")
+        theme = _clean(brief.get("angle"), 80) or _clean(
+            brief.get("problem"), 80) or \
+            "repeated manual tasks"
+        try:
+            config = load_affiliates_config(
+                os.getenv("OPP_AFFILIATES_CONFIG") or None)
+        except (ValueError, OSError):
+            config = {"products": {}}
+        # Link real do afiliado configurado entra na config do
+        # pacote (nunca inventado): Make en-US do OPP_AFFILIATE_JSON.
+        if affiliate.get("url") and affiliate.get("product_name"):
+            products = config.setdefault("products", {})
+            slug = str(affiliate["product_name"]).lower() \
+                .replace(".com", "").strip()
+            entry = products.setdefault(slug, {})
+            entry.setdefault("name", affiliate["product_name"])
+            links = entry.setdefault("links", {})
+            region = {"EN-US": "en-US", "ES": "es-ES",
+                      "FR": "fr-FR", "DE": "de-DE"}[idioma]
+            # Placeholder/SEU_LINK nunca vence link real config.
+            if "SEU_LINK" in str(links.get(region) or "") or \
+                    not links.get(region):
+                links[region] = affiliate["url"]
+        price_evidence = None
+        for product in (config.get("products") or {}).values():
+            if isinstance(product, dict) and str(
+                    product.get("name") or "").casefold() == \
+                    tool.casefold():
+                price_evidence = product.get("cost_evidence")
+                break
+        package = build_content_package(
+            idioma_alvo=idioma, pilar=pilar,
+            ferramenta_foco=tool, tema_video=theme,
+            config=config,
+            affiliate_product=tool.lower().replace(".com", ""),
+            price_evidence=price_evidence, target_words=1850)
+        cache[key] = package
+        return package
+
+    def _bofu_plan_for_architect(self):
+        # _bofu_plan exige profile; architect nao depende dele.
+        return None
+
+    def _architect_title(self, opp, brief, affiliate,
+                         language_code, rank=None):
+        if not self._architect_enabled():
+            return manual_title(brief)
+        try:
+            package = self._architect_package(
+                opp, brief, affiliate, language_code, rank=rank)
+        except (ValueError, OSError):
+            return manual_title(brief)
+        titles = (package.get("seo") or {}).get("titles") or []
+        return titles[0] if titles else manual_title(brief)
+
     def _build_script(self, opp: Dict[str, Any], brief: Dict[str, Any],
                       scenes: List[Dict[str, Any]], title: str,
                       affiliate: Dict[str, Any], language_code: str,
                       cached: Optional[Dict[str, Any]]
                       ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        if self._architect_enabled():
+            # Caminho real architect (27/12): roteiro/estrutura
+            # do pacote, sem LLM e sem cache do template antigo.
+            package = self._architect_package(
+                opp, brief, affiliate, language_code,
+                rank=getattr(self, "_architect_rank", None))
+            script = build_architect_script(
+                package, language_code=language_code,
+                affiliate_configured=bool(affiliate.get("url")),
+                qr_available=self._qr_available())
+            reasons = validate_architect_script(
+                script,
+                affiliate_configured=bool(affiliate.get("url")))
+            if reasons:
+                raise OpportunityBlocked(
+                    "roteiro content_architect invalido: "
+                    + "; ".join(reasons))
+            self._architect_script = script
+            return script, {
+                "source": "content_architect",
+                "format": ARCHITECT_FORMAT,
+                "llm_calls_used": 0, "cached": False,
+                "pilar": package.get("pilar"),
+                "idioma_alvo": package.get("idioma_alvo"),
+                "ferramenta_foco": package.get("ferramenta_foco"),
+                "seo_titles": (package.get("seo") or {}).get(
+                    "titles"),
+                "thumbnail_concept": (package.get("seo") or {})
+                .get("thumbnail_concept"),
+                "chapters": (script.get("content_architect")
+                             or {}).get("chapters")}
         manual_scenes = build_manual_script(
             title=title, brief=brief,
             affiliate_configured=bool(affiliate.get("url")),
@@ -3900,7 +4035,7 @@ class OpportunityProduction:
                 # nunca reusar card antigo fora do idioma.
                 _overlay_base = None
                 for _prev in reversed(materialized):
-                    if _prev.get("kind") == "licensed" and \
+                    if _prev.get("kind") in ("licensed", "demo") and \
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
@@ -4020,12 +4155,17 @@ class OpportunityProduction:
                     shot["hook_overlay_burned"] = True
                     shot["motion"] = "ken_burns_strong"
                     origin = "hook_overlay"
-            if sha in downloaded_hashes:
+            _demo_segment = (
+                asset.get("source") == "demo_real"
+                and shot.get("demo_segment_offset_seconds")
+                is not None)
+            if sha in downloaded_hashes and not _demo_segment:
                 raise OpportunityBlocked(
                     f"plano {index}: arquivo idêntico ao plano "
                     f"{downloaded_hashes[sha]} (dedup SHA256); "
                     "produção recusada sem repetir cena")
-            downloaded_hashes[sha] = index
+            if not _demo_segment:
+                downloaded_hashes[sha] = index
             materialized.append({
                 **shot, "local_asset_path": str(path),
                 "asset_origin": origin,
@@ -4054,7 +4194,9 @@ class OpportunityProduction:
         _mix_plan = plan_scene_mix(materialized)
         for m in materialized:
             _role = _mix_plan.get(int(m.get("index") or 0), {})
-            m["mix_role"] = _role.get("mix_role", "licensed")
+            m["mix_role"] = ("demo" if m.get("kind") == "demo"
+                             else _role.get("mix_role",
+                                            "licensed"))
             m["camera_motion"] = _role.get("camera_motion", "cut")
             if m.get("hook_overlay_burned"):
                 # Still do hook: motion real de render e Ken
@@ -5520,10 +5662,14 @@ class OpportunityProduction:
         language_code = _LANGUAGE_CODES.get(
             (profile.language or "en")[:2], "en-US")
         brief = opp.get("brief") or {}
-        # Formato manual aprovado por Derik (2026-12-15): título
-        # "7 Ways..." derivado do problema/dor, sem copiar viral.
-        title = manual_title(brief)
         affiliate = self._affiliate(opp, profile)
+        self._architect_rank = resolved_rank
+        # Titulo do content_architect (SEO do pilar); "7 Ways"
+        # so no legado OPP_CONTENT_ARCHITECT=0.
+        title = self._architect_title(
+            opp, brief, affiliate, language_code,
+            rank=resolved_rank)
+        self._title_final = title
         plan = self._plan(opp, resolved_rank, scenes, profile,
                           proof_seconds=proof_seconds)
         if dry_run:
@@ -5680,6 +5826,30 @@ class OpportunityProduction:
                 + ("; trecho demo real incluído"
                    if render_script.get("proof_demo_included")
                    else ""))
+        if script.get("format") == ARCHITECT_FORMAT:
+            _arch_shots = shots if proof_seconds else full_shots
+            self._architect_report = architect_proof_report(
+                render_script if proof_seconds else script,
+                _arch_shots)
+            self._playbook["content_architect"] = \
+                self._architect_report
+            self._emit(
+                "content_architect: pilar="
+                f"{self._architect_report.get('pilar')} "
+                f"demo={self._architect_report.get('demo_ratio'):.0%} "
+                "capitulos="
+                f"{self._architect_report.get('chapters')}")
+            if proof_seconds and not \
+                    self._architect_report.get("ok"):
+                raise OpportunityBlocked(
+                    "architect_proof_gate: prova fora da "
+                    "estrutura nova: " + "; ".join(
+                        self._architect_report.get("errors")
+                        or []),
+                    diagnostic={
+                        "content_architect":
+                            self._architect_report,
+                        "playbook": self._playbook})
         # Demo validada entra de verdade nos planos way_4 (sem
         # isto o gate passava e o render usava B-roll licenciado).
         if _demo.get("ok") and not proof_seconds:
@@ -5724,9 +5894,13 @@ class OpportunityProduction:
                 "sem trilha Pipa ainda (music-request pending_pipa); "
                 "render sem trilha, declarado")
         qr = self._qr(affiliate, production_dir)
-        description = self._description(
-            title, brief, script.get("scenes") or scenes, affiliate,
-            language_code=language_code)
+        _arch_pkg = (script.get("content_architect") or {})
+        description = (_arch_pkg.get("description")
+                       if script.get("format")
+                       == ARCHITECT_FORMAT else None) or \
+            self._description(
+                title, brief, script.get("scenes") or scenes,
+                affiliate, language_code=language_code)
         tags = ["AI business", "AI tools", "make money with AI",
                 "AI costs", "beginner AI", "AI automation"]
         script_scenes = []
@@ -5764,6 +5938,10 @@ class OpportunityProduction:
                     shot.get("proof_demo_excerpt")),
                 "demo_segment_offset_seconds": (
                     (shot.get("selected_asset") or {}).get(
+                        "demo_segment_offset_seconds")
+                    if (shot.get("selected_asset") or {}).get(
+                        "demo_segment_offset_seconds") is not None
+                    else shot.get(
                         "demo_segment_offset_seconds")),
                 "pattern_interrupt": bool(
                     shot.get("pattern_interrupt"))})
@@ -5775,7 +5953,10 @@ class OpportunityProduction:
                 "angle", "promise", "audience", "structure", "format",
                 "thumbnail_text", "risks", "theme", "intent", "line")},
             "script": script, "script_info": script_info,
-            "editorial_format": MANUAL_FORMAT,
+            "editorial_format": script.get("format")
+            or MANUAL_FORMAT,
+            "content_architect": getattr(
+                self, "_architect_report", None),
             "playbook": getattr(self, "_playbook", None),
             "dynamic": self._dynamic_info,
             "scene_requests": (self._dynamic_info or {}).get(
@@ -5808,7 +5989,9 @@ class OpportunityProduction:
             "affiliate_url_present": bool(affiliate.get("url")),
             "upload_enabled": False}
         self._update_job(
-            job_id, status="PROCESSING", topic=job.topic or title,
+            job_id, status="PROCESSING",
+            topic=(title if script.get("format")
+                   == ARCHITECT_FORMAT else job.topic or title),
             script_data=script_data,
             thumbnail_data={k: v for k, v in thumbnail.items()},
             injected_affiliate_url=affiliate.get("url"),
@@ -5963,10 +6146,15 @@ class OpportunityProduction:
             "status": status, "pilot_version": PILOT_VERSION,
             "profile_key": opp["profile_key"], "rank": rank or None,
             "opportunity_id": opp["id"], "score": opp.get("score"),
-            "title_final": manual_title(opp.get("brief") or {}),
+            "title_final": getattr(self, "_title_final", None)
+            or manual_title(opp.get("brief") or {}),
             "title_approved_original": opp.get("title_final")
             or opp.get("title_suggested"),
-            "editorial_format": MANUAL_FORMAT,
+            "editorial_format": (
+                ARCHITECT_FORMAT if self._architect_enabled()
+                else MANUAL_FORMAT),
+            "content_architect": getattr(
+                self, "_architect_report", None),
             "playbook": getattr(self, "_playbook", None),
             "dynamic_shots": {
                 "target_shot_seconds": [5, 8],
