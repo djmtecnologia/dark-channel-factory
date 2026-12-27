@@ -60,9 +60,9 @@ def test_qr_only_real_cta_window():
             {"duration_seconds": 60, "section": "way_4",
              "way_number": 4},
             {"duration_seconds": 30, "section": "cta_affiliate"}]
-    assert affiliate_qr_windows(full) == [[60, 150]]
+    assert affiliate_qr_windows(full) == [[120, 150]]  # so CTA final
     # janela real alem da prova e cortada/fora, nunca antecipada
-    assert affiliate_qr_windows(full, 90) == [[60, 90]]
+    assert affiliate_qr_windows(full, 90) == []  # CTA fora da prova: sem QR
     assert affiliate_qr_windows(full, 60) == []
 
 
@@ -128,8 +128,8 @@ def test_blocklist_v9_metadata_and_hyphen_variants():
 def test_qr_invalid_proof_and_section_way4():
     full = [{"duration_seconds": 60, "section": "way_4"},
             {"duration_seconds": 30, "section": "cta_affiliate"}]
-    assert affiliate_qr_windows(full) == [[0, 90]]
-    assert affiliate_qr_windows(full, 0) == [[0, 90]]
+    assert affiliate_qr_windows(full) == [[60, 90]]
+    assert affiliate_qr_windows(full, 0) == [[60, 90]]
     for bad in (-5, float("nan"), float("inf"), "abc", True):
         assert affiliate_qr_windows(full, bad) == [], bad
 

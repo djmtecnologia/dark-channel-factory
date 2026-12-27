@@ -98,17 +98,23 @@ def allocate_demo_first(shots: List[Dict[str, Any]], *,
         shot["visual_role"] = "demo"
         shot["motion"] = "demo_zoom"
         shot["camera_motion"] = "demo_zoom"
-        # Segmentos cumulativos sem sobreposicao: reusar a mesma
-        # gravacao nunca repete o mesmo trecho (ciclo %5 repetia
-        # a cada 5 planos e o offset nem era aplicado no render).
+        demo_seconds += _seconds(shot)
+    # Segmentos cumulativos NA ORDEM DA TIMELINE (review PR #75):
+    # atribuir na ordem de selecao (rodizio por secao) deixava
+    # offsets fora de ordem no video e quebrava
+    # test_segments_never_repeat. Timeline: crescente, sem
+    # sobreposicao entre planos consecutivos.
+    for shot in sorted((s for s in shots if s.get("demo_first")),
+                       key=lambda s: s.get("index") or 0):
         shot["demo_segment_offset_seconds"] = round(offset_cursor, 3)
         shot["demo_segment_index"] = segment
         shot["demo_zoom"] = {
             "from": 1.0, "to": 1.08,
             "highlight": ("center", "left_third",
                           "right_third")[segment % 3]}
-        offset_cursor += _seconds(shot)
-        demo_seconds += _seconds(shot)
+        # +1ms: sem isso epsilon de float fazia b.offset <
+        # a.offset+a.duracao e o segmento "sobrepunha".
+        offset_cursor += _seconds(shot) + 0.001
         segment += 1
     # Pattern interrupt visual/sonoro a cada 30-45s.
     cursor = 0.0

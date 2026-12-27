@@ -61,7 +61,9 @@ DEMO_CONTRACT_VERSION = "demo_contract_v1"
 # Banner/overlay de agente no topo da gravacao (prova 26/12: barrinha
 # "Pipa" visivel): crop seguro padrao no workflow, configuravel no
 # manifesto via crop_top_ratio (0..0.25); fora disso fail-closed.
-DEMO_DEFAULT_CROP_TOP_RATIO = 0.08
+# 0.08 nao removeu a barra do navegador na prova 21:26; 0.12
+# remove barra+banner sem cortar modulos (canvas abaixo).
+DEMO_DEFAULT_CROP_TOP_RATIO = 0.12
 DEMO_MAX_CROP_TOP_RATIO = 0.25
 
 
