@@ -582,8 +582,18 @@ def validate_manual_script(script: Any, *,
         _prod = _clean_product(affiliate_product) \
             if affiliate_product else ""
         for _tok in _prod.split():
+            # Marca que tambem e verbo comum ("make sure...")
+            # nao e erro: so flagra minuscula em posicao de
+            # marca (apos watch/try/use/... ou antes de verbo
+            # capitalizado). Review PR #75.
+            _low = re.escape(_tok.lower())
             if _tok[:1].isupper() and re.search(
-                    r"\b" + re.escape(_tok.lower()) + r"\b",
+                    r"\b(?:[Ww]atch|[Tt]ry|[Uu]se|[Ss]ee|[Oo]pen|inside|"
+                    r"with|in|on)\s+" + _low + r"\b"
+                    r"|\b" + _low + r"\s+[A-Z][a-z]+\b",
+                    hook_raw) and not re.search(
+                    r"\b" + re.escape(_tok) + r"\b[^.]*\b"
+                    + _low + r"\s+(?:sure|it|money|the|a|one)\b",
                     hook_raw):
                 reasons.append(
                     f"hook com marca minuscula ({_tok.lower()!r}; "
@@ -2772,10 +2782,14 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
               if isinstance(sc, dict)]
     sections = [str(sc.get("section") or "") for sc in scenes
                 if str(sc.get("section") or "")]
-    if not sections or sections[-1] != "cta_affiliate":
+    # CTA final: pode vir seguido de tease/checklist, mas nunca
+    # de outro capitulo (way_*/hook) — ai nao e CTA final e o
+    # QR sairia no meio do video. Review PR #75.
+    if "cta_affiliate" not in sections:
         return []
     windows, cursor = [], 0.0
     first_demo_start = None
+    last_chapter_end = 0.0
     for scene in scenes:
         _dur = scene.get("duration_seconds")
         try:
@@ -2793,10 +2807,15 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
                            and asset.get("source") == "demo_real"))
         if is_demo and first_demo_start is None:
             first_demo_start = cursor
-        if duration > 0 and scene.get("section") == "cta_affiliate":
+        _sec = str(scene.get("section") or "")
+        if _sec.startswith("way_") or _sec == "hook":
+            last_chapter_end = cursor + duration
+        if duration > 0 and _sec == "cta_affiliate":
             windows.append([round(cursor, 2),
                             round(cursor + duration, 2)])
         cursor += duration
+    # So CTA depois do ultimo capitulo (tease depois pode).
+    windows = [w for w in windows if w[0] >= last_chapter_end]
     if first_demo_start is not None:
         windows = [w for w in windows if w[0] >= first_demo_start]
     if proof_seconds is not None and proof_seconds != 0:

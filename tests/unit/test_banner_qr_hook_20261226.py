@@ -63,8 +63,31 @@ def test_hook_ingles_correto_e_validacao():
     assert any("minuscula" in r for r in reasons), reasons
 
 
+def test_review75_regressoes():
+    # verbo "make" legitimo nao e marca minuscula
+    ok = build_manual_script(
+        title="7 Ways", brief={}, affiliate_configured=True,
+        affiliate_product="Make")
+    ok["scenes"][0]["narration"] = (
+        "Watch Make finish one task, and make sure you see "
+        "which step saves money first?")
+    assert validate_manual_script(
+        ok, affiliate_configured=True,
+        affiliate_product="Make") == []
+    # QR no CTA final mesmo com tease depois; nunca com way depois
+    tease = [{"duration_seconds": 60, "section": "way_4",
+              "demo_first": True},
+             {"duration_seconds": 30, "section": "cta_affiliate"},
+             {"duration_seconds": 10, "section": "next_video"}]
+    assert affiliate_qr_windows(tease) == [[60, 90]]
+    meio = [{"duration_seconds": 30, "section": "cta_affiliate"},
+            {"duration_seconds": 60, "section": "way_5"}]
+    assert affiliate_qr_windows(meio) == []
+
+
 if __name__ == "__main__":
     test_crop_default_remove_barra()
     test_qr_so_cta_final_depois_da_demo()
     test_hook_ingles_correto_e_validacao()
-    print("3/3 PASS")
+    test_review75_regressoes()
+    print("4/4 PASS")
