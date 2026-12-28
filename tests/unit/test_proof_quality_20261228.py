@@ -45,7 +45,7 @@ def test_desktop_demo_fit_no_double_subtitle():
 def test_missing_demo_blocks_proof():
     src=(pathlib.Path(__file__).resolve().parents[2]/"cloud_hub/opportunity_production.py").read_text()
     assert "missing_demo bloqueia prova e longo" in src
-    assert "landing_qr_windows(script_scenes, proof_seconds)" in src
+    assert "landing_qr_windows(" in src
 
 def test_value_first_demo_cap():
     # Derik 28/12: valor primeiro, ChamaLead so mid-roll+QR.
@@ -84,6 +84,20 @@ def test_value_first_demo_cap():
     assert report["ok"], report
     assert report["demo_ratio"] <= 0.15
 
+
+def test_review84_value_card_and_qr_actual():
+    root=pathlib.Path(__file__).resolve().parents[2]
+    src=(root/"cloud_hub/opportunity_production.py").read_text()
+    # Card de valor nunca cai em 7 WAYS nem usa still da demo
+    # (tela ChamaLead fora do mid-roll) como fundo.
+    assert 'or "7 WAYS"' not in src
+    assert '_prev.get("kind") in ("licensed",)' in src
+    # QR ancorado na duracao real da prova, nao no alvo 60s.
+    assert 'script.get("proof_actual_seconds")' in src
+    assert landing_qr_windows(
+        [{"duration_seconds":60}],46.0)==[[38.0,46.0]]
+    assert landing_qr_windows(
+        [{"duration_seconds":46}],True)==[[38.0,46.0]]
 if __name__=="__main__":
     for n,f in sorted(globals().items()):
         if n.startswith("test_"): f(); print(n,"PASS")

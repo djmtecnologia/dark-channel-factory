@@ -4036,17 +4036,21 @@ class OpportunityProduction:
                 # nunca reusar card antigo fora do idioma.
                 _overlay_base = None
                 for _prev in reversed(materialized):
-                    if _prev.get("kind") in ("licensed", "demo") and \
+                    if _prev.get("kind") in ("licensed",) and \
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
                         if _overlay_base is not None:
                             break
+                _excerpt = str(shot.get("narration_excerpt")
+                               or "").strip()
                 _gtext = (motion_graphic_text(shot, language_code)
                           if shot.get("graphic_style")
                           == "motion_numbers"
                           else str(shot.get("on_screen_text")
-                                   or "7 WAYS"))
+                                   or " ".join(
+                                       _excerpt.split()[:6])
+                                   or "APPLY IT"))
                 if _overlay_base is not None:
                     path.write_bytes(render_graphic_overlay(
                         _overlay_base, _gtext,
@@ -6084,7 +6088,11 @@ class OpportunityProduction:
                    "amarelas, QC existente; sem upload/publicação)")
         pilot_result: Dict[str, Any] = {}
         _qr_windows = (
-            (landing_qr_windows(script_scenes, proof_seconds)
+            (landing_qr_windows(
+                 script_scenes,
+                 (script.get("proof_actual_seconds")
+                  if proof_seconds else None)
+                 or proof_seconds)
              if qr.get("target") == "landing"
              else affiliate_qr_windows(script_scenes,
                                        proof_seconds))

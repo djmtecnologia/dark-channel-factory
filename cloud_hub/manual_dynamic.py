@@ -3629,7 +3629,7 @@ def landing_qr_windows(script_scenes, proof_seconds=None):
                 d = 0.0
             if math.isfinite(d) and d > 0:
                 total += d
-    if proof_seconds:
+    if proof_seconds and not isinstance(proof_seconds, bool):
         try:
             total = min(total, float(proof_seconds)) if total else float(proof_seconds)
         except (TypeError, ValueError):
