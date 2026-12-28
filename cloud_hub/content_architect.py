@@ -112,6 +112,55 @@ _CHAMALEAD_CTA = {
           "beantwortet neue Leads in Sekunden und reaktiviert "
           "ruhende Kunden für dich. Teste es mit deinen "
           "eigenen Zahlen, bevor du entscheidest."}
+
+# Estilo Peter Jordan (Derik 28/12): propaganda ChamaLead no meio
+# do video com telas VSL do pais + lembrete rapido final com QR.
+_MIDROLL_CTA = {
+    "EN-US": "Quick pause. Everything you are seeing here, "
+             "ChamaLead does for you automatically: it answers "
+             "new leads in seconds, follows up on open quotes "
+             "and reactivates stopped customers, without you "
+             "building any flow. If that is your bottleneck, "
+             "the link is in the description: chamalead.shop/us. "
+             "Test it with your own numbers. Now back to the video.",
+    "ES": "Pausa rápida. Todo lo que estás viendo aquí, "
+          "ChamaLead lo hace por ti automáticamente: responde "
+          "leads nuevos en segundos, hace seguimiento de "
+          "presupuestos abiertos y reactiva clientes parados, "
+          "sin montar ningún flujo. Si ese es tu cuello de "
+          "botella, el enlace está en la descripción: "
+          "chamalead.shop/us. Pruébalo con tus propios números. "
+          "Y seguimos con el vídeo.",
+    "FR": "Petite pause. Tout ce que vous voyez ici, ChamaLead "
+          "le fait pour vous automatiquement : il répond aux "
+          "nouveaux leads en quelques secondes, relance les "
+          "devis ouverts et réactive les clients inactifs, sans "
+          "construire aucun flux. Si c'est votre blocage, le "
+          "lien est dans la description : chamalead.shop/us. "
+          "Testez-le avec vos propres chiffres. On reprend la vidéo.",
+    "DE": "Kurze Pause. Alles, was du hier siehst, erledigt "
+          "ChamaLead automatisch für dich: Es beantwortet neue "
+          "Leads in Sekunden, fasst offene Angebote nach und "
+          "reaktiviert ruhende Kunden, ohne dass du einen Ablauf "
+          "bauen musst. Wenn das dein Engpass ist, steht der "
+          "Link in der Beschreibung: chamalead.shop/us. Teste es "
+          "mit deinen eigenen Zahlen. Weiter geht es im Video."}
+_END_CARD_CTA = {
+    "EN-US": "Before you go: scan the QR code on screen or open "
+             "chamalead.shop/us to start with ChamaLead. Link "
+             "also in the description and pinned comment.",
+    "ES": "Antes de irte: escanea el código QR en pantalla o "
+          "entra en chamalead.shop/us para empezar con "
+          "ChamaLead. Enlace también en la descripción y el "
+          "comentario fijado.",
+    "FR": "Avant de partir : scannez le QR code à l'écran ou "
+          "ouvrez chamalead.shop/us pour commencer avec "
+          "ChamaLead. Lien aussi dans la description et le "
+          "commentaire épinglé.",
+    "DE": "Bevor du gehst: Scanne den QR-Code auf dem Bildschirm "
+          "oder öffne chamalead.shop/us, um mit ChamaLead zu "
+          "starten. Link auch in der Beschreibung und im "
+          "angehefteten Kommentar."}
 MIN_WORDS, MAX_WORDS = 1300, 2200
 WORDS_PER_MINUTE = 150
 
@@ -1144,6 +1193,10 @@ def build_content_package(
               "les offres et limites changent.",
         "DE": "Prüfe den aktuellen Preis auf der offiziellen "
               "Seite; Pläne und Grenzen ändern sich."}[idioma_alvo]
+    add("midroll_chamalead", _MIDROLL_CTA[idioma_alvo],
+        "ChamaLead VSL screens for this country "
+        "(afiliado/vsl-chamalead) with chamalead.shop/us on "
+        "screen; mid-roll ad block, fictional data", cta=True)
     add("erros_otimizacao",
         " ".join(fill(s) for s in t["errors"]) + " " +
         _price_sentence(price_evidence, locale, price_fallback),
@@ -1152,6 +1205,9 @@ def build_content_package(
     add("veredito_cta", fill(t["verdict"]) + " " + fill(t["cta"]),
         "ChamaLead Web result panel (fictional data) with "
         "chamalead.shop/us on screen", cta=True)
+    add("end_card_qr", _END_CARD_CTA[idioma_alvo],
+        "end card: QR code to chamalead.shop/us large on "
+        "screen, short reminder", cta=True)
 
     # Expande demo (detalhe real, sem B-roll) até a faixa alvo.
     total = sum(_words(s["narration"]) for s in sections)
@@ -1307,8 +1363,10 @@ def build_content_package(
     duration = max(8 * 60, min(15 * 60, duration))
     demo_sections = [s for s in sections
                      if s["beat"] not in ("hook", "mapa_logico",
+                                          "midroll_chamalead",
                                           "erros_otimizacao",
-                                          "veredito_cta")]
+                                          "veredito_cta",
+                                          "end_card_qr")]
     demo_words = sum(_words(s["narration"]) for s in demo_sections)
     cursor = 0.0
     for s in sections:
@@ -1320,14 +1378,20 @@ def build_content_package(
             span = (duration - 90 - 120) * (
                 _words(s["narration"]) / max(1, demo_words))
             start, end = cursor, cursor + span
+        elif s["beat"] == "midroll_chamalead":
+            start = duration / 2
+            end = start + _words(s["narration"]) / WORDS_PER_MINUTE * 60
         elif s["beat"] == "erros_otimizacao":
-            start, end = duration - 120, duration - 30
+            start, end = duration - 120, duration - 38
+        elif s["beat"] == "end_card_qr":
+            start, end = duration - 8, duration
         else:
-            start, end = duration - 30, duration
+            start, end = duration - 38, duration - 8
         s["start_seconds"] = round(start, 1)
         s["end_seconds"] = round(end, 1)
         s["timestamp"] = _fmt_ts(start)
-        cursor = end if s["beat"] not in ("hook",) else 45.0
+        if s["beat"] != "midroll_chamalead":
+            cursor = end if s["beat"] not in ("hook",) else 45.0
         if s["beat"] == "mapa_logico":
             cursor = 90.0
     script_lines = []
@@ -1440,6 +1504,15 @@ def build_content_package(
                               "qr_target_env": "OPP_QR_TARGET",
                               "qr_target_default": "landing"},
         "stack_status": stack_status,
+        "midroll_chamalead": {
+            "beat": "midroll_chamalead", "position": "middle",
+            "narration": _MIDROLL_CTA[idioma_alvo],
+            "url": CHAMALEAD_LANDING_URL},
+        "end_card_qr": {
+            "beat": "end_card_qr", "position": "end",
+            "seconds": 8, "qr_target": "landing",
+            "narration": _END_CARD_CTA[idioma_alvo],
+            "url": CHAMALEAD_LANDING_URL},
         "demo_real_required": True, "publishes": False,
         "upload_enabled": False}
     errors = validate_content_package(package)
@@ -1456,7 +1529,8 @@ def validate_content_package(package: Dict[str, Any]) -> List[str]:
     if beats[:2] != ["hook", "mapa_logico"]:
         errors.append("estrutura deve abrir hook -> mapa_logico")
     if "erros_otimizacao" not in beats or \
-            beats[-1] != "veredito_cta":
+            beats[-2:] != ["veredito_cta", "end_card_qr"] \
+            or "midroll_chamalead" not in beats:
         errors.append("estrutura sem erros/otimizacao + CTA final")
     thumb = (package.get("seo") or {}).get("thumbnail_concept") or {}
     if thumb.get("word_count", 99) > 4:

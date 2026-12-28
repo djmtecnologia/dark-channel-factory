@@ -1,0 +1,89 @@
+"""VSL ChamaLead por pais em afiliado/ (Derik 28/12)."""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from cloud_hub.playbook_integration import afiliado_vsl_path, demo_gate
+
+SHOTS = [{"index": 1, "section": "way_4", "way_number": 4,
+          "duration_seconds": 6.5}]
+
+
+def _setup(tmp_path, monkeypatch, langs):
+    root = tmp_path / "dark-channel-factory"
+    (root / "afiliado").mkdir(parents=True)
+    for lang in langs:
+        (root / "afiliado" / f"vsl-chamalead-{lang}.mp4").write_bytes(
+            f"fake-vsl-{lang}-".encode() * 64)
+    monkeypatch.setenv("OPP_AFILIADO_DIR", str(root / "afiliado"))
+    prod = root / "opportunities" / "x" / "production"
+    prod.mkdir(parents=True)
+    return root, prod
+
+
+def test_each_language_resolves_own_vsl(tmp_path, monkeypatch):
+    root, prod = _setup(tmp_path, monkeypatch,
+                        ("en", "es", "fr", "de"))
+    for lang in ("en", "es", "fr", "de"):
+        assert afiliado_vsl_path(lang, prod) == (
+            root / "afiliado" / f"vsl-chamalead-{lang}.mp4")
+        report = demo_gate(SHOTS, "ChamaLead", prod, language=lang)
+        assert report["ok"], report
+        assert report["afiliado_vsl"]["language"] == lang
+        satisfied = report["satisfied"][0]
+        assert satisfied["path"] == f"demos/vsl-chamalead-{lang}.mp4"
+        assert (prod / satisfied["path"]).is_file()
+
+
+def test_missing_vsl_reports_exact_expected_path(tmp_path, monkeypatch):
+    root, prod = _setup(tmp_path, monkeypatch, ("en",))
+    report = demo_gate(SHOTS, "ChamaLead", prod, language="de")
+    # en registrado nao cobre de: manifesto so tem en, mas reuso por
+    # ferramenta aceitaria; gate deve declarar caminho de esperado.
+    expected = str(root / "afiliado" / "vsl-chamalead-de.mp4")
+    assert report["afiliado_vsl"]["expected_path"] == expected
+    if not report["ok"]:
+        assert expected in report["afiliado_vsl_error"]
+        payload_path = prod / "demo-request.json"
+        assert expected in payload_path.read_text(encoding="utf-8")
+
+
+def test_missing_all_is_missing_demo_with_path(tmp_path, monkeypatch):
+    root, prod = _setup(tmp_path, monkeypatch, ())
+    report = demo_gate(SHOTS, "ChamaLead", prod, language="es")
+    assert not report["ok"]
+    assert report["status"] == "missing_demo"
+    expected = str(root / "afiliado" / "vsl-chamalead-es.mp4")
+    assert expected in report["afiliado_vsl_error"]
+    assert "make" not in str(report).lower()
+
+
+def test_midroll_and_end_card_qr_localized():
+    from cloud_hub.content_architect import (
+        PAIN_THEMES, build_content_package)
+    from cloud_hub.manual_dynamic import build_architect_script
+    for lang in ("EN-US", "ES", "FR", "DE"):
+        pkg = build_content_package(
+            idioma_alvo=lang, pilar="dor_mercado",
+            ferramenta_foco="Make", tema_video=PAIN_THEMES[lang][0],
+            config={"products": {}})
+        beats = [s["beat"] for s in pkg["sections"]]
+        assert "midroll_chamalead" in beats
+        assert beats[-1] == "end_card_qr"
+        mid = [s for s in pkg["sections"]
+               if s["beat"] == "midroll_chamalead"][0]
+        assert abs(mid["start_seconds"]
+                   - pkg["estimated_duration_seconds"] / 2) < 2
+        assert pkg["end_card_qr"]["qr_target"] == "landing"
+        script = build_architect_script(pkg, language_code=lang)
+        way4 = [s for s in script["scenes"]
+                if s["section"] == "way_4"][0]
+        cta = [s for s in script["scenes"]
+               if s["section"] == "cta_affiliate"][0]
+        assert "chamalead.shop/us" in way4["narration"]
+        assert "QR" in cta["narration"]
+        assert "chamalead.shop/us" in cta["narration"]
+        assert "make.com" not in (
+            pkg["roteiro"] + way4["narration"]).lower()
