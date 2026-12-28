@@ -2609,7 +2609,25 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             if i < len(_scenes_demo) and isinstance(_scenes_demo[i], dict):
                 _motion_demo = str(_scenes_demo[i].get("camera_motion")
                                    or _scenes_demo[i].get("motion") or "")
-            if _motion_demo == "demo_zoom":
+            _is_demo_scene = bool(
+                i < len(_scenes_demo)
+                and isinstance(_scenes_demo[i], dict)
+                and (_scenes_demo[i].get("kind") == "demo"
+                     or _scenes_demo[i].get("demo_first")
+                     or ((_scenes_demo[i].get("selected_asset")
+                           or {}).get("source") == "demo_real")))
+            if _is_demo_scene:
+                # VSL inteiro sem crop lateral (menu/texto
+                # intactos): fit+letterbox; faixa inferior
+                # cortada remove legenda queimada do VSL p/
+                # nao duplicar com a amarela (prova 28/12).
+                visual_fx = (
+                    "crop=iw:ih*0.86:0:0,"
+                    f"scale=w={w}:h={h}:"
+                    "force_original_aspect_ratio=decrease,"
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,"
+                    f"setsar=1,fps=30,trim=duration={dur}")
+            elif _motion_demo == "demo_zoom":
                 # Zoom/pan suave na demo (crop progressivo, sem
                 # zoompan que congela video): aproxima do centro
                 # ao longo do plano, destaque sem cortar output.
@@ -2620,7 +2638,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                     f"scale=w={_zw}:h={_zh}:force_original_aspect_ratio=increase,"
                     f"crop={w}:{h}:x='(iw-{w})/2':y='ih-{h}',"
                     f"setsar=1,fps=30,trim=duration={dur}")
-            if is_hook_scene:
+            if is_hook_scene and not _is_demo_scene:
                 # HOOK: Usamos uma escala estática maior (zoom estático de 1.15x) para aproximar o centro e dar forte pacing
                 visual_fx = f"scale=w={int(w*1.15)}:h={int(h*1.15)}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"
 
@@ -2652,13 +2670,16 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         _crops = (job_data or {}).get("_scene_demo_crop") or []
         _ratio = _crops[i] if i < len(_crops) else None
         _demo_crop = ""
-        if not is_image and isinstance(_ratio, (int, float)) \
+        _scenes_off = (job_data or {}).get("scenes") or []
+        _demo_kind = bool(i < len(_scenes_off)
+                          and isinstance(_scenes_off[i], dict)
+                          and _scenes_off[i].get("kind") == "demo")
+        if not _demo_kind and not is_image and isinstance(_ratio, (int, float)) \
                 and not isinstance(_ratio, bool) \
                 and 0 < float(_ratio) <= 0.25:
             _demo_crop = (f"crop=iw:ih*(1-{float(_ratio):.4f}):0:"
                           f"ih*{float(_ratio):.4f},")
         _seg_off = 0.0
-        _scenes_off = (job_data or {}).get("scenes") or []
         if i < len(_scenes_off) and isinstance(_scenes_off[i], dict):
             try:
                 _seg_off = max(0.0, float(

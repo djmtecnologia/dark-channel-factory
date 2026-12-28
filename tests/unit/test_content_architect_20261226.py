@@ -37,7 +37,8 @@ def test_all_locales_and_pillars_structure():
             assert 8 * 60 <= pkg["estimated_duration_seconds"] <= 15 * 60
             beats = [s["beat"] for s in pkg["sections"]]
             assert beats[:2] == ["hook", "mapa_logico"]
-            assert beats[-2:] == ["erros_otimizacao", "veredito_cta"]
+            assert beats[-3:] == ["erros_otimizacao", "veredito_cta", "end_card_qr"]
+            assert "midroll_chamalead" in beats
             assert pkg["sections"][0]["timestamp"] == "00:00"
             assert pkg["sections"][1]["timestamp"] == "00:45"
             assert pkg["sections"][2]["timestamp"] == "01:30"

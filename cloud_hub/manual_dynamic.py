@@ -58,7 +58,7 @@ GRAPHIC_MAX_RATIO = 0.25
 # Lower-third discreto dentro da area visivel do Ken Burns
 # (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
 # legenda (y>=820): faixa no topo saia do quadro no zoom.
-OVERLAY_BAND = (480, 200, 1440, 336)  # terco superior dentro da area visivel do zoom (y>=180), longe da legenda
+OVERLAY_BAND = (56, 44, 776, 146)  # card pequeno/discreto canto superior, nunca centro (prova 28/12)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -443,6 +443,10 @@ def correct_subtitle_text(text, known_text=None, product=None):
         m = re.search(r"\bWatch\s+([A-Z][\w&.-]*)\s+finish\s+one\b",
                       str(known_text))
         prod = m.group(1) if m else ""
+    # Marca: Whisper ouve Chamolid/Chamalead/chama lead (28/12).
+    out = re.sub(r"\b(?:chamolid|chamalid|chamalead|chama\s+lead|"
+                 r"shamalead|kamalead)\b", "ChamaLead", out,
+                 flags=re.I)
     verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
              "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
     if prod:
@@ -656,7 +660,7 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
                     "cliffhanger_each_chapter": True,
                     "payoff_section": "checklist",
                     "verdict_section": "cta_affiliate",
-                    "demo_target_ratio": 0.65}}})
+                    "demo_target_ratio": 0.15, "demo_max_ratio": 0.15}}})
 
 
 # ----------------------------------------------------------------------
@@ -762,11 +766,11 @@ def build_architect_script(package: Dict[str, Any], *,
     hook_text = " ".join(hook_parts + [lines["hook_q"]])
     scenes: List[Dict[str, Any]] = [{
         "index": 1, "section": "hook", "way_number": None,
-        "architect_beat": "hook", "visual_kind": "demo",
+        "architect_beat": "hook", "visual_kind": "diagram",
         "narration": hook_text,
         "screen": by_beat["hook"].get("screen") or
         f"{tool} workflow finishing the job; result first",
-        "on_screen_text": "CHAMALEAD WEB - FICTIONAL DATA",
+        "on_screen_text": "THE COST OF SILENCE",
         "on_screen_disclosure": (
             "AI-assisted; affiliate link in description"
             if affiliate_configured else "AI-assisted production")}]
@@ -808,13 +812,6 @@ def build_architect_script(package: Dict[str, Any], *,
             str(s.get("narration") or "") for s in bucket)
         if n == 2 and hook_rest:
             narration = hook_rest + " " + narration
-        if n == 4:
-            # Mid-roll estilo Peter Jordan no meio do video:
-            # propaganda ChamaLead com telas VSL do pais.
-            _mid = str((by_beat.get("midroll_chamalead") or {})
-                       .get("narration") or "")
-            if _mid:
-                narration = narration + " " + _mid
         if n < 7:
             narration = (narration + " " + lines["cliff"]
                          .format(n=n)).strip()
@@ -823,11 +820,27 @@ def build_architect_script(package: Dict[str, Any], *,
             "way_number": n,
             "architect_beat": "+".join(
                 str(s.get("beat")) for s in bucket),
-            "visual_kind": "demo",
+            # Valor primeiro (Derik 28/12): capitulos ensinam a
+            # dor/solucao pratica em diagrama/card conceitual;
+            # tela ChamaLead so no mid-roll curto + QR final.
+            "visual_kind": "diagram" if n % 2 == 0 else "card",
             "narration": narration,
             "screen": "; ".join(
                 str(s.get("screen") or "") for s in bucket),
-            "on_screen_text": f"DEMO {n - 1}/6"})
+            "on_screen_text": f"STEP {n - 1}/6 - APPLY IT"})
+        if n == 3:
+            _mid = str((by_beat.get("midroll_chamalead") or {})
+                       .get("narration") or "")
+            if _mid:
+                scenes.append({
+                    "index": 0, "section": "midroll_chamalead",
+                    "way_number": None,
+                    "architect_beat": "midroll_chamalead",
+                    "visual_kind": "demo", "narration": _mid,
+                    "screen": "ChamaLead VSL screens for this "
+                              "country (afiliado/vsl-chamalead), "
+                              "fictional data, quick comment only",
+                    "on_screen_text": "CHAMALEAD.SHOP/US"})
     erros = by_beat.get("erros_otimizacao") or {}
     scenes.append({
         "index": 9, "section": "checklist", "way_number": None,
@@ -853,10 +866,12 @@ def build_architect_script(package: Dict[str, Any], *,
     scenes.append({
         "index": 10, "section": "cta_affiliate",
         "way_number": None, "architect_beat": "veredito_cta",
-        "visual_kind": "demo", "narration": cta_text,
+        "visual_kind": "card", "narration": cta_text,
         "screen": cta_section.get("screen") or
         f"{tool} finished workflow; blueprint CTA",
         "on_screen_text": "CHAMALEAD.SHOP/US"})
+    for _i, _scene in enumerate(scenes, 1):
+        _scene["index"] = _i
     titles = ((package.get("seo") or {}).get("titles") or [])
     # Review #79: capitulos da descricao do pacote seguiam a
     # spec (hook 0:45, total 12min), nao o roteiro renderizavel
@@ -909,7 +924,7 @@ def build_architect_script(package: Dict[str, Any], *,
         "disclosure": "AI-assisted production; no income "
                       "promise; costs must be verified.",
         "editorial": {
-            "value_promise": "real demo end to end + verdict",
+            "value_promise": "teach pain/practical solution first; ChamaLead quick mid-roll + QR end",
             "affiliate_demo_way": None,
             "retention": {
                 "format": "content_architect_documentary",
@@ -918,7 +933,7 @@ def build_architect_script(package: Dict[str, Any], *,
                 "cliffhanger_each_chapter": True,
                 "payoff_section": "checklist",
                 "verdict_section": "cta_affiliate",
-                "demo_target_ratio": 0.65}}}
+                "demo_target_ratio": 0.15, "demo_max_ratio": 0.15}}}
     return stamp_script_cache(script)
 
 
@@ -930,11 +945,22 @@ def validate_architect_script(script: Any, *,
             script.get("format") != ARCHITECT_FORMAT:
         return ["roteiro nao e content_architect_v1"]
     scenes = script.get("scenes") or []
-    expected = (["hook"] + [f"way_{i}" for i in range(1, 8)]
-                + ["checklist", "cta_affiliate"])
+    expected = (["hook", "way_1", "way_2", "way_3",
+                 "midroll_chamalead", "way_4", "way_5", "way_6",
+                 "way_7", "checklist", "cta_affiliate"])
     if [s.get("section") for s in scenes
             if isinstance(s, dict)] != expected:
         reasons.append("secoes architect divergentes")
+    _demo_scenes = [s for s in scenes if isinstance(s, dict)
+                    and s.get("visual_kind") == "demo"]
+    if [s.get("section") for s in _demo_scenes] != ["midroll_chamalead"]:
+        reasons.append("tela ChamaLead fora do mid-roll curto")
+    _total_words = sum(_words(str(s.get("narration") or ""))
+                       for s in scenes if isinstance(s, dict))
+    _demo_words = sum(_words(str(s.get("narration") or ""))
+                      for s in _demo_scenes)
+    if _total_words and _demo_words / _total_words > 0.15:
+        reasons.append("demo ChamaLead acima de 15% do roteiro")
     title = str(script.get("title") or "")
     if re.search(r"(?i)\b7\s+ways\b|seven ways", title):
         reasons.append("titulo 7 Ways no formato architect")
@@ -1033,13 +1059,14 @@ def architect_proof_report(script: Dict[str, Any],
     if generic:
         errors.append("prova com B-roll generico "
                       "(calculadora/papel/aluguel/codigo/...)")
-    if first_demo_start is None or first_demo_start > 15.0:
-        errors.append(
-            f"demo real tarde na prova (inicio "
-            f"{first_demo_start}); exige <=15s")
     ratio = round(demo_seconds / total, 3) if total else 0.0
-    if ratio < 0.40:
-        errors.append(f"demo {ratio:.0%} da prova abaixo de 40%")
+    # Valor primeiro (28/12): demo e comentario rapido no meio,
+    # nunca o video inteiro; teto ~15% (folga prova truncada).
+    if ratio > 0.20:
+        errors.append(f"demo {ratio:.0%} acima do teto de 15%")
+    if demo and first_demo_start is not None and total and \
+            not 0.15 <= first_demo_start / total <= 0.85:
+        errors.append("mid-roll ChamaLead fora do meio do video")
     return {"ok": not errors, "errors": errors,
             "pilar": arch.get("pilar"),
             "idioma_alvo": arch.get("idioma_alvo"),
@@ -2094,13 +2121,12 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             section_seconds = max(3.0, words / WORDS_PER_SECOND)
             # Review #79: round() deixava mapa grafico de 9,5s
             # parado na prova; teto de corte 8s por plano.
-            count = max(1, int(math.ceil(
-                section_seconds / SHOT_MAX_SECONDS)),
-                int(round(section_seconds
-                          / SHOT_TARGET_SECONDS)))
+            # Ritmo prova 28/12: nenhum plano >5s (tela parada
+            # 46s era chata); hook cortes de 3-5s.
+            count = max(1, int(math.ceil(section_seconds / 5.0)))
             if section == "hook":
-                count = max(3, int(round(
-                    section_seconds / 3.0)))  # cortes abertura
+                count = max(3, int(math.ceil(
+                    section_seconds / 4.0)))
             duration = section_seconds / count
             sentences = _sentences(scene.get("narration"))
             for n in range(count):
@@ -2150,12 +2176,17 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 cursor += duration
         # Offsets cumulativos na timeline (segmentos distintos da
         # mesma gravacao; nunca o mesmo trecho repetido).
-        offset = 0.0
+        # Segmentos espalhados pelo VSL inteiro (stride 11s):
+        # offsets cumulativos so pegavam o inicio parado do VSL
+        # (mesma tela 46s, prova 28/12). Ordem crescente, sem
+        # repetir trecho; stream_loop cobre alem da duracao.
+        seg = 0
         for shot in shots:
             if shot.get("kind") == "demo":
                 shot["demo_segment_offset_seconds"] = round(
-                    offset, 3)
-                offset += float(shot["duration_seconds"]) + 0.001
+                    seg * 11.0, 3)
+                shot["demo_segment_stride_seconds"] = 11.0
+                seg += 1
         return shots
     shots: List[Dict[str, Any]] = []
     cursor = 0.0
@@ -2191,7 +2222,7 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             durations = opening + ([rest / rest_count] * rest_count
                                    if rest_count else [])
             count = len(durations)
-            hook_texts = (["STOP WASTING $$$", "7 WAYS",
+            hook_texts = (["STOP WASTING $$$", "LEADS IGNORED?",
                            "REAL COST. REAL STEPS."]
                           + [None] * rest_count)
         for n in range(count):
@@ -3179,7 +3210,7 @@ def render_graphic_card(text: str, subtitle: str = "",
             draw.rectangle([x, 760 - h, x + 130, 760],
                            fill=(245, 197, 66) if i == 1
                            else (52, 62, 92))
-    main = (text or "7 WAYS")[:40].upper()
+    main = (text or "CHAMALEAD")[:40].upper()
     draw.text((960, 450), main, fill=(255, 255, 255),
               font=fit(main, 1700, 150), anchor="mm",
               stroke_width=4, stroke_fill=(0, 0, 0))
@@ -3256,14 +3287,14 @@ def render_graphic_overlay(base_image, text: str,
                             band_y1 - 52],
                            fill=(245, 197, 66, 255) if i == 1
                            else (120, 135, 175, 255))
-    main = (text or "7 WAYS")[:40].upper()
-    main_font, main_size = fit(main, 54)
+    main = (text or "CHAMALEAD")[:40].upper()
+    main_font, main_size = fit(main, 38)
     draw.text((text_x, band_y0 + 18), main,
               fill=(255, 255, 255, 255), font=main_font,
               stroke_width=3, stroke_fill=(0, 0, 0, 255))
     if subtitle:
         sub = subtitle[:64].upper()
-        sub_font, _ = fit(sub, 28)
+        sub_font, _ = fit(sub, 20)
         draw.text((text_x + 4, band_y1 - 42), sub,
                   fill=(245, 197, 66, 255), font=sub_font)
     buffer = io.BytesIO()
@@ -3353,52 +3384,67 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
     final da prova p/ a cena way_4/demo, p/ Derik auditar a demo
     na tela dentro dos 60s; sem demo, corte atual inalterado."""
     if script.get("format") == ARCHITECT_FORMAT:
-        # Prova architect cronologica: hook (demo resultado) ->
-        # mapa (diagrama) -> capitulos demo. Demo cedo por
-        # construcao; nada de trecho demo reservado no fim nem
-        # B-roll de abertura.
+        # Prova 60s valor primeiro: ensino da dor -> comentario
+        # rapido ChamaLead (mid-roll) -> QR final. Demo <=~15%.
         budget = int(proof_seconds * WORDS_PER_SECOND)
-        scenes, remaining = [], budget
-        for scene in script.get("scenes") or []:
-            if remaining <= 0:
-                break
-            chosen = []
+        by_section = {str(sc.get("section")): sc
+                      for sc in script.get("scenes") or []}
+        def _take(scene, max_words):
+            chosen, used = [], 0
             for sentence in _sentences(scene.get("narration")):
-                words = sentence.split()
-                if len(words) > remaining:
+                w = len(sentence.split())
+                if chosen and used + w > max_words:
                     break
-                chosen.append(sentence)
-                remaining -= len(words)
-            if chosen:
-                scenes.append({**scene,
-                               "narration": " ".join(chosen)})
-            if remaining <= 0 or len(chosen) < len(
-                    _sentences(scene.get("narration"))):
-                break
-        used = budget - remaining
+                if not chosen and w > max_words:
+                    chosen.append(" ".join(sentence.split()[:max_words]) + ".")
+                    used = max_words
+                    break
+                chosen.append(sentence); used += w
+            return ({**scene, "narration": " ".join(chosen)}
+                    if chosen else None), used
+        scenes, remaining = [], budget
+        # ~70% valor, ~15% mid-roll, resto QR/veredito final.
+        value_budget = int(budget * 0.55)
+        for name in ("hook", "way_1", "way_2", "way_3"):
+            scene = by_section.get(name)
+            if not scene or value_budget <= 0:
+                continue
+            part, used = _take(scene, value_budget)
+            if part:
+                scenes.append(part); value_budget -= used
+                remaining -= used
+        mid = by_section.get("midroll_chamalead")
+        if mid:
+            part, used = _take(mid, max(12, int(budget * 0.15)))
+            if part:
+                scenes.append(part); remaining -= used
+        # Valor continua depois do comentario rapido.
+        way4 = by_section.get("way_4")
+        if way4 and remaining > 30:
+            part, used = _take(way4, remaining - 24)
+            if part:
+                scenes.append(part); remaining -= used
+        cta = by_section.get("cta_affiliate")
+        if cta and remaining > 0:
+            sentences = _sentences(cta.get("narration"))
+            tail = sentences[-1:]  # lembrete QR = ultima fala
+            part, used = _take({**cta, "narration": " ".join(tail)},
+                               remaining)
+            if part:
+                scenes.append(part); remaining -= used
+        used_words = budget - remaining
         actual = min(float(proof_seconds),
-                     used / WORDS_PER_SECOND)
+                     used_words / WORDS_PER_SECOND)
         proof_script = {**script, "scenes": scenes,
                         "proof_seconds": proof_seconds,
                         "proof_actual_seconds": round(actual, 2),
                         "proof_ends_sentence_complete": bool(scenes),
-                        "proof_demo_included": True}
-        proof_shots, cursor = [], 0.0
-        for shot in shots:
-            if cursor >= actual:
-                break
-            duration = min(float(shot.get("duration_seconds")
-                                 or 0), actual - cursor)
-            if duration <= 0:
-                continue
-            proof_shots.append({**shot, "duration_seconds":
-                                round(duration, 2)})
-            cursor += duration
-        # Reindexa p/ materializacao/demo por indice.
+                        "proof_demo_included": any(
+                            sc.get("visual_kind") == "demo"
+                            for sc in scenes)}
+        proof_shots = build_shot_list(proof_script)
         for i, shot in enumerate(proof_shots, 1):
             shot["index"] = i
-        proof_script["proof_demo_included"] = any(
-            s.get("kind") == "demo" for s in proof_shots)
         proof_script["architect_proof"] = architect_proof_report(
             proof_script, proof_shots)
         return proof_script, proof_shots
@@ -3567,6 +3613,30 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
         else:
             merged.append(list(win))
     return merged
+
+def landing_qr_windows(script_scenes, proof_seconds=None):
+    """QR landing no end-card: ultimos 8s, prova e longo.
+
+    Prova truncada sem CTA narrado tambem fecha com QR
+    chamalead.shop/us (Derik 28/12: nunca no_qr_configured
+    nesse caminho). Janela = [total-8, total] (min 3s)."""
+    total = 0.0
+    for sc in script_scenes or []:
+        if isinstance(sc, dict):
+            try:
+                d = float(sc.get("duration_seconds") or 0)
+            except (TypeError, ValueError):
+                d = 0.0
+            if math.isfinite(d) and d > 0:
+                total += d
+    if proof_seconds and not isinstance(proof_seconds, bool):
+        try:
+            total = min(total, float(proof_seconds)) if total else float(proof_seconds)
+        except (TypeError, ValueError):
+            pass
+    if total < 3:
+        return []
+    return [[round(max(0.0, total - 8.0), 2), round(total, 2)]]
 
 
 def merge_rescue_vetting(vetting, new_by_beat, vision_provider,

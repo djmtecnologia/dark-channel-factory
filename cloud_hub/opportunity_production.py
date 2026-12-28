@@ -75,7 +75,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, landing_qr_windows,
     MIN_RELEVANCE_SCORE,
     ARCHITECT_FORMAT, PHOTO_MAX_RATIO, WAYS,
     architect_proof_report, build_architect_script,
@@ -4036,17 +4036,21 @@ class OpportunityProduction:
                 # nunca reusar card antigo fora do idioma.
                 _overlay_base = None
                 for _prev in reversed(materialized):
-                    if _prev.get("kind") in ("licensed", "demo") and \
+                    if _prev.get("kind") in ("licensed",) and \
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
                         if _overlay_base is not None:
                             break
+                _excerpt = str(shot.get("narration_excerpt")
+                               or "").strip()
                 _gtext = (motion_graphic_text(shot, language_code)
                           if shot.get("graphic_style")
                           == "motion_numbers"
                           else str(shot.get("on_screen_text")
-                                   or "7 WAYS"))
+                                   or " ".join(
+                                       _excerpt.split()[:6])
+                                   or "APPLY IT"))
                 if _overlay_base is not None:
                     path.write_bytes(render_graphic_overlay(
                         _overlay_base, _gtext,
@@ -5829,9 +5833,9 @@ class OpportunityProduction:
                     "B-roll generico nao substitui")
             warnings.append(_msg)
             self._emit(_msg)
-            if not proof_seconds:
+            if True:  # missing_demo bloqueia prova e longo (28/12)
                 raise OpportunityBlocked(
-                    _msg + "; render longo bloqueado antes de "
+                    _msg + "; render bloqueado antes de "
                     "materializar/renderizar",
                     diagnostic={"playbook": self._playbook,
                                 "demo": _demo})
@@ -6084,7 +6088,14 @@ class OpportunityProduction:
                    "amarelas, QC existente; sem upload/publicação)")
         pilot_result: Dict[str, Any] = {}
         _qr_windows = (
-            affiliate_qr_windows(script_scenes, proof_seconds)
+            (landing_qr_windows(
+                 script_scenes,
+                 (script.get("proof_actual_seconds")
+                  if proof_seconds else None)
+                 or proof_seconds)
+             if qr.get("target") == "landing"
+             else affiliate_qr_windows(script_scenes,
+                                       proof_seconds))
             if qr.get("status") == "generated" else [])
         job_data = {
             "job_id": str(job_id), "topic": title,
