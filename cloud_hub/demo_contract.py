@@ -31,14 +31,14 @@ Esquema mínimo de um asset válido::
 
     {
         "scene_id": "way_1_demo",          # ou "scene_ids": [...]
-        "tool": "Make",
+        "tool": "ChamaLead",
         "provenance": "provided",          # ou pipa_request/fulfilled
         "demo_kind": "before_after",       # ou "workflow"
         "before": "planilha copiada à mão",
         "after": "saída pronta p/ revisão",
         # workflow: "workflow_steps": ["...", "..."]
         "rights_declared": True,
-        "path": "assets/make_demo.mp4",    # relativo a asset_root
+        "path": "assets/chamalead_demo.mp4",    # relativo a asset_root
         "sha256": "<sha256 dos bytes do arquivo>",
     }
 
@@ -66,25 +66,27 @@ DEMO_CONTRACT_VERSION = "demo_contract_v1"
 DEMO_DEFAULT_CROP_TOP_RATIO = 0.12
 DEMO_MAX_CROP_TOP_RATIO = 0.25
 
-# Passos esperados da demo tutorial Make (blueprint original
-# 26/12): registro deve declarar estes demo_steps, dados
-# ficticios, sem e-mail/chat/banner na gravacao.
+# Passos esperados da demo ChamaLead Web/VSL (Derik 28/12):
+# telas ChamaLead Web registradas, dados ficticios rotulados,
+# sem e-mail/chat/banner; gravação Make nao satisfaz o padrao.
 EXPECTED_DEMO_STEPS = {
-    "make": [
-        "show_finished_output_first", "create_blank_scenario",
-        "add_form_watch_responses_trigger_fictional_form",
-        "connect_fictional_form_and_pick_test_response",
-        "add_filter_only_valid_fictional_entries",
-        "add_action_that_saves_or_sends_result",
-        "click_run_once", "show_success_output_and_execution_log",
-        "show_plan_credits_and_limits_official_page",
-        "verdict_and_affiliate_cta_qr",
+    "chamalead": [
+        "show_stopped_leads_panel_fictional_data",
+        "import_fictional_customer_list",
+        "turn_on_instant_reply_new_leads",
+        "set_follow_up_unanswered_quotes",
+        "turn_on_reactivation_past_customers",
+        "set_review_request_after_finished_job",
+        "show_fictional_conversation_answered_seconds",
+        "show_results_panel_and_opt_out",
+        "cta_chamalead_shop_us_qr",
     ],
 }
 DEMO_RECORDING_CHECKLIST = [
-    "dados ficticios apenas", "sem e-mail/chat/banner visivel",
-    "um trecho por capitulo, na ordem do blueprint",
-    "zoom em trigger/filtro/Run once/output",
+    "dados ficticios apenas, rotulados na tela",
+    "sem e-mail/chat/banner visivel",
+    "um trecho por capitulo, na ordem da dor -> solucao",
+    "zoom em conversa/painel de resultados/CTA",
 ]
 
 

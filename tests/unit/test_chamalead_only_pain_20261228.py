@@ -1,0 +1,88 @@
+"""Derik 28/12: dor de mercado -> ChamaLead, sem Make.com.
+
+Unico destino chamalead.shop/us; afiliado desligado por padrao;
+QR padrao landing; demo fail-closed = telas ChamaLead Web.
+"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from cloud_hub.content_architect import (
+    PAIN_THEMES, PILLARS, build_content_package)
+from cloud_hub.demo_contract import expected_demo_steps
+from cloud_hub.manual_dynamic import (
+    CHAMALEAD_BLUEPRINT, build_architect_script,
+    validate_architect_script)
+
+LANDING = "https://chamalead.shop/us"
+
+
+def test_all_locales_pain_to_chamalead_no_make():
+    for lang in ("EN-US", "ES", "FR", "DE"):
+        for pilar in PILLARS:
+            pkg = build_content_package(
+                idioma_alvo=lang, pilar=pilar,
+                ferramenta_foco="Make",  # legado nunca entra
+                tema_video=PAIN_THEMES[lang][0],
+                config={"products": {}})
+            assert pkg["ferramenta_foco"] == "ChamaLead"
+            assert pkg["affiliate"]["status"] == "disabled"
+            text = (pkg["roteiro"] + pkg["description"] +
+                    pkg["pinned_comment"]).lower()
+            assert "make.com" not in text
+            assert LANDING in text
+            assert pkg["pinned_comment"] == f"ChamaLead: {LANDING}"
+            assert pkg["asset_map"]["tool"] == "ChamaLead"
+            assert all(
+                a["source"] in ("own_recording_chamalead_web",
+                                "generated_diagram")
+                for a in pkg["asset_map"]["assets"])
+
+
+def test_demo_steps_are_chamalead_web_not_make():
+    steps = expected_demo_steps("ChamaLead")
+    assert steps and steps[-1] == "cta_chamalead_shop_us_qr"
+    assert expected_demo_steps("Make") == []
+    assert [b["demo_step"] for b in CHAMALEAD_BLUEPRINT] == steps
+
+
+def test_architect_script_validates_without_make():
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead",
+        tema_video=PAIN_THEMES["EN-US"][1],
+        config={"products": {}})
+    script = build_architect_script(pkg, language_code="en-US")
+    assert validate_architect_script(script) == []
+    assert "make.com" not in str(script).lower()
+    assert "chamalead.shop/us" in str(script).lower()
+
+
+def test_affiliate_and_qr_defaults_in_production():
+    try:
+        from cloud_hub.opportunity_production import (
+            OpportunityProduction)
+    except ModuleNotFoundError:
+        return  # deps completas so no PC/CI
+    os.environ.pop("OPP_AFFILIATE_ENABLED", None)
+    os.environ.pop("OPP_QR_TARGET", None)
+    prod = OpportunityProduction.__new__(OpportunityProduction)
+    aff = prod._affiliate({"theme": "general"},
+                          type("P", (), {"target_countries": ["US"]})())
+    assert aff["status"] == "affiliate_disabled"
+    assert aff["url"] is None
+    seen = {}
+    prod._qr_writer = lambda url, target: seen.update(url=url) or True
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        r = prod._qr({"url": "https://example.invalid/x"}, Path(d))
+    assert r["target"] == "landing" and seen["url"] == LANDING
+
+
+if __name__ == "__main__":
+    for name, fn in sorted(dict(globals()).items()):
+        if name.startswith("test_"):
+            fn()
+            print("PASS", name)

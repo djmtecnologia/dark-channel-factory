@@ -18,8 +18,8 @@ LANDING = "https://chamalead.shop/us"
 
 def _pkg(lang="EN-US"):
     return build_content_package(
-        idioma_alvo=lang, pilar="tutorial_pratico",
-        ferramenta_foco="Make", tema_video="lead follow-up",
+        idioma_alvo=lang, pilar="dor_mercado",
+        ferramenta_foco="ChamaLead", tema_video="lead follow-up",
         config=CONFIG)
 
 
@@ -37,18 +37,14 @@ def test_landing_first_description_and_pinned_all_locales():
         assert "ChamaLead" in cta
 
 
-def test_affiliate_and_disclosure_kept_after_landing():
-    pkg = _pkg("EN-US")  # Make en-US configurado
-    assert pkg["affiliate"]["status"] == "configured"
-    assert pkg["description"].index(LANDING) < \
-        pkg["description"].index(pkg["affiliate"]["url"])
-    assert pkg["pinned_comment"].index(LANDING) < \
-        pkg["pinned_comment"].index(pkg["affiliate"]["url"])
-    # disclosure continua presente
-    assert len(pkg["pinned_comment"]) > len(LANDING) + 20
+def test_no_affiliate_by_default_only_landing():
+    pkg = _pkg("EN-US")
+    assert pkg["affiliate"]["status"] == "disabled"
+    assert pkg["pinned_comment"] == f"ChamaLead: {LANDING}"
+    assert "make.com" not in pkg["description"].lower()
 
 
-def test_qr_target_configurable_default_affiliate(tmp_path=None):
+def test_qr_target_default_landing(tmp_path=None):
     import tempfile
     try:
         from cloud_hub.opportunity_production import (
@@ -67,8 +63,8 @@ def test_qr_target_configurable_default_affiliate(tmp_path=None):
     with tempfile.TemporaryDirectory() as d:
         os.environ.pop("OPP_QR_TARGET", None)
         r = prod._qr(aff, Path(d))
-        assert r["target"] == "affiliate"
-        assert seen["url"] == aff["url"]
+        assert r["target"] == "landing"
+        assert seen["url"] == LANDING
         os.environ["OPP_QR_TARGET"] = "landing"
         try:
             r = prod._qr(aff, Path(d))
