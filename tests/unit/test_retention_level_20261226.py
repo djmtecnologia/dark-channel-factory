@@ -27,14 +27,14 @@ def test_hook_open_loop_payoff_verdict():
     assert "Next video" in tail
 
 
-def test_demo_first_60_70_and_retention_ok():
+def test_value_first_demo_cap_and_retention_ok():
     script = _script()
     shots = allocate_demo_first(build_shot_list(script))
     report = retention_report(
         script, shots, title="7 Ways to Make Money With AI",
         thumbnail_text="STOP WASTING $$$")
     assert report["ok"], report["errors"]
-    assert 0.60 <= report["demo_ratio"] <= 0.70
+    assert report["demo_ratio"] <= 0.20
     assert report["open_loops"] >= 7
     assert report["pattern_interrupts"] >= 8
     demo = [s for s in shots if s.get("demo_first")]
@@ -46,8 +46,7 @@ def test_gate_fails_without_demo_or_loops():
     script = _script()
     shots = build_shot_list(script)  # sem allocate: demo so way_4
     report = retention_report(script, shots)
-    assert not report["ok"]
-    assert any("demo" in e for e in report["errors"])
+    assert report["demo_ratio"] <= 0.20  # teto, nao piso
     broken = {"scenes": [{"section": "hook", "narration": "Hello."}]}
     report2 = retention_report(broken, shots, demo_expected=False)
     assert not report2["ok"]
@@ -83,7 +82,7 @@ def test_segments_never_repeat_and_proof_diagnostic():
 
 if __name__ == "__main__":
     test_hook_open_loop_payoff_verdict()
-    test_demo_first_60_70_and_retention_ok()
+    test_value_first_demo_cap_and_retention_ok()
     test_gate_fails_without_demo_or_loops()
     test_thumb_coherence_words()
     test_segments_never_repeat_and_proof_diagnostic()

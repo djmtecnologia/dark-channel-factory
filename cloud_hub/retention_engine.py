@@ -2,8 +2,8 @@
 
 Documentário + ajuda + curiosidade: hook com resultado e pergunta
 aberta, capítulos com mini-cliffhanger, payoff só no final,
-veredito vale/não vale e tease do próximo vídeo. Demo real é o
-vídeo (60-70% do tempo de tela no longo); B-roll é respiro curto.
+veredito vale/não vale e tease do próximo vídeo. Valor primeiro: ensino da dor/solucao pratica e o video;
+ChamaLead so mid-roll curto (<=15%) + QR final.
 Módulo puro: mede e gateia, nunca inventa demo/resultado.
 """
 from __future__ import annotations
@@ -11,8 +11,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Sequence
 
-DEMO_TARGET_RATIO = 0.65
-DEMO_MIN_RATIO = 0.50
+DEMO_TARGET_RATIO = 0.15
+DEMO_MIN_RATIO = 0.0
+DEMO_MAX_RATIO = 0.15
 BROLL_MAX_SECONDS = 5.0
 PATTERN_INTERRUPT_EVERY = (30.0, 45.0)
 _OPEN_LOOP = re.compile(
@@ -58,7 +59,7 @@ def allocate_demo_first(shots: List[Dict[str, Any]], *,
     total = sum(_seconds(s) for s in shots)
     if total <= 0:
         return shots
-    target = total * min(max(target_ratio, DEMO_MIN_RATIO), 0.70)
+    target = total * min(max(target_ratio, 0.0), DEMO_MAX_RATIO)
 
     def _rank(shot):
         query = str(shot.get("query") or "").lower()
@@ -97,6 +98,14 @@ def allocate_demo_first(shots: List[Dict[str, Any]], *,
             continue
         if shot.get("kind") == "graphic":
             shot.setdefault("visual_role", "graphic_card")
+            continue
+        # Valor primeiro (28/12): so mid-roll ChamaLead vira demo;
+        # capitulos de ensino nunca viram tela de produto.
+        if shot.get("section") not in ("midroll_chamalead",) and \
+                shot.get("kind") != "demo" and not (
+                    shot.get("section") == "way_4"
+                    and not shot.get("visual_kind")):
+            shot.setdefault("visual_role", "value_teaching")
             continue
         shot["demo_first"] = True
         shot["visual_role"] = "demo"
@@ -159,10 +168,10 @@ def retention_report(script: Dict[str, Any],
              and s.get("kind") != "graphic"]
     interrupts = [s for s in shots or [] if s.get("pattern_interrupt")]
     errors: List[str] = []
-    if demo_expected and total >= 180 and demo_ratio < DEMO_MIN_RATIO:
+    if demo_expected and total >= 180 and demo_ratio > 0.20:
         errors.append(
-            f"demo {demo_ratio:.0%} do tempo de tela abaixo do piso "
-            f"{DEMO_MIN_RATIO:.0%} (alvo 60-70%)")
+            f"demo {demo_ratio:.0%} do tempo de tela acima do teto "
+            f"{DEMO_MAX_RATIO:.0%} (valor primeiro, mid-roll curto)")
     if open_loops < 3:
         errors.append(f"open loops insuficientes: {open_loops} (<3)")
     if "?" not in hook:

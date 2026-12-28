@@ -694,8 +694,8 @@ _CHAMALEAD_T = {
            "nobody answered in time, and the job went to whoever "
            "replied first. Count last week honestly and multiply "
            "by your average ticket in {currency}.",
-           "In the next minutes you will watch ChamaLead fix "
-           "exactly that on screen, with fictional data: the lead "
+           "In the next minutes you will learn the practical system that fixes "
+           "exactly that, step by step with fictional examples: the lead "
            "arrives, the reply goes out in seconds, and the "
            "stopped customer gets a follow-up without anyone "
            "remembering to send it.",
@@ -704,15 +704,15 @@ _CHAMALEAD_T = {
            "than silence. First, the simple map."],
   "map": ["The system is three blocks. One: the customer "
           "arrives, by form, message or missed call. Two: "
-          "ChamaLead replies and follows up with rules you "
+          "a fast reply and follow-up happen with rules you "
           "approve. Three: your team sees the conversation and "
           "the result in one panel, ready to close.",
-          "Every screen in this demo belongs to one of those "
+          "Every step in this lesson belongs to one of those "
           "blocks. If a step does not answer faster, follow up "
           "sooner or bring the customer back, it does not belong "
           "in the system."],
-  "demo_intro": "Now the real ChamaLead Web screen, fictional "
-                "data on purpose. Watch the conversation, not "
+  "demo_intro": "Start with the practical step, fictional "
+                "example on purpose. Watch the numbers, not "
                 "the hype.",
   "steps": ["open ChamaLead Web and look at the stopped-leads panel",
             "import a fictional customer list and check the fields",
@@ -1145,11 +1145,11 @@ def build_content_package(
                          "screen": screen, "cta_affiliate": cta})
 
     add("hook", " ".join(fill(s) for s in t["hook"]),
-        "ChamaLead Web panel: stopped leads become answered "
-        "conversations; fictional data, result first")
+        "concept diagram: lead arrives, silence, competitor replies "
+        "first; cost in numbers on screen")
     add("mapa_logico", " ".join(fill(s) for s in t["map"]),
-        "simple diagram: customer arrives -> ChamaLead replies "
-        "and follows up -> team closes")
+        "simple diagram: lead arrives -> fast reply + follow-up "
+        "-> team closes; practical system, any tool")
     demo_beats: List[str] = []
     if pilar == "tutorial_chamalead":
         for i, step in enumerate(t["steps"], 1):
@@ -1159,16 +1159,16 @@ def build_content_package(
                         [(i - 1) % 4], step=step)
             add(beat, fill(t["demo_intro"]) + " " + body
                 if i == 1 else body,
-                f"ChamaLead Web screen (fictional data): {step}; "
-                "smooth zoom on the conversation/panel")
+                f"concept diagram/card teaching the step: {step}; "
+                "numbers, fictional example, checklist")
     elif pilar == "dor_mercado":
         for i, criterion in enumerate(t["criteria"], 1):
             beat = f"compare_{i}"
             demo_beats.append(beat)
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["compare"]
                            [(i - 1) % 4], criterion=criterion),
-                f"ChamaLead Web screen (fictional data): "
-                f"{criterion}; manual way shown as empty panel")
+                f"concept diagram/card: {criterion}; manual way vs "
+                "system way, numbers and fictional example")
     else:
         for i, integration in enumerate(locale["integrations"], 1):
             beat = f"system_block_{i}"
@@ -1176,14 +1176,15 @@ def build_content_package(
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["system"]
                            [(i - 1) % 4],
                            integration=integration),
-                f"ChamaLead Web system view with {integration}; "
-                "fictional data, zoom on the result panel")
+                f"concept diagram: system block with {integration}; "
+                "input, decision, result, fictional example")
         for i, step in enumerate(t["steps"][:4], 1):
             beat = f"demo_step_{i}"
             demo_beats.append(beat)
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["step"]
                            [(i - 1) % 4], step=step),
-                f"ChamaLead Web screen (fictional data): {step}")
+                f"concept diagram/card teaching the step: {step}; "
+                "example and mistake to avoid")
     price_fallback = {
         "EN-US": "Check the current price in USD on the official "
                  "page; plans and limits change.",
@@ -1200,16 +1201,15 @@ def build_content_package(
     add("erros_otimizacao",
         " ".join(fill(s) for s in t["errors"]) + " " +
         _price_sentence(price_evidence, locale, price_fallback),
-        "ChamaLead Web checklist card: consent, timing, "
-        "opt-out and weekly panel review")
+        "checklist card: consent, timing, opt-out and weekly "
+        "review of replies")
     add("veredito_cta", fill(t["verdict"]) + " " + fill(t["cta"]),
-        "ChamaLead Web result panel (fictional data) with "
-        "chamalead.shop/us on screen", cta=True)
+        "verdict card with chamalead.shop/us on screen", cta=True)
     add("end_card_qr", _END_CARD_CTA[idioma_alvo],
         "end card: QR code to chamalead.shop/us large on "
         "screen, short reminder", cta=True)
 
-    # Expande demo (detalhe real, sem B-roll) até a faixa alvo.
+    # Expande ensino de valor (passos/numeros/erros) ate a faixa alvo.
     total = sum(_words(s["narration"]) for s in sections)
     target = max(MIN_WORDS, min(MAX_WORDS, int(target_words)))
     # Expansão com detalhe único por seção (nunca repetir parágrafo).
@@ -1470,6 +1470,8 @@ def build_content_package(
     asset_map = {
         "format": "demo-request.json", "tool": tool,
         "demo_real_required": True, "fail_closed": True,
+        "value_first": True, "demo_max_ratio": 0.15,
+        "demo_only": "midroll_chamalead+end_card_qr",
         "fictional_data_only": True,
         "assets": [
             {"id": s["beat"], "type": "screen_capture",

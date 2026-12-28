@@ -58,11 +58,12 @@ def test_production_build_script_uses_architect():
     beats = [s["architect_beat"] for s in script["scenes"]]
     assert beats[0] == "hook" and beats[1] == "mapa_logico"
     assert beats[-2:] == ["erros_otimizacao", "veredito_cta"]
+    assert "midroll_chamalead" in beats
     assert all(s["visual_kind"] in ("demo", "diagram", "card")
                for s in script["scenes"])
 
 
-def test_proof60_demo_early_zero_broll(tmp_path):
+def test_proof60_value_first_zero_broll(tmp_path):
     script, _ = _script()
     shots = build_shot_list(script)
     assert not [s for s in shots if s["kind"] == "licensed"]
@@ -71,10 +72,10 @@ def test_proof60_demo_early_zero_broll(tmp_path):
     report = architect_proof_report(proof_script, proof_shots)
     assert report["ok"], report
     assert report["pilar"] == "dor_mercado"
-    assert report["first_demo_start_seconds"] == 0.0
-    assert report["demo_ratio"] >= 0.40
+    assert report["first_demo_start_seconds"] > 15.0
+    assert report["demo_ratio"] <= 0.15
     assert report["licensed_shots"] == 0
-    assert proof_shots[0]["kind"] == "demo"
+    assert proof_shots[0]["kind"] == "graphic"  # valor primeiro
     # Demo real registrada entra em todo plano demo da prova.
     demo_file = tmp_path / "demos" / "chamalead-demo.mp4"
     demo_file.parent.mkdir(parents=True)
@@ -129,7 +130,7 @@ def test_long_retention_and_locales():
             script, shots, demo_expected=True,
             title=script["title"])
         assert report["ok"], (language, report["errors"])
-        assert report["demo_ratio"] >= 0.50
+        assert report["demo_ratio"] <= 0.15
         assert report["broll_shots"] == 0
 
 
@@ -180,5 +181,5 @@ if __name__ == "__main__":
             fn()
             print("PASS", name)
     with tempfile.TemporaryDirectory() as tmp:
-        test_proof60_demo_early_zero_broll(Path(tmp))
-        print("PASS test_proof60_demo_early_zero_broll")
+        test_proof60_value_first_zero_broll(Path(tmp))
+        print("PASS test_proof60_value_first_zero_broll")

@@ -47,6 +47,43 @@ def test_missing_demo_blocks_proof():
     assert "missing_demo bloqueia prova e longo" in src
     assert "landing_qr_windows(script_scenes, proof_seconds)" in src
 
+def test_value_first_demo_cap():
+    # Derik 28/12: valor primeiro, ChamaLead so mid-roll+QR.
+    from cloud_hub.bofu_engine import load_affiliates_config
+    from cloud_hub.content_architect import build_content_package
+    from cloud_hub.manual_dynamic import (
+        architect_proof_report, build_architect_script,
+        build_shot_list, proof_slice, validate_architect_script)
+    cfg = load_affiliates_config(
+        pathlib.Path(__file__).resolve().parents[2]
+        / "config" / "affiliates.json")
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead", tema_video="lead follow-up",
+        config=cfg)
+    assert pkg["asset_map"]["value_first"] is True
+    assert pkg["asset_map"]["demo_max_ratio"] == 0.15
+    script = build_architect_script(pkg, language_code="en-US")
+    assert validate_architect_script(script) == []
+    demo_scenes = [s for s in script["scenes"]
+                   if s["visual_kind"] == "demo"]
+    assert [s["section"] for s in demo_scenes] == ["midroll_chamalead"]
+    shots = build_shot_list(script)
+    total = sum(s["duration_seconds"] for s in shots)
+    demo = sum(s["duration_seconds"] for s in shots
+               if s["kind"] == "demo")
+    assert demo / total <= 0.15
+    assert 15 <= demo <= 35  # comentario rapido ~20-30s
+    proof_script, proof_shots = proof_slice(
+        script, shots, 60, include_demo=True)
+    sections = [s["section"] for s in proof_script["scenes"]]
+    assert sections[0] == "hook"
+    assert "midroll_chamalead" in sections
+    assert sections[-1] == "cta_affiliate"
+    report = architect_proof_report(proof_script, proof_shots)
+    assert report["ok"], report
+    assert report["demo_ratio"] <= 0.15
+
 if __name__=="__main__":
     for n,f in sorted(globals().items()):
         if n.startswith("test_"): f(); print(n,"PASS")
