@@ -80,3 +80,39 @@ def test_qr_target_configurable_default_affiliate(tmp_path=None):
             assert seen["url"] == LANDING
         finally:
             os.environ.pop("OPP_QR_TARGET", None)
+
+
+def test_review80_no_regression_of_79_fixes():
+    # PR #80 revertia fixes do review #79 (cache, pinned do
+    # pacote, gate pos-materializacao) — nao pode voltar.
+    src = (Path(__file__).resolve().parents[2] / "cloud_hub" /
+           "opportunity_production.py").read_text(
+               encoding="utf-8", errors="ignore")
+    assert "cache so por opp reusava" in src
+    assert "_architect_pinned" in src
+    assert "require_assets=True" in src
+    assert "pacote content_architect invalido" in src
+
+
+def test_review80_pinned_legacy_and_qr_invalid_target():
+    try:
+        from cloud_hub.opportunity_production import (
+            OpportunityProduction)
+    except ModuleNotFoundError:
+        return
+    pinned = OpportunityProduction._pinned_comment(
+        {"url": "https://www.make.com/en/register?pc=x"}, "en")
+    assert pinned.startswith(f"ChamaLead: {LANDING} | ")
+    assert OpportunityProduction._pinned_comment({}, "en") == \
+        f"ChamaLead: {LANDING}"
+    import tempfile
+    prod = OpportunityProduction.__new__(OpportunityProduction)
+    prod._qr_writer = lambda url, target: True
+    os.environ["OPP_QR_TARGET"] = "banana"
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            r = prod._qr({"url": "https://x"}, Path(d))
+            assert r["status"] == "qr_pending"
+            assert "invalido" in r["note"]
+    finally:
+        os.environ.pop("OPP_QR_TARGET", None)

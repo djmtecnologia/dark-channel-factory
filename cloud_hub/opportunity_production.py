@@ -2707,7 +2707,13 @@ class OpportunityProduction:
         cache = getattr(self, "_architect_cache", None)
         if cache is None:
             cache = self._architect_cache = {}
-        key = str(opp.get("id") or "")
+        # Review #79: cache so por opp reusava pacote de outro
+        # idioma/pilar/ferramenta/tema na mesma instancia.
+        key = "|".join(str(x or "") for x in (
+            opp.get("id"), language_code, rank,
+            os.getenv("OPP_CONTENT_PILLAR", ""),
+            affiliate.get("product_name"), affiliate.get("url"),
+            brief.get("angle"), brief.get("problem")))
         if key in cache:
             return cache[key]
         from cloud_hub.content_architect import (
@@ -2786,9 +2792,13 @@ class OpportunityProduction:
         if self._architect_enabled():
             # Caminho real architect (27/12): roteiro/estrutura
             # do pacote, sem LLM e sem cache do template antigo.
-            package = self._architect_package(
-                opp, brief, affiliate, language_code,
-                rank=getattr(self, "_architect_rank", None))
+            try:
+                package = self._architect_package(
+                    opp, brief, affiliate, language_code,
+                    rank=getattr(self, "_architect_rank", None))
+            except (ValueError, OSError) as exc:
+                raise OpportunityBlocked(
+                    f"pacote content_architect invalido: {exc}")
             script = build_architect_script(
                 package, language_code=language_code,
                 affiliate_configured=bool(affiliate.get("url")),
@@ -2801,6 +2811,11 @@ class OpportunityProduction:
                     "roteiro content_architect invalido: "
                     + "; ".join(reasons))
             self._architect_script = script
+            # Review #79/#80: pinned do pacote (landing primeiro),
+            # nao o legado sem landing.
+            self._architect_pinned = (
+                script.get("content_architect") or {}).get(
+                    "pinned_comment")
             return script, {
                 "source": "content_architect",
                 "format": ARCHITECT_FORMAT,
@@ -5364,6 +5379,11 @@ class OpportunityProduction:
         # landing ChamaLead; padrão affiliate (comportamento atual).
         qr_target = os.environ.get(
             "OPP_QR_TARGET", "affiliate").strip().lower()
+        if qr_target not in ("affiliate", "landing"):
+            return {"status": "qr_pending", "path": None,
+                    "target": qr_target,
+                    "note": "OPP_QR_TARGET invalido (use "
+                            "affiliate|landing); QR nao gerado"}
         qr_url = ("https://chamalead.shop/us"
                   if qr_target == "landing"
                   else affiliate.get("url"))
@@ -5469,12 +5489,14 @@ class OpportunityProduction:
         Review PR #47: descrição foi localizada, mas o pinned
         continuava em inglês p/ DE/ES/FR/PT.
         """
-        if not affiliate.get("url"):
-            return None
         lang = str(language_code or "en")[:2].lower()
         texts = _DESCRIPTION_TEXTS.get(
             lang, _DESCRIPTION_TEXTS["en"])
-        return texts["pinned"].format(url=affiliate["url"])
+        pinned = "ChamaLead: https://chamalead.shop/us"
+        if affiliate.get("url"):
+            pinned += " | " + texts["pinned"].format(
+                url=affiliate["url"])
+        return pinned
 
 
     def _enforce_long_vetting_gate(self, production_dir,
@@ -5879,6 +5901,23 @@ class OpportunityProduction:
             shots, _demo, production_dir)
         materialized = self._materialize_dynamic_shots(
             opp, shots, production_dir, language_code)
+        if proof_seconds and \
+                script.get("format") == ARCHITECT_FORMAT:
+            # Review #79: gate final sobre planos materializados
+            # (asset demo_real presente, sem substituicao).
+            self._architect_report = architect_proof_report(
+                render_script, materialized, require_assets=True)
+            self._playbook["content_architect"] = \
+                self._architect_report
+            if not self._architect_report.get("ok"):
+                raise OpportunityBlocked(
+                    "architect_proof_gate pos-materializacao: "
+                    + "; ".join(self._architect_report.get(
+                        "errors") or []),
+                    diagnostic={
+                        "content_architect":
+                            self._architect_report,
+                        "playbook": self._playbook})
         self._write_contact_sheet(
             production_dir, materialized, proof=bool(proof_seconds))
         thumbnail = self._thumbnail(
@@ -6089,7 +6128,10 @@ class OpportunityProduction:
             "affiliate_qr_path": (qr.get("path") if _qr_windows
                                   else None),
             "affiliate_qr_label": (
-                affiliate_qr_label(language_code)
+                ({"label": "CHAMALEAD",
+                  "disclosure": "chamalead.shop/us"}
+                 if qr.get("target") == "landing"
+                 else affiliate_qr_label(language_code))
                 if _qr_windows else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
@@ -6199,7 +6241,10 @@ class OpportunityProduction:
                          if not affiliate.get("url") else "qr_pending",
                          "path": None},
             "description": description, "tags": tags or [],
-            "pinned_comment": self._pinned_comment(
+            "pinned_comment": (
+                getattr(self, "_architect_pinned", None)
+                if self._architect_enabled() else None)
+            or self._pinned_comment(
                 affiliate, language_code=language_code),
             "video_path": render_outcome.get("final_video_path"),
             "metadata_path": render_outcome.get("metadata_path"),
