@@ -375,58 +375,57 @@ def _clean_product(product: Optional[str]) -> str:
     return name or "the linked tool"
 
 
-# Blueprint tutorial original (referencia estrutural 26/12, sem
-# copiar footage/rosto/voz/texto de terceiros): resultado ->
-# cenario -> trigger formulario ficticio -> filtro -> acao ->
-# Run once -> output -> custo/limites -> veredito -> CTA.
-MAKE_TUTORIAL_BLUEPRINT = [
-    {"chapter": "hook_result", "demo_step": "show_finished_output_first"},
-    {"chapter": "create_scenario", "demo_step": "create_blank_scenario"},
-    {"chapter": "form_trigger", "demo_step": "add_form_watch_responses_trigger_fictional_form"},
-    {"chapter": "connect_form", "demo_step": "connect_fictional_form_and_pick_test_response"},
-    {"chapter": "filter", "demo_step": "add_filter_only_valid_fictional_entries"},
-    {"chapter": "action", "demo_step": "add_action_that_saves_or_sends_result"},
-    {"chapter": "run_once", "demo_step": "click_run_once"},
-    {"chapter": "output", "demo_step": "show_success_output_and_execution_log"},
-    {"chapter": "cost_limits", "demo_step": "show_plan_credits_and_limits_official_page"},
-    {"chapter": "verdict_cta", "demo_step": "verdict_and_affiliate_cta_qr"},
+# Blueprint ChamaLead (Derik 28/12): dor -> telas ChamaLead Web
+# ficticias -> resultado ilustrativo -> CTA chamalead.shop/us.
+CHAMALEAD_BLUEPRINT = [
+    {"chapter": "hook_pain", "demo_step": "show_stopped_leads_panel_fictional_data"},
+    {"chapter": "import_list", "demo_step": "import_fictional_customer_list"},
+    {"chapter": "instant_reply", "demo_step": "turn_on_instant_reply_new_leads"},
+    {"chapter": "follow_up", "demo_step": "set_follow_up_unanswered_quotes"},
+    {"chapter": "reactivation", "demo_step": "turn_on_reactivation_past_customers"},
+    {"chapter": "review", "demo_step": "set_review_request_after_finished_job"},
+    {"chapter": "conversation", "demo_step": "show_fictional_conversation_answered_seconds"},
+    {"chapter": "results", "demo_step": "show_results_panel_and_opt_out"},
+    {"chapter": "verdict_cta", "demo_step": "cta_chamalead_shop_us_qr"},
 ]
-MAKE_DEMO_RECORDING_CHECKLIST = [
-    "dados 100% ficticios (formulario/respostas de teste)",
+CHAMALEAD_DEMO_RECORDING_CHECKLIST = [
+    "dados 100% ficticios, rotulados na tela",
     "sem e-mail, chat, banner de agente ou notificacao na tela",
     "gravar um trecho por capitulo do blueprint, na ordem",
-    "zoom nos cliques: trigger, filtro, Run once, output",
-    "mostrar output de sucesso e log, sem dados pessoais",
+    "zoom em conversa, painel de resultados e CTA",
 ]
+# Aliases legados (imports antigos) apontam p/ ChamaLead.
+MAKE_TUTORIAL_BLUEPRINT = CHAMALEAD_BLUEPRINT
+MAKE_DEMO_RECORDING_CHECKLIST = CHAMALEAD_DEMO_RECORDING_CHECKLIST
 MAKE_TUTORIAL_WAYS = [
-    ("Create the scenario before you touch any settings",
-     "a blank Make scenario named for the job it finishes",
-     "check the current free-plan limits before you learn",
-     "starting from a giant template you cannot debug"),
-    ("Use a fictional form as the trigger",
-     "a test form response with invented data only",
-     "one operation per test response you send",
+    ("Open the stopped-leads panel first",
+     "fictional customers waiting for a reply",
+     "count your own stopped leads before judging",
+     "starting with settings instead of the pain"),
+    ("Import a fictional customer list",
+     "invented names and numbers only",
+     "check fields before turning anything on",
      "testing with real customer data on camera"),
-    ("Connect the form and pick one test response",
-     "the trigger reads the fictional answers you just sent",
-     "reconnecting accounts costs setup time; verify credit rules",
-     "skipping the test response and guessing field names"),
-    ("Add a filter so junk never runs the scenario",
-     "only complete fictional entries pass the filter",
-     "verify how filtered-out entries count in the current plan",
-     "letting every empty submission trigger paid actions"),
-    ("Add one action that finishes the job",
-     "the result lands where a human can review it today",
-     "verify how each module run counts toward usage",
-     "chaining five actions before the first one works"),
-    ("Click Run once and read the output like an auditor",
-     "green checks plus an execution log you can inspect",
-     "a failed run still teaches you where it broke",
-     "turning on scheduling before Run once succeeds"),
-    ("Price the limits before you scale the scenario",
-     "credits and operations measured from your own test runs",
-     "the honest price is usage, not the entry plan",
-     "scaling first and discovering the ceiling later"),
+    ("Turn on the instant reply",
+     "a new fictional lead answered in seconds",
+     "consent and opt-out stay visible",
+     "sending without permission"),
+    ("Set follow-up for unanswered quotes",
+     "the reminder leaves on schedule",
+     "timing beats pressure",
+     "the same text at any hour"),
+    ("Reactivate past customers with a reason",
+     "a fictional customer replies back",
+     "illustrative result, never a guarantee",
+     "blasting everyone with no context"),
+    ("Ask for the review after finished work",
+     "the request follows a real job",
+     "only happy, real work earns reviews",
+     "buying or faking reviews"),
+    ("Read the results panel weekly",
+     "conversations and opt-outs in one place",
+     "your numbers decide, not the panel",
+     "turning it on and never looking again"),
 ]
 
 
@@ -637,14 +636,11 @@ def build_manual_script(*, title: str, brief: Dict[str, Any],
     return stamp_script_cache({"source": "template_bofu_tutorial", "format": MANUAL_FORMAT,
             "language": language_code, "title": title,
             "scenes": scenes,
-            "tutorial_blueprint": (MAKE_TUTORIAL_BLUEPRINT
-                if product.lower() == "make" else []),
-            "demo_steps_expected": ([b["demo_step"] for b in
-                MAKE_TUTORIAL_BLUEPRINT]
-                if product.lower() == "make" else []),
-            "demo_recording_checklist": (
-                MAKE_DEMO_RECORDING_CHECKLIST
-                if product.lower() == "make" else []),
+            "tutorial_blueprint": CHAMALEAD_BLUEPRINT,
+            "demo_steps_expected": [b["demo_step"] for b in
+                                    CHAMALEAD_BLUEPRINT],
+            "demo_recording_checklist":
+                CHAMALEAD_DEMO_RECORDING_CHECKLIST,
             "disclosure": "AI-assisted production; no income promise; "
                           "costs must be verified by the viewer.",
             "editorial": {
@@ -768,7 +764,7 @@ def build_architect_script(package: Dict[str, Any], *,
         "narration": hook_text,
         "screen": by_beat["hook"].get("screen") or
         f"{tool} workflow finishing the job; result first",
-        "on_screen_text": "REAL WORKFLOW - REAL RESULT",
+        "on_screen_text": "CHAMALEAD WEB - FICTIONAL DATA",
         "on_screen_disclosure": (
             "AI-assisted; affiliate link in description"
             if affiliate_configured else "AI-assisted production")}]
@@ -784,7 +780,7 @@ def build_architect_script(package: Dict[str, Any], *,
             + [lines["cliff"].format(n=2)]),
         "screen": mapa.get("screen") or
         "diagram: trigger -> AI -> action",
-        "on_screen_text": "TRIGGER > AI > ACTION"})
+        "on_screen_text": "LEAD > REPLY > CLOSE"})
     # Capítulos demo em 6 baldes ordenados (way_2..way_7); way_4
     # segue sendo capítulo demo narrado (contrato demo/QR).
     buckets: List[List[Dict[str, Any]]] = [[] for _ in range(6)]
@@ -832,7 +828,7 @@ def build_architect_script(package: Dict[str, Any], *,
                       + str(erros.get("narration") or "")),
         "screen": erros.get("screen") or
         "checklist card: mistakes that burn operations",
-        "on_screen_text": "MISTAKES THAT BURN MONEY"})
+        "on_screen_text": "MISTAKES THAT BURN TRUST"})
     cta_section = by_beat.get("veredito_cta") or {}
     cta_text = str(cta_section.get("narration") or "")
     if affiliate_configured and qr_available and \
@@ -846,7 +842,7 @@ def build_architect_script(package: Dict[str, Any], *,
         "visual_kind": "demo", "narration": cta_text,
         "screen": cta_section.get("screen") or
         f"{tool} finished workflow; blueprint CTA",
-        "on_screen_text": "BLUEPRINT IN DESCRIPTION"})
+        "on_screen_text": "CHAMALEAD.SHOP/US"})
     titles = ((package.get("seo") or {}).get("titles") or [])
     # Review #79: capitulos da descricao do pacote seguiam a
     # spec (hook 0:45, total 12min), nao o roteiro renderizavel
@@ -900,8 +896,7 @@ def build_architect_script(package: Dict[str, Any], *,
                       "promise; costs must be verified.",
         "editorial": {
             "value_promise": "real demo end to end + verdict",
-            "affiliate_demo_way": 4 if affiliate_configured
-            else None,
+            "affiliate_demo_way": None,
             "retention": {
                 "format": "content_architect_documentary",
                 "hook_open_loop": True,
@@ -930,8 +925,8 @@ def validate_architect_script(script: Any, *,
     if re.search(r"(?i)\b7\s+ways\b|seven ways", title):
         reasons.append("titulo 7 Ways no formato architect")
     arch = script.get("content_architect") or {}
-    if arch.get("pilar") not in ("tutorial_pratico",
-                                 "comparativo_bofu",
+    if arch.get("pilar") not in ("dor_mercado",
+                                 "tutorial_chamalead",
                                  "sistema_completo"):
         reasons.append("pilar architect ausente/invalido")
     for scene in scenes:
@@ -958,13 +953,10 @@ def validate_architect_script(script: Any, *,
             "540-700s estimados")
     text = " ".join(str(s.get("narration") or "")
                     for s in scenes).lower()
-    if affiliate_configured and not re.search(
-            r"affiliate|commission|afiliad|commission|"
-            r"provision", text):
-        # Disclosure pode estar na descricao/on-screen; narracao
-        # do pacote ja traz blueprint+link. Exige ao menos um.
-        if "blueprint" not in text:
-            reasons.append("CTA architect sem blueprint/disclosure")
+    if "chamalead.shop/us" not in text:
+        reasons.append("CTA architect sem chamalead.shop/us")
+    if re.search(r"make\.com|blueprint", text):
+        reasons.append("Make/blueprint no roteiro ChamaLead")
     return reasons
 
 

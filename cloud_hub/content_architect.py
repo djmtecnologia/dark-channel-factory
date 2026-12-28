@@ -4,9 +4,10 @@ Gera o pacote completo de produção de vídeo longo (8-15 min) para
 IA/automação B2B nos 4 mercados do Dark Channel Factory, sobre o
 motor BoFu existente (``bofu_engine``), sem duplicá-lo:
 
-- parâmetros: idioma EN-US/ES/FR/DE, pilar (tutorial_pratico 50% /
-  comparativo_bofu 30% / sistema_completo 20%), ferramenta, tema/dor
-  B2B e moeda USD/EUR;
+- parâmetros: idioma EN-US/ES/FR/DE, pilar (dor_mercado 50% /
+  tutorial_chamalead 30% / sistema_completo 20%), dor de mercado
+  em alta e moeda USD/EUR; solucao sempre ChamaLead (Derik 28/12,
+  sem Make.com, destino unico chamalead.shop/us);
 - localização cultural, não tradução literal (ROI em EN, WhatsApp
   API+CRM+IA em ES, PME/faturas Brevo/Notion/Airtable em FR,
   GDPR/DSGVO/self-hosting em DE);
@@ -14,14 +15,13 @@ motor BoFu existente (``bofu_engine``), sem duplicá-lo:
   tela), mapa lógico 0:45-1:30 (gatilho -> IA -> ação), demo real
   1:30 até os últimos 2 min, erros/otimização e CTA blueprint;
 - saída estruturada: SEO (3 títulos + thumb <=4 palavras), roteiro
-  com timestamps e marcações [TELA:]/[CTA AFILIADO:], asset map
+  com timestamps e marcações [TELA:]/[CTA CHAMALEAD:], asset map
   (``demo-request.json``), descrição com capítulos/tags e comentário
   fixado;
-- monetização: link só de ferramenta apresentada e configurada
-  (Make real; stack Brevo/HubSpot/Semrush/ElevenLabs/Gamma/Reclaim
-  fica ``pending`` sem link configurado — placeholder NUNCA entra
-  em texto publicável, link/preço nunca inventados, disclosure
-  sempre, preço só com fonte+data+região).
+- monetização: CTA unico chamalead.shop/us; afiliado desligado
+  por padrao (so explicito fora do padrao), placeholder NUNCA
+  entra em texto publicável, link/preço nunca inventados, preço
+  só com fonte+data+região.
 
 Demo real continua fail-closed: o pacote exige captura real da
 ferramenta (dados fictícios); sem ela, render longo bloqueado pelos
@@ -45,20 +45,50 @@ except ImportError:  # pragma: no cover
         _DISCLOSURE_DEFAULT, _FORBIDDEN, _clean,
         resolve_affiliate, validate_affiliate_link)
 
-PILLARS = ("tutorial_pratico", "comparativo_bofu", "sistema_completo")
-PILLAR_WEIGHTS = {"tutorial_pratico": 50, "comparativo_bofu": 30,
+# Derik 28/12: video = dor de mercado em alta -> solucao ChamaLead.
+# Sem Make.com no caminho padrao; unico destino chamalead.shop/us.
+PILLARS = ("dor_mercado", "tutorial_chamalead", "sistema_completo")
+PILLAR_WEIGHTS = {"dor_mercado": 50, "tutorial_chamalead": 30,
                   "sistema_completo": 20}
+_PILLAR_ALIASES = {"tutorial_pratico": "tutorial_chamalead",
+                   "comparativo_bofu": "dor_mercado"}
 # Rotação determinística 5/3/2 a cada 10 vídeos (50/30/20).
 _PILLAR_ROTATION = (
-    "tutorial_pratico", "comparativo_bofu", "tutorial_pratico",
-    "sistema_completo", "tutorial_pratico", "comparativo_bofu",
-    "tutorial_pratico", "sistema_completo", "tutorial_pratico",
-    "comparativo_bofu")
+    "dor_mercado", "tutorial_chamalead", "dor_mercado",
+    "sistema_completo", "dor_mercado", "tutorial_chamalead",
+    "dor_mercado", "sistema_completo", "dor_mercado",
+    "tutorial_chamalead")
+# Dores de mercado mais acessadas (tema padrao por idioma).
+PAIN_THEMES = {
+    "EN-US": ["leads that never get a reply",
+              "quotes sent and then forgotten",
+              "past customers nobody reactivates",
+              "missed calls that become lost jobs",
+              "happy customers who never leave a review",
+              "appointments lost to no-shows"],
+    "ES": ["leads que nunca reciben respuesta",
+           "presupuestos enviados y olvidados",
+           "clientes parados que nadie reactiva",
+           "llamadas perdidas que se vuelven ventas perdidas",
+           "clientes contentos que nunca dejan resena",
+           "citas perdidas por ausencias"],
+    "FR": ["des leads qui ne recoivent jamais de reponse",
+           "des devis envoyes puis oublies",
+           "des anciens clients que personne ne reactive",
+           "des appels manques devenus des ventes perdues",
+           "des clients satisfaits qui ne laissent jamais d'avis",
+           "des rendez-vous perdus a cause des absences"],
+    "DE": ["Leads, die nie eine Antwort bekommen",
+           "Angebote, die gesendet und vergessen werden",
+           "ruhende Kunden, die niemand reaktiviert",
+           "verpasste Anrufe, die verlorene Auftraege werden",
+           "zufriedene Kunden, die nie eine Bewertung lassen",
+           "Termine, die durch Nichterscheinen verloren gehen"]}
 STACK_PRODUCTS = ("brevo", "hubspot", "semrush", "elevenlabs",
                   "gamma", "reclaim")
 # Landing própria (abre no idioma do navegador): CTA principal dos
 # vídeos, antes do afiliado. QR final configurável via OPP_QR_TARGET
-# (landing|affiliate, padrão affiliate p/ não quebrar o existente).
+# (landing|affiliate, padrão landing; afiliado desligado).
 CHAMALEAD_LANDING_URL = "https://chamalead.shop/us"
 _CHAMALEAD_CTA = {
     "EN-US": "And if you would rather not build flows at all, "
@@ -606,6 +636,278 @@ _T: Dict[str, Dict[str, Any]] = {
 }
 
 # Variantes por seção: corpo nunca repete frase longa entre passos.
+# --- Derik 28/12: dor de mercado -> solucao ChamaLead -------------
+# Sobrescreve os textos genericos de ferramenta/fluxo: tela e sempre
+# ChamaLead Web (demo ficticia rotulada), destino chamalead.shop/us.
+_CHAMALEAD_T = {
+ "EN-US": {
+  "hook": ["Here is the quiet leak: {theme}. The customer asked, "
+           "nobody answered in time, and the job went to whoever "
+           "replied first. Count last week honestly and multiply "
+           "by your average ticket in {currency}.",
+           "In the next minutes you will watch ChamaLead fix "
+           "exactly that on screen, with fictional data: the lead "
+           "arrives, the reply goes out in seconds, and the "
+           "stopped customer gets a follow-up without anyone "
+           "remembering to send it.",
+           "Stay until the mistakes near the end, because the "
+           "wrong message at the wrong hour burns trust faster "
+           "than silence. First, the simple map."],
+  "map": ["The system is three blocks. One: the customer "
+          "arrives, by form, message or missed call. Two: "
+          "ChamaLead replies and follows up with rules you "
+          "approve. Three: your team sees the conversation and "
+          "the result in one panel, ready to close.",
+          "Every screen in this demo belongs to one of those "
+          "blocks. If a step does not answer faster, follow up "
+          "sooner or bring the customer back, it does not belong "
+          "in the system."],
+  "demo_intro": "Now the real ChamaLead Web screen, fictional "
+                "data on purpose. Watch the conversation, not "
+                "the hype.",
+  "steps": ["open ChamaLead Web and look at the stopped-leads panel",
+            "import a fictional customer list and check the fields",
+            "turn on the instant reply for new leads",
+            "set the follow-up for quotes nobody answered",
+            "turn on the reactivation message for past customers",
+            "set the review request after a finished job",
+            "watch a fictional conversation reply in seconds",
+            "check the results panel and the opt-out safeguard"],
+  "criteria": ["speed of the first reply", "follow-up that "
+               "actually happens", "past customers reactivated",
+               "reviews after finished jobs", "no-show reminders"],
+  "compare_body": "Look at {criterion} the manual way first: it "
+                  "depends on someone remembering, on a busy day, "
+                  "every day. Now watch the same fictional case "
+                  "in ChamaLead on screen. Judge by your own "
+                  "numbers, not by a promise: results here are "
+                  "illustrative, never guaranteed.",
+  "errors": ["Three mistakes cost the most. First, messaging "
+             "people who never asked to hear from you: consent "
+             "and easy opt-out are not optional. Second, sending "
+             "the same text to everyone at any hour: timing and "
+             "context are the difference between help and spam. "
+             "Third, turning it on and never reading the replies "
+             "your team receives.",
+             "The fix is boring and profitable: reply fast, "
+             "follow up on schedule, reactivate with a reason, "
+             "ask for the review after real work, and read the "
+             "panel once a week. That is how {example} stops "
+             "leaking customers it already paid to attract."],
+  "cta": "If {theme} sounds like your week, start with ChamaLead at "
+         "chamalead.shop/us, the link in the description and "
+         "the pinned comment. Test it with your own numbers "
+         "before deciding; nobody here guarantees revenue.",
+  "verdict": "Verdict: worth testing if new leads and past "
+             "customers matter every week; skip it if your phone "
+             "already answers itself.",
+  "titles": ["{theme} Is Costing You Jobs: ChamaLead Fix {year}",
+             "Reply in Seconds: Stop Losing Leads ({year})",
+             "Past Customers, Reactivated: ChamaLead Web Demo"],
+  "thumb": ["LEADS IGNORED?", "REPLY IN SECONDS", "CUSTOMERS BACK"],
+  "blueprint": "ChamaLead",
+  "tags": ["lead follow up", "customer reactivation",
+           "local business", "chamalead"]},
+ "ES": {
+  "hook": ["Aquí está la fuga silenciosa: {theme}. El cliente "
+           "preguntó, nadie respondió a tiempo y el trabajo se "
+           "fue con quien contestó primero.",
+           "En los próximos minutos verás a ChamaLead resolver "
+           "exactamente eso en pantalla, con datos ficticios: el "
+           "lead llega, la respuesta sale en segundos y el "
+           "cliente parado recibe seguimiento sin que nadie "
+           "tenga que acordarse.",
+           "Quédate hasta los errores del final: el mensaje "
+           "equivocado a la hora equivocada quema confianza más "
+           "rápido que el silencio. Primero, el mapa simple."],
+  "map": ["El sistema son tres bloques. Uno: el cliente llega "
+          "por formulario, mensaje o llamada perdida. Dos: "
+          "ChamaLead responde y hace seguimiento con reglas que "
+          "tú apruebas. Tres: tu equipo ve la conversación y el "
+          "resultado en un panel, listo para cerrar.",
+          "Cada pantalla de esta demo pertenece a uno de esos "
+          "bloques. Si un paso no responde más rápido ni trae "
+          "al cliente de vuelta, sobra en el sistema."],
+  "demo_intro": "Ahora la pantalla real de ChamaLead Web, con "
+                "datos ficticios a propósito. Mira la "
+                "conversación, no el humo.",
+  "steps": ["abrir ChamaLead Web y mirar el panel de leads parados",
+            "importar una lista ficticia de clientes y revisar campos",
+            "activar la respuesta instantánea para leads nuevos",
+            "configurar el seguimiento de presupuestos sin respuesta",
+            "activar la reactivación de clientes antiguos",
+            "configurar el pedido de reseña tras un trabajo terminado",
+            "ver una conversación ficticia respondida en segundos",
+            "revisar el panel de resultados y la baja fácil"],
+  "criteria": ["velocidad de la primera respuesta",
+               "seguimiento que sí ocurre",
+               "clientes antiguos reactivados",
+               "reseñas tras trabajos terminados",
+               "recordatorios anti-ausencia"],
+  "compare_body": "Mira {criterion} a mano primero: depende de "
+                  "que alguien se acuerde, en un día ocupado, "
+                  "cada día. Ahora el mismo caso ficticio en "
+                  "ChamaLead en pantalla. Decide con tus números: "
+                  "el resultado es ilustrativo, nunca garantizado.",
+  "errors": ["Tres errores cuestan más. Primero, escribir a "
+             "quien nunca pidió contacto: consentimiento y baja "
+             "fácil no son opcionales. Segundo, el mismo texto "
+             "para todos a cualquier hora. Tercero, activarlo y "
+             "no leer nunca las respuestas.",
+             "La corrección es aburrida y rentable: responder "
+             "rápido, seguimiento con horario, reactivar con un "
+             "motivo, pedir la reseña tras trabajo real y mirar "
+             "el panel una vez por semana."],
+  "cta": "Si {theme} suena a tu semana, empieza con ChamaLead en "
+         "chamalead.shop/us, enlace en la descripción y el "
+         "comentario fijado. Pruébalo con tus números; nadie "
+         "garantiza ingresos aquí.",
+  "verdict": "Veredicto: vale probarlo si los leads nuevos y "
+             "los clientes antiguos importan cada semana.",
+  "titles": ["{theme}: la fuga que ChamaLead cierra ({year})",
+             "Responde en segundos y deja de perder leads",
+             "Clientes parados, reactivados: demo ChamaLead Web"],
+  "thumb": ["¿LEADS IGNORADOS?", "RESPUESTA EN SEGUNDOS",
+            "CLIENTES DE VUELTA"],
+  "blueprint": "ChamaLead",
+  "tags": ["seguimiento de leads", "reactivación de clientes",
+           "negocio local", "chamalead"]},
+ "FR": {
+  "hook": ["Voici la fuite silencieuse : {theme}. Le client a "
+           "demandé, personne n'a répondu à temps, et le travail "
+           "est parti chez celui qui a répondu en premier.",
+           "Dans les prochaines minutes, vous verrez ChamaLead "
+           "corriger exactement cela à l'écran, données "
+           "fictives : le lead arrive, la réponse part en "
+           "quelques secondes et l'ancien client reçoit une "
+           "relance sans que personne ait à s'en souvenir.",
+           "Restez jusqu'aux erreurs de la fin : le mauvais "
+           "message à la mauvaise heure brûle la confiance plus "
+           "vite que le silence. D'abord, la carte simple."],
+  "map": ["Le système tient en trois blocs. Un : le client "
+          "arrive par formulaire, message ou appel manqué. "
+          "Deux : ChamaLead répond et relance avec des règles "
+          "que vous approuvez. Trois : votre équipe voit la "
+          "conversation et le résultat dans un panneau.",
+          "Chaque écran de cette démo appartient à un de ces "
+          "blocs. Si une étape ne répond pas plus vite et ne "
+          "fait pas revenir le client, elle n'a rien à faire "
+          "dans le système."],
+  "demo_intro": "Voici le vrai écran ChamaLead Web, données "
+                "fictives exprès. Regardez la conversation, pas "
+                "le marketing.",
+  "steps": ["ouvrir ChamaLead Web et le panneau des leads en attente",
+            "importer une liste fictive de clients et vérifier les champs",
+            "activer la réponse instantanée pour les nouveaux leads",
+            "régler la relance des devis sans réponse",
+            "activer la réactivation des anciens clients",
+            "régler la demande d'avis après un travail terminé",
+            "voir une conversation fictive répondue en secondes",
+            "vérifier le panneau de résultats et la désinscription facile"],
+  "criteria": ["vitesse de la première réponse",
+               "relance qui a vraiment lieu",
+               "anciens clients réactivés",
+               "avis après travaux terminés",
+               "rappels anti-absence"],
+  "compare_body": "Regardez {criterion} à la main d'abord : cela "
+                  "dépend de quelqu'un qui s'en souvient, un jour "
+                  "chargé, chaque jour. Puis le même cas fictif "
+                  "dans ChamaLead à l'écran. Jugez avec vos "
+                  "chiffres : résultat illustratif, jamais garanti.",
+  "errors": ["Trois erreurs coûtent le plus. D'abord, écrire à "
+             "des gens qui n'ont rien demandé : consentement et "
+             "désinscription facile ne sont pas optionnels. "
+             "Ensuite, le même texte pour tous à toute heure. "
+             "Enfin, l'activer sans jamais lire les réponses.",
+             "La correction est ennuyeuse et rentable : répondre "
+             "vite, relancer à heure fixe, réactiver avec une "
+             "raison, demander l'avis après un vrai travail et "
+             "lire le panneau une fois par semaine."],
+  "cta": "Si {theme} ressemble à votre semaine, commencez avec ChamaLead sur "
+         "chamalead.shop/us, lien en description et commentaire "
+         "épinglé. Testez avec vos chiffres ; personne ne "
+         "garantit de revenus ici.",
+  "verdict": "Verdict : à tester si les nouveaux leads et les "
+             "anciens clients comptent chaque semaine.",
+  "titles": ["{theme} : la fuite que ChamaLead ferme ({year})",
+             "Répondre en secondes et arrêter de perdre des leads",
+             "Anciens clients réactivés : démo ChamaLead Web"],
+  "thumb": ["LEADS IGNORÉS ?", "RÉPONSE EN SECONDES",
+            "CLIENTS DE RETOUR"],
+  "blueprint": "ChamaLead",
+  "tags": ["relance de leads", "réactivation clients",
+           "entreprise locale", "chamalead"]},
+ "DE": {
+  "hook": ["Hier ist das stille Leck: {theme}. Der Kunde hat "
+           "gefragt, niemand hat rechtzeitig geantwortet, und "
+           "der Auftrag ging an den, der zuerst reagiert hat.",
+           "In den nächsten Minuten siehst du, wie ChamaLead "
+           "genau das auf dem Bildschirm löst, mit fiktiven "
+           "Daten: Der Lead kommt an, die Antwort geht in "
+           "Sekunden raus, und der ruhende Kunde bekommt eine "
+           "Nachricht, ohne dass jemand daran denken muss.",
+           "Bleib bis zu den Fehlern am Ende: Die falsche "
+           "Nachricht zur falschen Stunde verbrennt Vertrauen "
+           "schneller als Schweigen. Zuerst die einfache Karte."],
+  "map": ["Das System hat drei Blöcke. Eins: Der Kunde kommt "
+          "per Formular, Nachricht oder verpasstem Anruf. Zwei: "
+          "ChamaLead antwortet und fasst nach, mit Regeln, die "
+          "du freigibst. Drei: Dein Team sieht Gespräch und "
+          "Ergebnis in einem Panel.",
+          "Jeder Bildschirm dieser Demo gehört zu einem dieser "
+          "Blöcke. Wenn ein Schritt nicht schneller antwortet "
+          "oder den Kunden zurückbringt, gehört er nicht ins "
+          "System."],
+  "demo_intro": "Jetzt der echte ChamaLead-Web-Bildschirm, "
+                "bewusst mit fiktiven Daten. Sieh dir das "
+                "Gespräch an, nicht den Hype.",
+  "steps": ["ChamaLead Web öffnen und das Panel ruhender Leads ansehen",
+            "eine fiktive Kundenliste importieren und Felder prüfen",
+            "die Sofortantwort für neue Leads einschalten",
+            "das Nachfassen unbeantworteter Angebote einstellen",
+            "die Reaktivierung alter Kunden einschalten",
+            "die Bewertungsanfrage nach fertiger Arbeit einstellen",
+            "ein fiktives Gespräch in Sekunden beantwortet sehen",
+            "Ergebnispanel und einfache Abmeldung prüfen"],
+  "criteria": ["Geschwindigkeit der ersten Antwort",
+               "Nachfassen, das wirklich passiert",
+               "reaktivierte alte Kunden",
+               "Bewertungen nach fertiger Arbeit",
+               "Erinnerungen gegen Nichterscheinen"],
+  "compare_body": "Sieh dir {criterion} zuerst von Hand an: Es "
+                  "hängt davon ab, dass jemand daran denkt, an "
+                  "einem vollen Tag, jeden Tag. Dann derselbe "
+                  "fiktive Fall in ChamaLead auf dem Bildschirm. "
+                  "Entscheide mit deinen Zahlen: Ergebnis ist "
+                  "illustrativ, nie garantiert.",
+  "errors": ["Drei Fehler kosten am meisten. Erstens, Menschen "
+             "anschreiben, die nie Kontakt wollten: Einwilligung "
+             "und einfache Abmeldung sind Pflicht, auch nach "
+             "DSGVO. Zweitens, derselbe Text an alle zu jeder "
+             "Stunde. Drittens, einschalten und Antworten nie lesen.",
+             "Die Korrektur ist langweilig und profitabel: "
+             "schnell antworten, planmäßig nachfassen, mit Grund "
+             "reaktivieren, Bewertung nach echter Arbeit "
+             "anfragen und das Panel einmal pro Woche lesen."],
+  "cta": "Wenn {theme} wie deine Woche klingt, starte mit ChamaLead auf "
+         "chamalead.shop/us, Link in Beschreibung und "
+         "angeheftetem Kommentar. Teste mit deinen Zahlen; "
+         "niemand garantiert hier Umsatz.",
+  "verdict": "Fazit: Testen lohnt sich, wenn neue Leads und "
+             "alte Kunden jede Woche zählen.",
+  "titles": ["{theme}: das Leck, das ChamaLead schließt ({year})",
+             "In Sekunden antworten und keine Leads verlieren",
+             "Ruhende Kunden reaktiviert: ChamaLead Web Demo"],
+  "thumb": ["LEADS IGNORIERT?", "ANTWORT IN SEKUNDEN",
+            "KUNDEN ZURÜCK"],
+  "blueprint": "ChamaLead",
+  "tags": ["Lead Nachfassen", "Kundenreaktivierung",
+           "lokales Unternehmen", "chamalead"]},
+}
+for _lang, _vals in _CHAMALEAD_T.items():
+    _T[_lang].update(_vals)
+
+
 _BODY_VARIANTS = {
  "EN-US": {
   "step": [
@@ -679,6 +981,27 @@ for _lang in _BODY_VARIANTS:
             x.replace(". ", "; ") for x in
             _BODY_VARIANTS[_lang][_kind]]
 
+# Dor de mercado: variantes sem comparativo de ferramentas.
+_PAIN_VARIANTS = {
+ "EN-US": ["On {criterion}, the manual way depends on memory on a busy day; watch the same fictional case answered in ChamaLead instead, and judge by your own numbers",
+           "For {criterion}, count the hours nobody had; the screen shows the follow-up leaving on schedule, with fictional data and an easy opt-out",
+           "On {criterion}, silence is the expensive option; ChamaLead replies while the customer still remembers asking, and your team sees every conversation",
+           "Finally {criterion}: illustrative result only, never a guarantee; test with your own list before believing any panel, including this one"],
+ "ES": ["En {criterion}, hacerlo a mano depende de la memoria en un día ocupado; mira el mismo caso ficticio respondido en ChamaLead y decide con tus números",
+        "En {criterion}, cuenta las horas que nadie tuvo; la pantalla muestra el seguimiento saliendo con horario, datos ficticios y baja fácil",
+        "En {criterion}, el silencio es lo caro; ChamaLead responde cuando el cliente aún recuerda haber preguntado y tu equipo ve cada conversación",
+        "Por último {criterion}: resultado ilustrativo, nunca garantía; prueba con tu propia lista antes de creer cualquier panel"],
+ "FR": ["Sur {criterion}, le faire à la main dépend de la mémoire un jour chargé ; regardez le même cas fictif répondu dans ChamaLead et jugez avec vos chiffres",
+        "Sur {criterion}, comptez les heures que personne n'avait ; l'écran montre la relance partant à l'heure, données fictives et désinscription facile",
+        "Sur {criterion}, le silence coûte cher ; ChamaLead répond quand le client se souvient encore de sa demande et votre équipe voit chaque conversation",
+        "Enfin {criterion} : résultat illustratif, jamais une garantie ; testez avec votre propre liste avant de croire un panneau"],
+ "DE": ["Bei {criterion} hängt Handarbeit vom Gedächtnis an einem vollen Tag ab; sieh dir denselben fiktiven Fall in ChamaLead an und entscheide mit deinen Zahlen",
+        "Bei {criterion} zähle die Stunden, die niemand hatte; der Bildschirm zeigt das planmäßige Nachfassen, fiktive Daten und einfache Abmeldung",
+        "Bei {criterion} ist Schweigen die teure Option; ChamaLead antwortet, solange der Kunde sich an seine Anfrage erinnert, und dein Team sieht jedes Gespräch",
+        "Zuletzt {criterion}: nur illustratives Ergebnis, nie eine Garantie; teste mit deiner eigenen Liste, bevor du einem Panel glaubst"]}
+for _lang, _vals in _PAIN_VARIANTS.items():
+    _BODY_VARIANTS[_lang]["compare"] = _vals
+
 
 def choose_pillar(index: int) -> str:
     """Pilar pela rotação 50/30/20 (índice do vídeo no canal)."""
@@ -726,22 +1049,33 @@ def build_content_package(
         stack_presented: Sequence[str] = (),
         price_evidence: Optional[Dict[str, Any]] = None,
         year: Optional[int] = None,
-        target_words: int = 1600) -> Dict[str, Any]:
+        target_words: int = 1750) -> Dict[str, Any]:
     """Pacote completo de produção (dry-run; não publica/renderiza)."""
     if idioma_alvo not in LOCALES:
         raise ValueError(f"idioma_alvo invalido: {idioma_alvo}")
+    pilar = _PILLAR_ALIASES.get(pilar, pilar)
     if pilar not in PILLARS:
         raise ValueError(f"pilar invalido: {pilar}")
     locale = LOCALES[idioma_alvo]
     region = locale["region"]
-    tool = _clean(ferramenta_foco, 60)
+    # Derik 28/12: solucao e sempre ChamaLead; Make nunca entra,
+    # mesmo se chamador legado passar a ferramenta antiga.
+    tool = "ChamaLead"
     theme = _clean(tema_video, 120)
-    if not tool or not theme:
-        raise ValueError("ferramenta_foco e tema_video obrigatorios")
-    rival = _clean(competitor, 60) or (
-        "n8n" if tool.lower().startswith("make") else "Make")
-    if pilar == "comparativo_bofu" and rival.lower() == tool.lower():
-        raise ValueError("comparativo exige concorrente diferente")
+    # So barra Make ferramenta; "make follow-up automatic" e tema
+    # legitimo e nao pode ser descartado pelo substring.
+    if not theme or re.search(
+            r"(?i)make\.com|\bmake tutorial\b", theme) or \
+            theme.strip().lower() == "make":
+        theme = PAIN_THEMES[idioma_alvo][0]
+    _rival_raw = _clean(competitor, 60)
+    if re.search(r"(?i)make\.com", _rival_raw) or \
+            _rival_raw.strip().lower() == "make":
+        _rival_raw = ""
+    rival = _rival_raw or {
+        "EN-US": "doing it by hand", "ES": "hacerlo a mano",
+        "FR": "le faire a la main",
+        "DE": "alles von Hand"}[idioma_alvo]
     year = int(year or date.today().year)
     slots = {"tool": tool, "theme": theme, "competitor": rival,
              "example": locale["example"], "pain": locale["pain_frame"],
@@ -762,13 +1096,13 @@ def build_content_package(
                          "screen": screen, "cta_affiliate": cta})
 
     add("hook", " ".join(fill(s) for s in t["hook"]),
-        f"{tool} workflow finishing {theme}; result first, "
-        "zoom on output module")
+        "ChamaLead Web panel: stopped leads become answered "
+        "conversations; fictional data, result first")
     add("mapa_logico", " ".join(fill(s) for s in t["map"]),
-        "Excalidraw-style diagram: trigger -> AI -> action, "
-        "three blocks only")
+        "simple diagram: customer arrives -> ChamaLead replies "
+        "and follows up -> team closes")
     demo_beats: List[str] = []
-    if pilar == "tutorial_pratico":
+    if pilar == "tutorial_chamalead":
         for i, step in enumerate(t["steps"], 1):
             beat = f"demo_step_{i}"
             demo_beats.append(beat)
@@ -776,16 +1110,16 @@ def build_content_package(
                         [(i - 1) % 4], step=step)
             add(beat, fill(t["demo_intro"]) + " " + body
                 if i == 1 else body,
-                f"{tool} screen: {step}; smooth zoom on the "
-                "module being configured")
-    elif pilar == "comparativo_bofu":
+                f"ChamaLead Web screen (fictional data): {step}; "
+                "smooth zoom on the conversation/panel")
+    elif pilar == "dor_mercado":
         for i, criterion in enumerate(t["criteria"], 1):
             beat = f"compare_{i}"
             demo_beats.append(beat)
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["compare"]
                            [(i - 1) % 4], criterion=criterion),
-                f"split screen {tool} vs {rival}: {criterion}, "
-                "same fictional data both sides")
+                f"ChamaLead Web screen (fictional data): "
+                f"{criterion}; manual way shown as empty panel")
     else:
         for i, integration in enumerate(locale["integrations"], 1):
             beat = f"system_block_{i}"
@@ -793,14 +1127,14 @@ def build_content_package(
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["system"]
                            [(i - 1) % 4],
                            integration=integration),
-                f"{tool} canvas connecting {integration}; zoom "
-                "on field mapping")
+                f"ChamaLead Web system view with {integration}; "
+                "fictional data, zoom on the result panel")
         for i, step in enumerate(t["steps"][:4], 1):
             beat = f"demo_step_{i}"
             demo_beats.append(beat)
             add(beat, fill(_BODY_VARIANTS[idioma_alvo]["step"]
                            [(i - 1) % 4], step=step),
-                f"{tool} screen: {step}; smooth zoom on module")
+                f"ChamaLead Web screen (fictional data): {step}")
     price_fallback = {
         "EN-US": "Check the current price in USD on the official "
                  "page; plans and limits change.",
@@ -813,12 +1147,11 @@ def build_content_package(
     add("erros_otimizacao",
         " ".join(fill(s) for s in t["errors"]) + " " +
         _price_sentence(price_evidence, locale, price_fallback),
-        f"{tool} execution log and schedule settings; highlight "
-        "polling interval and filter position")
-    add("veredito_cta", fill(t["verdict"]) + " " +
-        _CHAMALEAD_CTA[idioma_alvo] + " " + fill(t["cta"]),
-        f"{tool} finished workflow running once; blueprint "
-        "cover beside the canvas", cta=True)
+        "ChamaLead Web checklist card: consent, timing, "
+        "opt-out and weekly panel review")
+    add("veredito_cta", fill(t["verdict"]) + " " + fill(t["cta"]),
+        "ChamaLead Web result panel (fictional data) with "
+        "chamalead.shop/us on screen", cta=True)
 
     # Expande demo (detalhe real, sem B-roll) até a faixa alvo.
     total = sum(_words(s["narration"]) for s in sections)
@@ -914,10 +1247,10 @@ def build_content_package(
             "teure KI später. Auf Screenshots unsichtbar, auf der "
             "Monatsrechnung entscheidend."]}
     details = {}
-    if pilar == "tutorial_pratico":
+    if pilar == "tutorial_chamalead":
         details = {f"demo_step_{i}": step for i, step in
                    enumerate(t["steps"], 1)}
-    elif pilar == "comparativo_bofu":
+    elif pilar == "dor_mercado":
         details = {f"compare_{i}": c for i, c in
                    enumerate(t["criteria"], 1)}
     else:
@@ -1002,8 +1335,8 @@ def build_content_package(
         script_lines.append(f"[{s['timestamp']}] {s['beat']}")
         script_lines.append(f"[TELA: {s['screen']}]")
         if s["cta_affiliate"]:
-            script_lines.append("[CTA AFILIADO: blueprint + "
-                                "teste gratuito, descrição e "
+            script_lines.append("[CTA CHAMALEAD: "
+                                "chamalead.shop/us, descrição e "
                                 "comentário fixado]")
         script_lines.append(s["narration"])
     roteiro = "\n".join(script_lines)
@@ -1014,38 +1347,41 @@ def build_content_package(
         k = str(key).strip().lower()
         if k and k not in presented:
             presented.append(k)
-    affiliate_key = (affiliate_product or presented[0]).lower()
-    affiliate = resolve_affiliate(config, affiliate_key, region,
-                                  presented)
+    # Afiliado desligado por padrao (Derik 28/12): so entra se o
+    # chamador pedir explicitamente fora do caminho padrao.
+    if affiliate_product:
+        affiliate = resolve_affiliate(
+            config, affiliate_product.lower(), region, presented)
+    else:
+        affiliate = {"status": "disabled", "url": None,
+                     "product_name": None}
     stack_status: Dict[str, Any] = {}
     for key in STACK_PRODUCTS:
+        # Review #81: stack afiliado tambem desligado por padrao;
+        # sem affiliate_product explicito, nenhum link stack entra
+        # na descricao (unico destino chamalead.shop/us).
+        if not affiliate_product:
+            stack_status[key] = {"status": "disabled",
+                                 "url": None,
+                                 "product_name": None}
+            continue
         # Apresentado de verdade = nome aparece no roteiro/demo,
         # não só declarado pelo chamador.
-        named = key in roteiro.lower() or key.rstrip("ai") in \
-            roteiro.lower()
+        named = key in [str(x).lower() for x in stack_presented]
         stack_status[key] = resolve_affiliate(
             config, key, region,
             presented if named else
             [x for x in presented if x != key])
     disclosure = _DISCLOSURE_DEFAULT[region]
     all_titles = [fill(x, year=str(year)) for x in t["titles"]]
-    # Título comparativo só no pilar comparativo (sem clickbait falso).
-    titles = all_titles if pilar == "comparativo_bofu" else [
-        all_titles[0], all_titles[2],
-        {"EN-US": f"{tool} Workflow: {theme} Without Extra "
-                  "Headcount",
-         "ES": f"Flujo {tool}: {theme} sin contratar más "
-               "personal",
-         "FR": f"Flux {tool} : {theme} sans embaucher",
-         "DE": f"{tool}-Ablauf: {theme} ohne Neueinstellungen"
-         }[idioma_alvo]]
+    titles = all_titles
     thumb_words = t["thumb"][0]
     seo = {"titles": titles,
            "thumbnail_concept": {
                "text": thumb_words,
                "word_count": _words(thumb_words),
-               "visual": f"{tool} canvas with finished workflow "
-                         "and shocked-but-honest result panel; "
+               "visual": "ignored phone messages beside a "
+                         "ChamaLead panel answering in seconds; "
                          "original artwork, no copied face/logo"}}
     asset_map = {
         "format": "demo-request.json", "tool": tool,
@@ -1054,21 +1390,20 @@ def build_content_package(
         "assets": [
             {"id": s["beat"], "type": "screen_capture",
              "description": s["screen"], "required": True,
-             "source": "own_recording"}
+             "source": "own_recording_chamalead_web"}
             for s in sections if s["beat"] != "mapa_logico"] + [
             {"id": "mapa_logico", "type": "diagram",
-             "description": "trigger -> AI -> action, "
-                            "Excalidraw style",
+             "description": "customer arrives -> ChamaLead "
+                            "replies/follows up -> team closes",
              "required": True, "source": "generated_diagram"}]}
     chapters = [f"{s['timestamp']} {s['beat']}" for s in sections]
     desc_lines = [f"ChamaLead: {CHAMALEAD_LANDING_URL}",
-                  f"{t['blueprint']}: {theme} with {tool}."]
+                  titles[0]]
     if affiliate["status"] == "configured" and affiliate["url"]:
         desc_lines.append(f"{affiliate['product_name']}: "
                           f"{affiliate['url']}")
         desc_lines.append(disclosure)
     else:
-        desc_lines.append(titles[0])
         desc_lines.append(fill(t["verdict"]))
     for key in STACK_PRODUCTS:
         st = stack_status[key]
@@ -1096,7 +1431,7 @@ def build_content_package(
         "pinned_comment": pinned, "affiliate": affiliate,
         "chamalead_landing": {"url": CHAMALEAD_LANDING_URL,
                               "qr_target_env": "OPP_QR_TARGET",
-                              "qr_target_default": "affiliate"},
+                              "qr_target_default": "landing"},
         "stack_status": stack_status,
         "demo_real_required": True, "publishes": False,
         "upload_enabled": False}
@@ -1143,6 +1478,13 @@ def validate_content_package(package: Dict[str, Any]) -> List[str]:
         errors.append("roteiro com frase longa repetida")
     if not package.get("demo_real_required"):
         errors.append("demo real fail-closed obrigatoria")
+    if CHAMALEAD_LANDING_URL not in publishable:
+        errors.append("CTA chamalead.shop/us ausente")
+    if re.search(r"(?i)make\.com|\bmake tutorial\b|"
+                 r"blueprint \+ free trial", publishable):
+        errors.append("Make/blueprint afiliado no pacote ChamaLead")
+    if package.get("ferramenta_foco") != "ChamaLead":
+        errors.append("ferramenta_foco deve ser ChamaLead")
     return errors
 
 
@@ -1152,8 +1494,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--idioma", choices=sorted(LOCALES),
                         default="EN-US")
     parser.add_argument("--pilar", choices=PILLARS,
-                        default="tutorial_pratico")
-    parser.add_argument("--ferramenta", default="Make")
+                        default="dor_mercado")
+    parser.add_argument("--ferramenta", default="ChamaLead")
     parser.add_argument("--tema", required=True)
     parser.add_argument("--config", default="config/affiliates.json")
     parser.add_argument("--output-file", default=None)

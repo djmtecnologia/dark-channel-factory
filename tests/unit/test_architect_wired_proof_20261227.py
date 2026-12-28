@@ -51,9 +51,10 @@ def test_production_build_script_uses_architect():
     assert script["format"] == ARCHITECT_FORMAT
     assert info["source"] == "content_architect"
     assert info["llm_calls_used"] == 0
-    assert info["pilar"] == "tutorial_pratico"
+    assert info["pilar"] == "dor_mercado"
     assert "7 Ways" not in script["title"]
-    assert "Make" in script["title"]
+    assert "ChamaLead" in script["title"]
+    assert "make.com" not in str(script).lower()
     beats = [s["architect_beat"] for s in script["scenes"]]
     assert beats[0] == "hook" and beats[1] == "mapa_logico"
     assert beats[-2:] == ["erros_otimizacao", "veredito_cta"]
@@ -69,18 +70,18 @@ def test_proof60_demo_early_zero_broll(tmp_path):
         script, shots, 60, include_demo=True)
     report = architect_proof_report(proof_script, proof_shots)
     assert report["ok"], report
-    assert report["pilar"] == "tutorial_pratico"
+    assert report["pilar"] == "dor_mercado"
     assert report["first_demo_start_seconds"] == 0.0
     assert report["demo_ratio"] >= 0.40
     assert report["licensed_shots"] == 0
     assert proof_shots[0]["kind"] == "demo"
     # Demo real registrada entra em todo plano demo da prova.
-    demo_file = tmp_path / "demos" / "make-demo.mp4"
+    demo_file = tmp_path / "demos" / "chamalead-demo.mp4"
     demo_file.parent.mkdir(parents=True)
     demo_file.write_bytes(b"fake-demo-video")
     demo_report = {"ok": True, "satisfied": [{
         "scene_id": "way_4_demo_1", "demo_kind": "workflow",
-        "path": "demos/make-demo.mp4", "sha256": None,
+        "path": "demos/chamalead-demo.mp4", "sha256": None,
         "provenance": "provided", "crop_top_ratio": 0.12}]}
     assets = apply_demo_assets(proof_shots, demo_report, tmp_path)
     demo_shots = [s for s in proof_shots if s["kind"] == "demo"]
@@ -166,10 +167,9 @@ def test_review79_graphic_cap_description_and_asset_gate():
     report = architect_proof_report(proof_script, fake)
     assert not report["ok"]
     assert any("substituido" in e for e in report["errors"])
-    # Pinned blueprint do pacote chega ao script p/ o resultado.
+    # Pinned do pacote: so landing ChamaLead, sem afiliado Make.
     pinned = script["content_architect"]["pinned_comment"]
-    assert "blueprint" in pinned.lower()
-    assert AFFILIATE["url"] in pinned
+    assert pinned == "ChamaLead: https://chamalead.shop/us"
 
 if __name__ == "__main__":
     import tempfile

@@ -1898,6 +1898,16 @@ class OpportunityProduction:
     # -- plano (dry-run e estimativas) ----------------------------------
     def _affiliate(self, opp: Dict[str, Any],
                    profile: MonitoringProfile) -> Dict[str, Any]:
+        # Derik 28/12: afiliado desligado por padrao; unico destino
+        # chamalead.shop/us. So liga com OPP_AFFILIATE_ENABLED=1
+        # explicito fora do caminho padrao.
+        if os.getenv("OPP_AFFILIATE_ENABLED", "").strip().lower() \
+                not in ("1", "true", "on", "yes"):
+            return {"status": "affiliate_disabled",
+                    "affiliate_pending": False, "category": None,
+                    "product_name": None, "disclosure": None,
+                    "invalid_reason": None, "country": None,
+                    "url": None}
         fit = affiliate_fit_for(opp.get("theme") or "general",
                                 profile.target_countries, self.config)
         if fit.get("status") == "product_configured":
@@ -2365,7 +2375,7 @@ class OpportunityProduction:
             config = load_affiliates_config(
                 os.getenv("OPP_AFFILIATES_CONFIG") or None)
             keys = [k.strip().lower() for k in os.getenv(
-                "OPP_BOFU_PRODUCTS", "semrush,make").split(",")
+                "OPP_BOFU_PRODUCTS", "semrush").split(",")
                 if k.strip()]
             products = [{"key": k, "name": (
                 (config.get("products") or {}).get(k) or {}).get("name")
@@ -2717,7 +2727,8 @@ class OpportunityProduction:
         if key in cache:
             return cache[key]
         from cloud_hub.content_architect import (
-            PILLARS, build_content_package, choose_pillar)
+            PAIN_THEMES, PILLARS, build_content_package,
+            choose_pillar)
         idioma = {"en": "EN-US", "es": "ES", "fr": "FR",
                   "de": "DE"}.get(
                       str(language_code or "en")[:2].lower(),
@@ -2726,45 +2737,20 @@ class OpportunityProduction:
             .lower()
         if pilar not in PILLARS:
             pilar = choose_pillar(max(0, int(rank or 1) - 1))
-        tool = (derive_demo_tool(affiliate, opp, brief,
-                                 self._bofu_plan_for_architect())
-                or "Make")
-        theme = _clean(brief.get("angle"), 80) or _clean(
-            brief.get("problem"), 80) or \
-            "repeated manual tasks"
+        # Derik 28/12: dor de mercado em alta -> ChamaLead.
+        # Sem demo/afiliado Make; tema gira pelas dores do idioma.
+        tool = "ChamaLead"
+        pains = PAIN_THEMES[idioma]
+        theme = pains[max(0, int(rank or 1) - 1) % len(pains)]
         try:
             config = load_affiliates_config(
                 os.getenv("OPP_AFFILIATES_CONFIG") or None)
         except (ValueError, OSError):
             config = {"products": {}}
-        # Link real do afiliado configurado entra na config do
-        # pacote (nunca inventado): Make en-US do OPP_AFFILIATE_JSON.
-        if affiliate.get("url") and affiliate.get("product_name"):
-            products = config.setdefault("products", {})
-            slug = str(affiliate["product_name"]).lower() \
-                .replace(".com", "").strip()
-            entry = products.setdefault(slug, {})
-            entry.setdefault("name", affiliate["product_name"])
-            links = entry.setdefault("links", {})
-            region = {"EN-US": "en-US", "ES": "es-ES",
-                      "FR": "fr-FR", "DE": "de-DE"}[idioma]
-            # Placeholder/SEU_LINK nunca vence link real config.
-            if "SEU_LINK" in str(links.get(region) or "") or \
-                    not links.get(region):
-                links[region] = affiliate["url"]
-        price_evidence = None
-        for product in (config.get("products") or {}).values():
-            if isinstance(product, dict) and str(
-                    product.get("name") or "").casefold() == \
-                    tool.casefold():
-                price_evidence = product.get("cost_evidence")
-                break
         package = build_content_package(
             idioma_alvo=idioma, pilar=pilar,
             ferramenta_foco=tool, tema_video=theme,
-            config=config,
-            affiliate_product=tool.lower().replace(".com", ""),
-            price_evidence=price_evidence, target_words=1850)
+            config=config, target_words=1850)
         cache[key] = package
         return package
 
@@ -5375,10 +5361,10 @@ class OpportunityProduction:
 
     def _qr(self, affiliate: Dict[str, Any],
             production_dir: Path) -> Dict[str, Any]:
-        # QR final configurável: OPP_QR_TARGET=landing aponta p/ a
-        # landing ChamaLead; padrão affiliate (comportamento atual).
+        # QR final: padrao landing ChamaLead (Derik 28/12);
+        # OPP_QR_TARGET=affiliate so explicito fora do padrao.
         qr_target = os.environ.get(
-            "OPP_QR_TARGET", "affiliate").strip().lower()
+            "OPP_QR_TARGET", "landing").strip().lower()
         if qr_target not in ("affiliate", "landing"):
             return {"status": "qr_pending", "path": None,
                     "target": qr_target,
@@ -5437,6 +5423,9 @@ class OpportunityProduction:
         label = texts["themes"].get(theme) or THEME_LABELS.get(
             theme, texts["themes"].get("general", "AI business"))
         lines = [
+            # Review #81: landing tambem na descricao legada
+            # (architect desligado so p/ diagnostico).
+            "ChamaLead: https://chamalead.shop/us",
             texts["intro"].format(title=title, label=label),
             "",
             texts["no_income"],
