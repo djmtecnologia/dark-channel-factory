@@ -11,8 +11,11 @@ Liga os módulos puros ao fluxo real sem inventar dados:
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
@@ -161,10 +164,124 @@ def load_demo_assets(production_dir: Path) -> List[Dict[str, Any]]:
         {"scene_id": "", "tool": "", "provenance": "invalid_manifest"}]
 
 
+AFILIADO_VSL_LANGUAGES = ("en", "es", "fr", "de")
+
+
+def afiliado_vsl_path(language="en", production_dir=None,
+                      root=None):
+    """Caminho exato do VSL ChamaLead do idioma (Derik 28/12).
+
+    Videos demonstrativos por pais ficam em ``afiliado/`` na raiz
+    do dark channel: vsl-chamalead-en/es/fr/de.mp4. Raiz vem de
+    ``root``/env ``OPP_AFILIADO_DIR``/``DARK_CHANNEL_ROOT``, de um
+    ancestral de production_dir com pasta afiliado/, ou do cwd.
+    """
+    lang = str(language or "en")[:2].lower()
+    if lang not in AFILIADO_VSL_LANGUAGES:
+        lang = "en"
+    name = f"vsl-chamalead-{lang}.mp4"
+    env_dir = os.environ.get("OPP_AFILIADO_DIR", "").strip()
+    if root:
+        base = Path(root)
+        return (base if base.name == "afiliado"
+                else base / "afiliado") / name
+    if env_dir:
+        base = Path(env_dir)
+        return (base if base.name == "afiliado"
+                else base / "afiliado") / name
+    env_root = os.environ.get("DARK_CHANNEL_ROOT", "").strip()
+    if env_root:
+        return Path(env_root) / "afiliado" / name
+    candidates = []
+    if production_dir:
+        candidates.extend(Path(production_dir).resolve().parents)
+    candidates.append(Path.cwd())
+    for cand in candidates:
+        if (cand / "afiliado" / name).is_file():
+            return cand / "afiliado" / name
+    for cand in candidates:
+        if (cand / "afiliado").is_dir():
+            return cand / "afiliado" / name
+    # production: <raiz>/opportunities/<slug>/production
+    if production_dir:
+        parents = Path(production_dir).resolve().parents
+        if len(parents) >= 3:
+            return parents[2] / "afiliado" / name
+    return Path.cwd() / "afiliado" / name
+
+
+def _register_afiliado_vsl(production_dir, language):
+    """Registra/reusa afiliado/vsl-chamalead-<lang>.mp4 como demo.
+
+    Copia p/ production/demos/ (contrato exige asset sob
+    asset_root), grava manifesto com proveniencia provided,
+    direitos do proprio Derik e sha256 dos bytes. Retorna
+    (info, erro); arquivo ausente = missing_demo c/ caminho exato.
+    """
+    lang = str(language or "en")[:2].lower()
+    if lang not in AFILIADO_VSL_LANGUAGES:
+        lang = "en"
+    src = afiliado_vsl_path(lang, production_dir)
+    info = {"language": lang, "expected_path": str(src),
+            "source": "afiliado_vsl"}
+    if src.is_symlink() or not src.is_file() or src.stat().st_size == 0:
+        return info, f"missing_demo: coloque o video em {src}"
+    production_dir = Path(production_dir)
+    dest_rel = f"demos/vsl-chamalead-{lang}.mp4"
+    dest = production_dir / dest_rel
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_symlink():
+            return info, "missing_demo: destino demo e symlink"
+        digest = hashlib.sha256(src.read_bytes()).hexdigest()
+        if not dest.is_file() or hashlib.sha256(
+                dest.read_bytes()).hexdigest() != digest:
+            shutil.copyfile(src, dest)
+        asset = {
+            "scene_id": "way_4_demo_afiliado_vsl",
+            "scene_ids": ["way_4_demo_afiliado_vsl"],
+            "tool": "ChamaLead", "demo_kind": "workflow",
+            "kind": "workflow", "path": dest_rel,
+            "sha256": digest, "provenance": "provided",
+            "status": "provided", "rights_declared": True,
+            "sanitized": True, "applies_to_tool_scenes": True,
+            "language": lang, "source_path": str(src),
+            "workflow_steps": expected_demo_steps("ChamaLead"),
+            "steps": expected_demo_steps("ChamaLead"),
+        }
+        manifest = production_dir / "demo-assets.json"
+        existing = load_demo_assets(production_dir)
+        if any(isinstance(a, dict)
+               and a.get("provenance") == "invalid_manifest"
+               for a in existing):
+            return info, ("missing_demo: demo-assets.json "
+                          "invalido; nao sobrescrito")
+        kept = [a for a in existing if not (
+            isinstance(a, dict) and a.get("path") == dest_rel)]
+        payload = {"assets": kept + [asset]}
+        if manifest.is_file() and not manifest.is_symlink():
+            try:
+                _old = json.loads(
+                    manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                _old = None
+            if isinstance(_old, dict):
+                payload = {**_old, **payload}
+        manifest.write_text(json.dumps(
+            payload, ensure_ascii=False, indent=2),
+            encoding="utf-8")
+    except OSError as exc:
+        return info, f"missing_demo: {type(exc).__name__}: {exc}"
+    info.update({"registered_path": str(dest), "sha256": digest,
+                 "asset": asset})
+    return info, None
+
+
 def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
               production_dir: Path, *,
               proof_seconds: Optional[float] = None,
-              write_request: bool = True) -> Dict[str, Any]:
+              write_request: bool = True,
+              language: str = "en") -> Dict[str, Any]:
     """Valida demo e grava request da Pipa quando falta.
 
     ``asset_root`` é o diretório de produção; paths do manifesto são
@@ -183,13 +300,41 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
             "scene_id": "way_4_demo_missing",
             "scene_kind": "tool_demo", "requires_demo": True,
             "tool": tool or ""}]
+    afiliado_info = None
+    afiliado_error = None
+    if tool == "ChamaLead":
+        _lang = str(language or "")[:2].lower()
+        if _lang not in AFILIADO_VSL_LANGUAGES:
+            # Idioma sem VSL proprio nunca cai no ingles.
+            afiliado_info = {"language": _lang,
+                             "expected_path": None,
+                             "source": "afiliado_vsl"}
+            afiliado_error = (
+                f"missing_demo: sem VSL ChamaLead p/ idioma "
+                f"{_lang or '?'} (en/es/fr/de)")
+        else:
+            afiliado_info, afiliado_error = \
+                _register_afiliado_vsl(production_dir, language)
+    assets = load_demo_assets(production_dir)
+    if tool == "ChamaLead":
+        # VSL de outro pais nunca cobre este idioma.
+        lang = str(language or "en")[:2].lower()
+        assets = [a for a in assets if not (
+            isinstance(a, dict)
+            and str(a.get("path") or "").startswith(
+                "demos/vsl-chamalead-")
+            and (a.get("language") != lang
+                 or afiliado_error))]
     report = validate_demo_assets(
-        annotated, load_demo_assets(production_dir),
-        asset_root=production_dir)
+        annotated, assets, asset_root=production_dir)
     report = dict(report)
     report["asset_root"] = str(production_dir)
     report["manifest"] = str(production_dir / "demo-assets.json")
     report["tool"] = tool
+    if afiliado_info is not None:
+        report["afiliado_vsl"] = afiliado_info
+        if afiliado_error and not report.get("ok"):
+            report["afiliado_vsl_error"] = afiliado_error
     report["proof_diagnostic_only"] = bool(proof_seconds)
     report["blocks_long_render"] = not report.get("ok")
     if not report.get("ok"):
@@ -204,6 +349,9 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
                 production_dir / "demo-assets.json"),
             "requests": requests,
             "expected_demo_steps": expected_demo_steps(tool),
+            "afiliado_vsl_expected_path": (
+                (afiliado_info or {}).get("expected_path")
+                if tool == "ChamaLead" else None),
             "recording_checklist": list(DEMO_RECORDING_CHECKLIST),
             "screens": (("telas ChamaLead Web/VSL com dados "
                          "ficticios rotulados")
@@ -505,7 +653,8 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
         rhythm_error = "duracao <30s; ritmo nao inventado"
     demo = demo_gate(shots, tool, production_dir,
                      proof_seconds=proof_seconds,
-                     write_request=write_demo_request)
+                     write_request=write_demo_request,
+                     language=lang)
     queue = queue_order([opp], moment)
     metrics_data = opp.get("metrics") if isinstance(
         opp.get("metrics"), dict) else {}

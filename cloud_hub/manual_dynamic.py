@@ -744,7 +744,9 @@ def build_architect_script(package: Dict[str, Any], *,
     by_beat = {str(s.get("beat")): s for s in sections}
     demo_sections = [s for s in sections if str(s.get("beat"))
                      not in ("hook", "mapa_logico",
-                             "erros_otimizacao", "veredito_cta")]
+                             "midroll_chamalead",
+                             "erros_otimizacao", "veredito_cta",
+                             "end_card_qr")]
     if not by_beat.get("hook") or not demo_sections:
         raise ValueError("pacote architect sem hook/demo")
     tool = str(package.get("ferramenta_foco") or "the tool")
@@ -806,6 +808,13 @@ def build_architect_script(package: Dict[str, Any], *,
             str(s.get("narration") or "") for s in bucket)
         if n == 2 and hook_rest:
             narration = hook_rest + " " + narration
+        if n == 4:
+            # Mid-roll estilo Peter Jordan no meio do video:
+            # propaganda ChamaLead com telas VSL do pais.
+            _mid = str((by_beat.get("midroll_chamalead") or {})
+                       .get("narration") or "")
+            if _mid:
+                narration = narration + " " + _mid
         if n < 7:
             narration = (narration + " " + lines["cliff"]
                          .format(n=n)).strip()
@@ -835,7 +844,12 @@ def build_architect_script(package: Dict[str, Any], *,
             "qr" not in cta_text.lower():
         cta_text += (" The QR code on screen opens the same "
                      "blueprint link.")
+    _end = str((by_beat.get("end_card_qr") or {})
+               .get("narration") or "")
     cta_text = (cta_text + " " + lines["next"]).strip()
+    if _end and qr_available:
+        # Lembrete QR e a ultima fala (Peter Jordan): nada depois.
+        cta_text = (cta_text + " " + _end).strip()
     scenes.append({
         "index": 10, "section": "cta_affiliate",
         "way_number": None, "architect_beat": "veredito_cta",
