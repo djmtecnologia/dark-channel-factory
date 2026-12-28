@@ -1062,9 +1062,17 @@ def build_content_package(
     # mesmo se chamador legado passar a ferramenta antiga.
     tool = "ChamaLead"
     theme = _clean(tema_video, 120)
-    if not theme or "make" in theme.lower():
+    # So barra Make ferramenta; "make follow-up automatic" e tema
+    # legitimo e nao pode ser descartado pelo substring.
+    if not theme or re.search(
+            r"(?i)make\.com|\bmake tutorial\b", theme) or \
+            theme.strip().lower() == "make":
         theme = PAIN_THEMES[idioma_alvo][0]
-    rival = _clean(competitor, 60) or {
+    _rival_raw = _clean(competitor, 60)
+    if re.search(r"(?i)make\.com", _rival_raw) or \
+            _rival_raw.strip().lower() == "make":
+        _rival_raw = ""
+    rival = _rival_raw or {
         "EN-US": "doing it by hand", "ES": "hacerlo a mano",
         "FR": "le faire a la main",
         "DE": "alles von Hand"}[idioma_alvo]
@@ -1349,6 +1357,14 @@ def build_content_package(
                      "product_name": None}
     stack_status: Dict[str, Any] = {}
     for key in STACK_PRODUCTS:
+        # Review #81: stack afiliado tambem desligado por padrao;
+        # sem affiliate_product explicito, nenhum link stack entra
+        # na descricao (unico destino chamalead.shop/us).
+        if not affiliate_product:
+            stack_status[key] = {"status": "disabled",
+                                 "url": None,
+                                 "product_name": None}
+            continue
         # Apresentado de verdade = nome aparece no roteiro/demo,
         # não só declarado pelo chamador.
         named = key in [str(x).lower() for x in stack_presented]
@@ -1388,7 +1404,6 @@ def build_content_package(
                           f"{affiliate['url']}")
         desc_lines.append(disclosure)
     else:
-        desc_lines.append(titles[0])
         desc_lines.append(fill(t["verdict"]))
     for key in STACK_PRODUCTS:
         st = stack_status[key]

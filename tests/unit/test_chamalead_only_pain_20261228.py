@@ -81,6 +81,39 @@ def test_affiliate_and_qr_defaults_in_production():
     assert r["target"] == "landing" and seen["url"] == LANDING
 
 
+
+
+def test_review_stack_link_needs_explicit_affiliate():
+    cfg = {"products": {"gamma": {
+        "name": "Gamma",
+        "links": {"en-US": "https://gamma.app/?ref=x"}}}}
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead",
+        tema_video=PAIN_THEMES["EN-US"][0], config=cfg,
+        stack_presented=("gamma",))
+    assert "gamma.app" not in pkg["description"]
+    assert pkg["stack_status"]["gamma"]["status"] == "disabled"
+    # Titulo nao duplica na descricao sem afiliado.
+    lines = pkg["description"].splitlines()
+    assert lines[1] != lines[2]
+
+
+def test_review_theme_with_make_verb_is_kept():
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead",
+        tema_video="how to make follow-up automatic",
+        config={"products": {}})
+    assert pkg["tema_video"] == "how to make follow-up automatic"
+    pkg2 = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead",
+        tema_video="Make.com tutorial",
+        config={"products": {}})
+    assert pkg2["tema_video"] == PAIN_THEMES["EN-US"][0]
+
+
 if __name__ == "__main__":
     for name, fn in sorted(dict(globals()).items()):
         if name.startswith("test_"):

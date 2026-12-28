@@ -123,7 +123,8 @@ def test_review_stack_link_only_if_named_in_script():
         idioma_alvo="EN-US", pilar="dor_mercado",
         ferramenta_foco="ChamaLead", tema_video="lead follow-up",
         config=cfg)
-    assert pkg["stack_status"]["gamma"]["status"] == "not_presented"
+    # Review #81: stack desligado sem afiliado explicito.
+    assert pkg["stack_status"]["gamma"]["status"] == "disabled"
     assert "gamma.app" not in pkg["description"]
 
 

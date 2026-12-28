@@ -5423,6 +5423,9 @@ class OpportunityProduction:
         label = texts["themes"].get(theme) or THEME_LABELS.get(
             theme, texts["themes"].get("general", "AI business"))
         lines = [
+            # Review #81: landing tambem na descricao legada
+            # (architect desligado so p/ diagnostico).
+            "ChamaLead: https://chamalead.shop/us",
             texts["intro"].format(title=title, label=label),
             "",
             texts["no_income"],
