@@ -1,7 +1,7 @@
 """Registra demos reais de production/demos/ em demo-assets.json.
 
 Uso:
-  python scripts/register_demo_assets.py <production_dir> --tool Make \
+  python scripts/register_demo_assets.py <production_dir> --tool ChamaLead \
       --rights-declared --sanitized \
       --before "manual copy" --after "reviewed output" \
       --steps "trigger,map fields,review output"
