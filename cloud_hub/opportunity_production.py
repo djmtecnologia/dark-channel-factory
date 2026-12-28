@@ -2811,7 +2811,8 @@ class OpportunityProduction:
                     "roteiro content_architect invalido: "
                     + "; ".join(reasons))
             self._architect_script = script
-            # Review #79: pinned blueprint do pacote, nao o legado.
+            # Review #79/#80: pinned do pacote (landing primeiro),
+            # nao o legado sem landing.
             self._architect_pinned = (
                 script.get("content_architect") or {}).get(
                     "pinned_comment")
@@ -5374,8 +5375,21 @@ class OpportunityProduction:
 
     def _qr(self, affiliate: Dict[str, Any],
             production_dir: Path) -> Dict[str, Any]:
-        if not affiliate.get("url"):
-            return {"status": "affiliate_pending", "path": None}
+        # QR final configurável: OPP_QR_TARGET=landing aponta p/ a
+        # landing ChamaLead; padrão affiliate (comportamento atual).
+        qr_target = os.environ.get(
+            "OPP_QR_TARGET", "affiliate").strip().lower()
+        if qr_target not in ("affiliate", "landing"):
+            return {"status": "qr_pending", "path": None,
+                    "target": qr_target,
+                    "note": "OPP_QR_TARGET invalido (use "
+                            "affiliate|landing); QR nao gerado"}
+        qr_url = ("https://chamalead.shop/us"
+                  if qr_target == "landing"
+                  else affiliate.get("url"))
+        if not qr_url:
+            return {"status": "affiliate_pending", "path": None,
+                    "target": qr_target}
         path = production_dir / "affiliate_qr.png"
         if path.is_symlink():
             return {"status": "qr_pending", "path": None,
@@ -5396,11 +5410,12 @@ class OpportunityProduction:
                 qrcode.make(url).save(str(target))
                 return True
         try:
-            ok = bool(writer(affiliate["url"], path))
+            ok = bool(writer(qr_url, path))
         except Exception:
             ok = False
         return {"status": "generated" if ok else "qr_pending",
                 "path": str(path) if ok else None,
+                "target": qr_target, "url": qr_url,
                 "install_command": None if ok else
                 "pip install segno",
                 "note": None if ok else
@@ -5474,12 +5489,14 @@ class OpportunityProduction:
         Review PR #47: descrição foi localizada, mas o pinned
         continuava em inglês p/ DE/ES/FR/PT.
         """
-        if not affiliate.get("url"):
-            return None
         lang = str(language_code or "en")[:2].lower()
         texts = _DESCRIPTION_TEXTS.get(
             lang, _DESCRIPTION_TEXTS["en"])
-        return texts["pinned"].format(url=affiliate["url"])
+        pinned = "ChamaLead: https://chamalead.shop/us"
+        if affiliate.get("url"):
+            pinned += " | " + texts["pinned"].format(
+                url=affiliate["url"])
+        return pinned
 
 
     def _enforce_long_vetting_gate(self, production_dir,
@@ -6111,7 +6128,10 @@ class OpportunityProduction:
             "affiliate_qr_path": (qr.get("path") if _qr_windows
                                   else None),
             "affiliate_qr_label": (
-                affiliate_qr_label(language_code)
+                ({"label": "CHAMALEAD",
+                  "disclosure": "chamalead.shop/us"}
+                 if qr.get("target") == "landing"
+                 else affiliate_qr_label(language_code))
                 if _qr_windows else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
