@@ -1373,7 +1373,9 @@ def build_content_package(
             presented if named else
             [x for x in presented if x != key])
     disclosure = _DISCLOSURE_DEFAULT[region]
-    all_titles = [fill(x, year=str(year)) for x in t["titles"]]
+    _theme_title = theme[:1].upper() + theme[1:]
+    all_titles = [fill(x, year=str(year), theme=_theme_title)
+                  for x in t["titles"]]
     titles = all_titles
     thumb_words = t["thumb"][0]
     seo = {"titles": titles,

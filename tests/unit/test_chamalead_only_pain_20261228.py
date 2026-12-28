@@ -114,6 +114,47 @@ def test_review_theme_with_make_verb_is_kept():
     assert pkg2["tema_video"] == PAIN_THEMES["EN-US"][0]
 
 
+
+
+def test_proof_without_affiliate_env_defaults_chamalead():
+    # Regressao prova 28/12: afiliado desligado/sem env bloqueou
+    # com missing_demo ferramenta None.
+    import json, tempfile
+    from cloud_hub.playbook_integration import (
+        demo_gate, derive_demo_tool)
+    assert derive_demo_tool(
+        {"status": "affiliate_disabled", "product_name": None},
+        {}, {}) == "ChamaLead"
+    assert derive_demo_tool(None, None, None) == "ChamaLead"
+    assert derive_demo_tool(
+        {"product_name": "Chamalead"}, {}, {}) == "ChamaLead"
+    with tempfile.TemporaryDirectory() as d:
+        report = demo_gate(
+            [{"index": 1, "section": "way_4", "way_number": 4,
+              "kind": "demo"}], "", Path(d), proof_seconds=60)
+        assert report["tool"] == "ChamaLead"
+        assert not report["ok"]  # asset realmente ausente
+        req = json.loads(
+            (Path(d) / "demo-request.json").read_text())
+        assert req["tool"] == "ChamaLead"
+        assert req["expected_demo_steps"] == expected_demo_steps(
+            "ChamaLead")
+        assert "--tool ChamaLead" in req["register_command"]
+        assert "register_demo_assets" in req["register_command"]
+        md = (Path(d) / "demo-request.md").read_text()
+        assert "Ferramenta: ChamaLead" in md
+        assert "cta_chamalead_shop_us_qr" in md
+
+
+def test_title_capitalization():
+    pkg = build_content_package(
+        idioma_alvo="EN-US", pilar="dor_mercado",
+        ferramenta_foco="ChamaLead",
+        tema_video=PAIN_THEMES["EN-US"][0],
+        config={"products": {}})
+    assert pkg["seo"]["titles"][0].startswith(
+        "Leads that never get a reply Is Costing")
+
 if __name__ == "__main__":
     for name, fn in sorted(dict(globals()).items()):
         if name.startswith("test_"):
