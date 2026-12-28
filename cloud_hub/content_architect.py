@@ -1358,6 +1358,18 @@ def build_content_package(
         if idx > 60:
             break
 
+    # Mid-roll no meio de verdade: entra entre as secoes demo,
+    # nao antes dos erros com timestamp sobreposto.
+    _mid = next((x for x in sections
+                 if x["beat"] == "midroll_chamalead"), None)
+    if _mid is not None:
+        sections.remove(_mid)
+        _demo_idx = [i for i, x in enumerate(sections)
+                     if x["beat"] in demo_beats]
+        _pos = (_demo_idx[len(_demo_idx) // 2] + 1
+                if _demo_idx else len(sections) - 3)
+        sections.insert(_pos, _mid)
+
     # --- timestamps: hook 0-45, mapa 45-90, demo até -2min ---------
     duration = total / WORDS_PER_MINUTE * 60
     duration = max(8 * 60, min(15 * 60, duration))
@@ -1368,6 +1380,9 @@ def build_content_package(
                                           "veredito_cta",
                                           "end_card_qr")]
     demo_words = sum(_words(s["narration"]) for s in demo_sections)
+    _mid_seconds = sum(
+        _words(s["narration"]) / WORDS_PER_MINUTE * 60
+        for s in sections if s["beat"] == "midroll_chamalead")
     cursor = 0.0
     for s in sections:
         if s["beat"] == "hook":
@@ -1375,12 +1390,11 @@ def build_content_package(
         elif s["beat"] == "mapa_logico":
             start, end = 45.0, 90.0
         elif s in demo_sections:
-            span = (duration - 90 - 120) * (
+            span = (duration - 90 - 120 - _mid_seconds) * (
                 _words(s["narration"]) / max(1, demo_words))
             start, end = cursor, cursor + span
         elif s["beat"] == "midroll_chamalead":
-            start = duration / 2
-            end = start + _words(s["narration"]) / WORDS_PER_MINUTE * 60
+            start, end = cursor, cursor + _mid_seconds
         elif s["beat"] == "erros_otimizacao":
             start, end = duration - 120, duration - 38
         elif s["beat"] == "end_card_qr":
@@ -1390,8 +1404,7 @@ def build_content_package(
         s["start_seconds"] = round(start, 1)
         s["end_seconds"] = round(end, 1)
         s["timestamp"] = _fmt_ts(start)
-        if s["beat"] != "midroll_chamalead":
-            cursor = end if s["beat"] not in ("hook",) else 45.0
+        cursor = end if s["beat"] not in ("hook",) else 45.0
         if s["beat"] == "mapa_logico":
             cursor = 90.0
     script_lines = []

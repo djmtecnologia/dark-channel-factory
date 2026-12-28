@@ -846,9 +846,10 @@ def build_architect_script(package: Dict[str, Any], *,
                      "blueprint link.")
     _end = str((by_beat.get("end_card_qr") or {})
                .get("narration") or "")
-    if _end and qr_available:
-        cta_text = (cta_text + " " + _end).strip()
     cta_text = (cta_text + " " + lines["next"]).strip()
+    if _end and qr_available:
+        # Lembrete QR e a ultima fala (Peter Jordan): nada depois.
+        cta_text = (cta_text + " " + _end).strip()
     scenes.append({
         "index": 10, "section": "cta_affiliate",
         "way_number": None, "architect_beat": "veredito_cta",

@@ -251,11 +251,25 @@ def _register_afiliado_vsl(production_dir, language):
         }
         manifest = production_dir / "demo-assets.json"
         existing = load_demo_assets(production_dir)
+        if any(isinstance(a, dict)
+               and a.get("provenance") == "invalid_manifest"
+               for a in existing):
+            return info, ("missing_demo: demo-assets.json "
+                          "invalido; nao sobrescrito")
         kept = [a for a in existing if not (
             isinstance(a, dict) and a.get("path") == dest_rel)]
+        payload = {"assets": kept + [asset]}
+        if manifest.is_file() and not manifest.is_symlink():
+            try:
+                _old = json.loads(
+                    manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                _old = None
+            if isinstance(_old, dict):
+                payload = {**_old, **payload}
         manifest.write_text(json.dumps(
-            {"assets": kept + [asset]}, ensure_ascii=False,
-            indent=2), encoding="utf-8")
+            payload, ensure_ascii=False, indent=2),
+            encoding="utf-8")
     except OSError as exc:
         return info, f"missing_demo: {type(exc).__name__}: {exc}"
     info.update({"registered_path": str(dest), "sha256": digest,
@@ -289,8 +303,18 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
     afiliado_info = None
     afiliado_error = None
     if tool == "ChamaLead":
-        afiliado_info, afiliado_error = _register_afiliado_vsl(
-            production_dir, language)
+        _lang = str(language or "")[:2].lower()
+        if _lang not in AFILIADO_VSL_LANGUAGES:
+            # Idioma sem VSL proprio nunca cai no ingles.
+            afiliado_info = {"language": _lang,
+                             "expected_path": None,
+                             "source": "afiliado_vsl"}
+            afiliado_error = (
+                f"missing_demo: sem VSL ChamaLead p/ idioma "
+                f"{_lang or '?'} (en/es/fr/de)")
+        else:
+            afiliado_info, afiliado_error = \
+                _register_afiliado_vsl(production_dir, language)
     assets = load_demo_assets(production_dir)
     if tool == "ChamaLead":
         # VSL de outro pais nunca cobre este idioma.

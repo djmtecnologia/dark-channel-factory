@@ -75,7 +75,7 @@ def test_midroll_and_end_card_qr_localized():
         mid = [s for s in pkg["sections"]
                if s["beat"] == "midroll_chamalead"][0]
         assert abs(mid["start_seconds"]
-                   - pkg["estimated_duration_seconds"] / 2) < 2
+                   - pkg["estimated_duration_seconds"] / 2) < 90
         assert pkg["end_card_qr"]["qr_target"] == "landing"
         script = build_architect_script(pkg, language_code=lang)
         way4 = [s for s in script["scenes"]
@@ -87,3 +87,45 @@ def test_midroll_and_end_card_qr_localized():
         assert "chamalead.shop/us" in cta["narration"]
         assert "make.com" not in (
             pkg["roteiro"] + way4["narration"]).lower()
+
+
+def test_review_midroll_middle_sequential_and_qr_last():
+    from cloud_hub.content_architect import (
+        PAIN_THEMES, build_content_package)
+    from cloud_hub.manual_dynamic import build_architect_script
+    for lang in ("EN-US", "ES", "FR", "DE"):
+        pkg = build_content_package(
+            idioma_alvo=lang, pilar="dor_mercado",
+            ferramenta_foco="ChamaLead",
+            tema_video=PAIN_THEMES[lang][0],
+            config={"products": {}})
+        secs = pkg["sections"]
+        beats = [s["beat"] for s in secs]
+        mid = beats.index("midroll_chamalead")
+        assert 2 < mid < len(beats) - 3, beats
+        starts = [s["start_seconds"] for s in secs]
+        assert starts == sorted(starts), list(zip(beats, starts))
+        for a, b in zip(secs, secs[1:]):
+            assert a["end_seconds"] <= b["start_seconds"] + 0.2
+        assert abs(secs[mid]["start_seconds"]
+                   - pkg["estimated_duration_seconds"] / 2) < 90
+        script = build_architect_script(pkg, language_code=lang)
+        cta = [s for s in script["scenes"]
+               if s["section"] == "cta_affiliate"][0]
+        assert cta["narration"].rstrip().endswith(
+            ("pinned comment.", "comentario fijado.",
+             "commentaire épinglé.", "angehefteten Kommentar."))
+
+
+def test_review_unsupported_language_and_corrupt_manifest(
+        tmp_path, monkeypatch):
+    root, prod = _setup(tmp_path, monkeypatch, ("en",))
+    report = demo_gate(SHOTS, "ChamaLead", prod, language="pt")
+    assert not report["ok"]
+    assert "pt" in report["afiliado_vsl_error"]
+    (prod / "demo-assets.json").write_text("{quebrado",
+                                          encoding="utf-8")
+    report = demo_gate(SHOTS, "ChamaLead", prod, language="en")
+    assert not report["ok"]
+    assert (prod / "demo-assets.json").read_text(
+        encoding="utf-8") == "{quebrado"
