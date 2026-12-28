@@ -66,8 +66,19 @@ def _clean_tool(value):
     return text
 
 
+def _normalize_demo_tool(tool, legacy_make=True):
+    # Legado Make nunca volta como ferramenta de demo (Derik
+    # 28/12: so ChamaLead); Chamalead ganha a grafia oficial.
+    # Afiliado explicito opt-in (BoFu) mantem o produto real.
+    if tool.casefold() == "chamalead" or (
+            legacy_make and tool.casefold() in ("make", "make.com")):
+        return "ChamaLead"
+    return tool
+
+
 def derive_demo_tool(affiliate=None, opp=None, brief=None,
-                     bofu_plan=None):
+                     bofu_plan=None, default="ChamaLead",
+                     legacy_make=True):
     """Ferramenta da demo a partir da config real, sem inventar.
 
     O pipeline usa ``product_name`` (``_affiliate``/config de
@@ -84,15 +95,13 @@ def derive_demo_tool(affiliate=None, opp=None, brief=None,
             for field in fields:
                 tool = _clean_tool(source.get(field))
                 if tool:
-                    return ("ChamaLead" if tool.casefold()
-                            == "chamalead" else tool)
+                    return _normalize_demo_tool(tool, legacy_make)
             nested = source.get("affiliate")
             if isinstance(nested, dict):
                 for field in _TOOL_NAME_FIELDS:
                     tool = _clean_tool(nested.get(field))
                     if tool:
-                        return ("ChamaLead" if tool.casefold()
-                                == "chamalead" else tool)
+                        return _normalize_demo_tool(tool, legacy_make)
     if isinstance(bofu_plan, dict):
         for product in bofu_plan.get("products") or []:
             if isinstance(product, dict) and \
@@ -100,9 +109,8 @@ def derive_demo_tool(affiliate=None, opp=None, brief=None,
                 for field in _TOOL_NAME_FIELDS:
                     tool = _clean_tool(product.get(field))
                     if tool:
-                        return ("ChamaLead" if tool.casefold()
-                            == "chamalead" else tool)
-    return "ChamaLead"
+                        return _normalize_demo_tool(tool, legacy_make)
+    return default
 
 
 def channel_key(profile_key: str = "", language: str = "",
@@ -165,9 +173,7 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
     declara ``missing_demo`` do vídeo cheio — sem B-roll substituto.
     """
     production_dir = Path(production_dir)
-    tool = _clean_tool(tool) or "ChamaLead"
-    if tool.casefold() == "chamalead":
-        tool = "ChamaLead"
+    tool = _normalize_demo_tool(_clean_tool(tool) or "ChamaLead")
     annotated = annotate_demo_shots(shots, tool)
     if not any(s.get("requires_demo") for s in annotated):
         # Sem cena way_4 licenciada (ou sem ferramenta) nao ha demo
@@ -199,7 +205,10 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
             "requests": requests,
             "expected_demo_steps": expected_demo_steps(tool),
             "recording_checklist": list(DEMO_RECORDING_CHECKLIST),
-            "screens": ("telas ChamaLead Web/VSL com dados "
+            "screens": (("telas ChamaLead Web/VSL com dados "
+                         "ficticios rotulados")
+                        if tool == "ChamaLead" else
+                        f"telas reais de {tool} com dados "
                         "ficticios rotulados"),
             "register_command": (
                 "python scripts/register_demo_assets.py "
@@ -231,7 +240,7 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
                          "# Demo real faltante\n\n"
                          f"Ferramenta: {tool}\n\n"
                          + payload["note"] + "\n\n"
-                         "Passos esperados (telas ChamaLead Web/VSL):\n"
+                         "Passos esperados:\n"
                          + "\n".join(
                              f"- {x}" for x in
                              payload["expected_demo_steps"])
@@ -353,7 +362,12 @@ def _bofu_report(affiliate: Dict[str, Any], bofu_plan: Any,
             "evidenced" if report.get("checks", {}).get(
                 "cost_source_and_date") else "pending_evidence")
         return report
-    product = derive_demo_tool(affiliate) or None
+    # Review #82: padrao ChamaLead e da demo, nao afiliado --
+    # sem afiliado explicito o BoFu segue affiliate_pending.
+    product = (None if (affiliate or {}).get("status") in
+               ("disabled", "affiliate_disabled") else
+               derive_demo_tool(affiliate, default="",
+                                legacy_make=False) or None)
     if not product:
         return {"ok": False, "status": "affiliate_pending",
                 "errors": ["sem ferramenta/afiliado configurado"],
@@ -431,7 +445,10 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
     def _clean(value):
         return value.strip() if isinstance(value, str) else ""
     tool = derive_demo_tool(affiliate, opp, brief, bofu_plan)
-    if tool:
+    if tool and affiliate.get("status") not in (
+            "disabled", "affiliate_disabled") and (
+            affiliate.get("url") or affiliate.get("product") or
+            affiliate.get("product_name")):
         affiliate = {**affiliate, "product": tool,
                      "product_name": tool}
     rival = _clean(brief.get("rival")) or _clean(

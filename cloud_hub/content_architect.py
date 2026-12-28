@@ -1373,9 +1373,14 @@ def build_content_package(
             presented if named else
             [x for x in presented if x != key])
     disclosure = _DISCLOSURE_DEFAULT[region]
+    # Review #82: capitalizar so quando o tema abre o titulo;
+    # no meio da frase ("Automate {theme}") mantem o original.
     _theme_title = theme[:1].upper() + theme[1:]
-    all_titles = [fill(x, year=str(year), theme=_theme_title)
-                  for x in t["titles"]]
+    all_titles = [
+        fill(x, year=str(year),
+             theme=_theme_title if x.startswith("{theme}")
+             else theme)
+        for x in t["titles"]]
     titles = all_titles
     thumb_words = t["thumb"][0]
     seo = {"titles": titles,
