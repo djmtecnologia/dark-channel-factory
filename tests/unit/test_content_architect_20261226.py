@@ -68,7 +68,9 @@ def test_monetization_make_real_stack_pending_no_placeholder():
     assert pkg["affiliate"]["status"] == "configured"
     assert pkg["affiliate"]["url"] == (
         "https://www.make.com/en/register?pc=derikmoretti")
-    assert pkg["affiliate"]["url"] in pkg["description"].splitlines()[1]
+    # landing ChamaLead vem primeiro; afiliado logo depois
+    assert pkg["description"].splitlines()[0].startswith("ChamaLead:")
+    assert pkg["affiliate"]["url"] in pkg["description"]
     assert pkg["affiliate"]["url"] in pkg["pinned_comment"]
     assert "Affiliate disclosure" in pkg["pinned_comment"]
     for st in pkg["stack_status"].values():
@@ -80,7 +82,8 @@ def test_monetization_make_real_stack_pending_no_placeholder():
     # Região sem link Make configurado: pending, sem link inventado.
     es = _pkg("ES")
     assert es["affiliate"]["status"] == "pending"
-    assert es["pinned_comment"] is None
+    # pinned agora traz só a landing (sem afiliado inventado)
+    assert es["pinned_comment"] == "ChamaLead: https://chamalead.shop/us"
     assert "make.com/en/register" not in es["description"]
 
 

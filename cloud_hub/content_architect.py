@@ -56,6 +56,32 @@ _PILLAR_ROTATION = (
     "comparativo_bofu")
 STACK_PRODUCTS = ("brevo", "hubspot", "semrush", "elevenlabs",
                   "gamma", "reclaim")
+# Landing própria (abre no idioma do navegador): CTA principal dos
+# vídeos, antes do afiliado. QR final configurável via OPP_QR_TARGET
+# (landing|affiliate, padrão affiliate p/ não quebrar o existente).
+CHAMALEAD_LANDING_URL = "https://chamalead.shop/us"
+_CHAMALEAD_CTA = {
+    "EN-US": "And if you would rather not build flows at all, "
+             "try ChamaLead: the link is in the description. "
+             "It answers new leads in seconds and reactivates "
+             "stopped customers for you. Test it with your own "
+             "numbers before deciding.",
+    "ES": "Y si prefieres no montar flujos, prueba ChamaLead: "
+          "el enlace está en la descripción. Responde leads "
+          "nuevos en segundos y reactiva clientes parados por "
+          "ti. Pruébalo con tus propios números antes de "
+          "decidir.",
+    "FR": "Et si vous préférez ne pas construire de flux, "
+          "essayez ChamaLead : le lien est dans la "
+          "description. Il répond aux nouveaux leads en "
+          "quelques secondes et réactive vos clients "
+          "inactifs. Testez-le avec vos propres chiffres "
+          "avant de décider.",
+    "DE": "Und wenn du keine Abläufe bauen willst, teste "
+          "ChamaLead: Der Link steht in der Beschreibung. Es "
+          "beantwortet neue Leads in Sekunden und reaktiviert "
+          "ruhende Kunden für dich. Teste es mit deinen "
+          "eigenen Zahlen, bevor du entscheidest."}
 MIN_WORDS, MAX_WORDS = 1300, 2200
 WORDS_PER_MINUTE = 150
 
@@ -789,7 +815,8 @@ def build_content_package(
         _price_sentence(price_evidence, locale, price_fallback),
         f"{tool} execution log and schedule settings; highlight "
         "polling interval and filter position")
-    add("veredito_cta", fill(t["verdict"]) + " " + fill(t["cta"]),
+    add("veredito_cta", fill(t["verdict"]) + " " +
+        _CHAMALEAD_CTA[idioma_alvo] + " " + fill(t["cta"]),
         f"{tool} finished workflow running once; blueprint "
         "cover beside the canvas", cta=True)
 
@@ -1034,7 +1061,8 @@ def build_content_package(
                             "Excalidraw style",
              "required": True, "source": "generated_diagram"}]}
     chapters = [f"{s['timestamp']} {s['beat']}" for s in sections]
-    desc_lines = [f"{t['blueprint']}: {theme} with {tool}."]
+    desc_lines = [f"ChamaLead: {CHAMALEAD_LANDING_URL}",
+                  f"{t['blueprint']}: {theme} with {tool}."]
     if affiliate["status"] == "configured" and affiliate["url"]:
         desc_lines.append(f"{affiliate['product_name']}: "
                           f"{affiliate['url']}")
@@ -1051,10 +1079,10 @@ def build_content_package(
                                         " ".join("#" + tag.replace(
                                             " ", "")
                                             for tag in t["tags"])])
-    pinned = None
+    pinned = f"ChamaLead: {CHAMALEAD_LANDING_URL}"
     if affiliate["status"] == "configured" and affiliate["url"]:
-        pinned = (f"{t['blueprint']}: {affiliate['url']} — "
-                  f"{disclosure}")
+        pinned += (f" | {t['blueprint']}: {affiliate['url']} — "
+                   f"{disclosure}")
     package = {
         "idioma_alvo": idioma_alvo, "region": region,
         "pilar": pilar, "pilar_weights": PILLAR_WEIGHTS,
@@ -1066,6 +1094,9 @@ def build_content_package(
         "estimated_duration_seconds": round(duration),
         "asset_map": asset_map, "description": description,
         "pinned_comment": pinned, "affiliate": affiliate,
+        "chamalead_landing": {"url": CHAMALEAD_LANDING_URL,
+                              "qr_target_env": "OPP_QR_TARGET",
+                              "qr_target_default": "affiliate"},
         "stack_status": stack_status,
         "demo_real_required": True, "publishes": False,
         "upload_enabled": False}
