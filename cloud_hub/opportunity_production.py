@@ -75,7 +75,7 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.manual_dynamic import (
-    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows,
+    BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, landing_qr_windows,
     MIN_RELEVANCE_SCORE,
     ARCHITECT_FORMAT, PHOTO_MAX_RATIO, WAYS,
     architect_proof_report, build_architect_script,
@@ -5829,9 +5829,9 @@ class OpportunityProduction:
                     "B-roll generico nao substitui")
             warnings.append(_msg)
             self._emit(_msg)
-            if not proof_seconds:
+            if True:  # missing_demo bloqueia prova e longo (28/12)
                 raise OpportunityBlocked(
-                    _msg + "; render longo bloqueado antes de "
+                    _msg + "; render bloqueado antes de "
                     "materializar/renderizar",
                     diagnostic={"playbook": self._playbook,
                                 "demo": _demo})
@@ -6084,7 +6084,10 @@ class OpportunityProduction:
                    "amarelas, QC existente; sem upload/publicação)")
         pilot_result: Dict[str, Any] = {}
         _qr_windows = (
-            affiliate_qr_windows(script_scenes, proof_seconds)
+            (landing_qr_windows(script_scenes, proof_seconds)
+             if qr.get("target") == "landing"
+             else affiliate_qr_windows(script_scenes,
+                                       proof_seconds))
             if qr.get("status") == "generated" else [])
         job_data = {
             "job_id": str(job_id), "topic": title,

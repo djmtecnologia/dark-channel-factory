@@ -58,7 +58,7 @@ GRAPHIC_MAX_RATIO = 0.25
 # Lower-third discreto dentro da area visivel do Ken Burns
 # (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
 # legenda (y>=820): faixa no topo saia do quadro no zoom.
-OVERLAY_BAND = (480, 200, 1440, 336)  # terco superior dentro da area visivel do zoom (y>=180), longe da legenda
+OVERLAY_BAND = (56, 44, 776, 146)  # card pequeno/discreto canto superior, nunca centro (prova 28/12)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -443,6 +443,10 @@ def correct_subtitle_text(text, known_text=None, product=None):
         m = re.search(r"\bWatch\s+([A-Z][\w&.-]*)\s+finish\s+one\b",
                       str(known_text))
         prod = m.group(1) if m else ""
+    # Marca: Whisper ouve Chamolid/Chamalead/chama lead (28/12).
+    out = re.sub(r"\b(?:chamolid|chamalid|chamalead|chama\s+lead|"
+                 r"shamalead|kamalead)\b", "ChamaLead", out,
+                 flags=re.I)
     verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
              "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
     if prod:
@@ -2094,13 +2098,12 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             section_seconds = max(3.0, words / WORDS_PER_SECOND)
             # Review #79: round() deixava mapa grafico de 9,5s
             # parado na prova; teto de corte 8s por plano.
-            count = max(1, int(math.ceil(
-                section_seconds / SHOT_MAX_SECONDS)),
-                int(round(section_seconds
-                          / SHOT_TARGET_SECONDS)))
+            # Ritmo prova 28/12: nenhum plano >5s (tela parada
+            # 46s era chata); hook cortes de 3-5s.
+            count = max(1, int(math.ceil(section_seconds / 5.0)))
             if section == "hook":
-                count = max(3, int(round(
-                    section_seconds / 3.0)))  # cortes abertura
+                count = max(3, int(math.ceil(
+                    section_seconds / 4.0)))
             duration = section_seconds / count
             sentences = _sentences(scene.get("narration"))
             for n in range(count):
@@ -2150,12 +2153,17 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 cursor += duration
         # Offsets cumulativos na timeline (segmentos distintos da
         # mesma gravacao; nunca o mesmo trecho repetido).
-        offset = 0.0
+        # Segmentos espalhados pelo VSL inteiro (stride 11s):
+        # offsets cumulativos so pegavam o inicio parado do VSL
+        # (mesma tela 46s, prova 28/12). Ordem crescente, sem
+        # repetir trecho; stream_loop cobre alem da duracao.
+        seg = 0
         for shot in shots:
             if shot.get("kind") == "demo":
                 shot["demo_segment_offset_seconds"] = round(
-                    offset, 3)
-                offset += float(shot["duration_seconds"]) + 0.001
+                    seg * 11.0, 3)
+                shot["demo_segment_stride_seconds"] = 11.0
+                seg += 1
         return shots
     shots: List[Dict[str, Any]] = []
     cursor = 0.0
@@ -2191,7 +2199,7 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             durations = opening + ([rest / rest_count] * rest_count
                                    if rest_count else [])
             count = len(durations)
-            hook_texts = (["STOP WASTING $$$", "7 WAYS",
+            hook_texts = (["STOP WASTING $$$", "LEADS IGNORED?",
                            "REAL COST. REAL STEPS."]
                           + [None] * rest_count)
         for n in range(count):
@@ -3179,7 +3187,7 @@ def render_graphic_card(text: str, subtitle: str = "",
             draw.rectangle([x, 760 - h, x + 130, 760],
                            fill=(245, 197, 66) if i == 1
                            else (52, 62, 92))
-    main = (text or "7 WAYS")[:40].upper()
+    main = (text or "CHAMALEAD")[:40].upper()
     draw.text((960, 450), main, fill=(255, 255, 255),
               font=fit(main, 1700, 150), anchor="mm",
               stroke_width=4, stroke_fill=(0, 0, 0))
@@ -3256,14 +3264,14 @@ def render_graphic_overlay(base_image, text: str,
                             band_y1 - 52],
                            fill=(245, 197, 66, 255) if i == 1
                            else (120, 135, 175, 255))
-    main = (text or "7 WAYS")[:40].upper()
-    main_font, main_size = fit(main, 54)
+    main = (text or "CHAMALEAD")[:40].upper()
+    main_font, main_size = fit(main, 38)
     draw.text((text_x, band_y0 + 18), main,
               fill=(255, 255, 255, 255), font=main_font,
               stroke_width=3, stroke_fill=(0, 0, 0, 255))
     if subtitle:
         sub = subtitle[:64].upper()
-        sub_font, _ = fit(sub, 28)
+        sub_font, _ = fit(sub, 20)
         draw.text((text_x + 4, band_y1 - 42), sub,
                   fill=(245, 197, 66, 255), font=sub_font)
     buffer = io.BytesIO()
@@ -3567,6 +3575,30 @@ def affiliate_qr_windows(script_scenes, proof_seconds=None):
         else:
             merged.append(list(win))
     return merged
+
+def landing_qr_windows(script_scenes, proof_seconds=None):
+    """QR landing no end-card: ultimos 8s, prova e longo.
+
+    Prova truncada sem CTA narrado tambem fecha com QR
+    chamalead.shop/us (Derik 28/12: nunca no_qr_configured
+    nesse caminho). Janela = [total-8, total] (min 3s)."""
+    total = 0.0
+    for sc in script_scenes or []:
+        if isinstance(sc, dict):
+            try:
+                d = float(sc.get("duration_seconds") or 0)
+            except (TypeError, ValueError):
+                d = 0.0
+            if math.isfinite(d) and d > 0:
+                total += d
+    if proof_seconds:
+        try:
+            total = min(total, float(proof_seconds)) if total else float(proof_seconds)
+        except (TypeError, ValueError):
+            pass
+    if total < 3:
+        return []
+    return [[round(max(0.0, total - 8.0), 2), round(total, 2)]]
 
 
 def merge_rescue_vetting(vetting, new_by_beat, vision_provider,

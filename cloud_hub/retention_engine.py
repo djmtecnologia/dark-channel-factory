@@ -118,7 +118,7 @@ def allocate_demo_first(shots: List[Dict[str, Any]], *,
                           "right_third")[segment % 3]}
         # +1ms: sem isso epsilon de float fazia b.offset <
         # a.offset+a.duracao e o segmento "sobrepunha".
-        offset_cursor += _seconds(shot) + 0.001
+        offset_cursor += max(_seconds(shot) + 0.001, 11.0)  # stride VSL
         segment += 1
     # Pattern interrupt visual/sonoro a cada 30-45s.
     cursor = 0.0
