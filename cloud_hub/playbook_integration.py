@@ -132,15 +132,30 @@ def channel_key(profile_key: str = "", language: str = "",
 
 def annotate_demo_shots(shots: Sequence[Dict[str, Any]],
                         tool: str) -> List[Dict[str, Any]]:
-    """Marca planos da demo da ferramenta (way_4) p/ o contrato."""
+    """Marca planos da demo da ferramenta p/ o contrato.
+
+    Valor primeiro (28/12): a unica tela ChamaLead e o mid-roll
+    curto (section/visual_kind/kind demo); way_4 virou diagrama
+    grafico. Anotar so way_4 deixava os planos reais do mid-roll
+    sem ferramenta (missing_tool_on_scene) mesmo com o VSL em
+    afiliado/ registrado e satisfeito na cena sintetica.
+    """
     out = []
     for shot in shots or []:
         item = dict(shot)
-        if item.get("kind") != "graphic" and \
-                (item.get("section") == "way_4"
-                 or item.get("way_number") == 4):
+        section = str(item.get("section") or item.get("beat") or "")
+        is_demo = (
+            section == "midroll_chamalead"
+            or item.get("architect_beat") == "midroll_chamalead"
+            or item.get("kind") == "demo"
+            or item.get("visual_kind") == "demo"
+            or (item.get("kind") != "graphic" and (
+                section == "way_4"
+                or item.get("way_number") == 4)))
+        if is_demo:
             item.update({
-                "scene_id": f"way_4_demo_{item.get('index')}",
+                "scene_id": (f"{section or 'demo'}_demo_"
+                             f"{item.get('index')}"),
                 "scene_kind": "tool_demo",
                 "requires_demo": True,
                 "tool": tool or "",
@@ -335,6 +350,19 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
         report["afiliado_vsl"] = afiliado_info
         if afiliado_error and not report.get("ok"):
             report["afiliado_vsl_error"] = afiliado_error
+    if not report.get("ok"):
+        _reasons = []
+        for _m in report.get("missing") or []:
+            if isinstance(_m, dict):
+                _reasons.append(
+                    f"cena {_m.get('scene_id')}: "
+                    + ",".join(_m.get("reasons") or []))
+        _expected = (afiliado_info or {}).get("expected_path")
+        report["error"] = (
+            (afiliado_error + "; ") if afiliado_error else ""
+        ) + ("motivo: " + ("; ".join(_reasons) or "sem cena demo")
+             + (f"; caminho procurado: {_expected}"
+                if _expected else ""))
     report["proof_diagnostic_only"] = bool(proof_seconds)
     report["blocks_long_render"] = not report.get("ok")
     if not report.get("ok"):
@@ -349,6 +377,8 @@ def demo_gate(shots: Sequence[Dict[str, Any]], tool: str,
                 production_dir / "demo-assets.json"),
             "requests": requests,
             "expected_demo_steps": expected_demo_steps(tool),
+            "error": report.get("error"),
+            "afiliado_vsl_error": afiliado_error,
             "afiliado_vsl_expected_path": (
                 (afiliado_info or {}).get("expected_path")
                 if tool == "ChamaLead" else None),

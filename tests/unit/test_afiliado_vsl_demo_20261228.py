@@ -129,3 +129,56 @@ def test_review_unsupported_language_and_corrupt_manifest(
     assert not report["ok"]
     assert (prod / "demo-assets.json").read_text(
         encoding="utf-8") == "{quebrado"
+
+
+def test_value_first_midroll_shots_use_afiliado_vsl_real_structure(
+        tmp_path, monkeypatch):
+    # Regressao 28/12 21:03: VSL existia/registrou/satisfez cena
+    # sintetica, mas 4 planos reais do mid-roll (42-45) bloquearam
+    # missing_tool_on_scene porque annotate so marcava way_4.
+    root = tmp_path / "dark-channel-factory"
+    (root / "afiliado").mkdir(parents=True)
+    for lang in ("en", "es", "fr", "de"):
+        (root / "afiliado" / f"vsl-chamalead-{lang}.mp4").write_bytes(
+            f"fake-vsl-{lang}-".encode() * 64)
+    prod = (root / "opportunities"
+            / "making-money-with-ai-a-step-by-step-guide-ad5ecba2"
+            / "production")
+    prod.mkdir(parents=True)
+    monkeypatch.delenv("OPP_AFILIADO_DIR", raising=False)
+    monkeypatch.delenv("DARK_CHANNEL_ROOT", raising=False)
+    monkeypatch.chdir(root)
+    shots = [
+        {"index": 40, "section": "way_3", "kind": "graphic",
+         "visual_kind": "card"},
+        *[{"index": i, "section": "midroll_chamalead",
+           "beat": "midroll_chamalead",
+           "architect_beat": "midroll_chamalead",
+           "kind": "demo", "visual_kind": "demo"}
+          for i in (42, 43, 44, 45)],
+        {"index": 46, "section": "way_4", "way_number": 4,
+         "kind": "graphic", "visual_kind": "diagram"},
+    ]
+    report = demo_gate(shots, "ChamaLead", prod, proof_seconds=60,
+                       language="en-US")
+    assert report["ok"], report.get("error")
+    assert report["checked_tool_scenes"] == 4
+    assert len(report["satisfied"]) == 4
+    assert all(s["path"] == "demos/vsl-chamalead-en.mp4"
+               for s in report["satisfied"])
+    assert report["afiliado_vsl"]["expected_path"] == str(
+        root / "afiliado" / "vsl-chamalead-en.mp4")
+
+
+def test_missing_demo_error_names_reason_and_searched_path(
+        tmp_path, monkeypatch):
+    root, prod = _setup(tmp_path, monkeypatch, ())
+    shots = [{"index": 42, "section": "midroll_chamalead",
+              "kind": "demo", "visual_kind": "demo"}]
+    report = demo_gate(shots, "ChamaLead", prod, language="en")
+    assert not report["ok"]
+    expected = str(root / "afiliado" / "vsl-chamalead-en.mp4")
+    assert expected in report["error"]
+    assert "motivo:" in report["error"]
+    payload = (prod / "demo-request.json").read_text(encoding="utf-8")
+    assert expected in payload and "motivo:" in payload
