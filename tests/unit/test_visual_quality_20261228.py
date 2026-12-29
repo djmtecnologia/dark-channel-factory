@@ -99,6 +99,38 @@ def test_desktop_no_zoom_on_text_or_demo_and_big_qr():
     assert "body=_excerpt" in opp
 
 
+def test_review_long_word_localized_big_number_qr_window():
+    from PIL import Image, ImageDraw
+    from cloud_hub.manual_dynamic import (
+        CARD_SAFE_X0, CARD_SAFE_X1, landing_qr_windows,
+        render_graphic_card, wrap_card_text)
+    draw = ImageDraw.Draw(Image.new("RGB", (1920, 1080)))
+    max_w = CARD_SAFE_X1 - CARD_SAFE_X0
+    lines, font = wrap_card_text(draw, "X" * 80, max_w, 110,
+                                 max_lines=3)
+    assert all(draw.textlength(x, font=font) <= max_w
+               for x in lines), lines
+    # Rotulos do layout no idioma do canal, nao ingles fixo.
+    es = render_graphic_card("EL COSTE DEL SILENCIO", seed=1,
+                             style="before_after",
+                             language_code="es")
+    de = render_graphic_card("DER PREIS DER STILLE", seed=1,
+                             style="flow_diagram",
+                             language_code="de")
+    en = render_graphic_card("THE COST OF SILENCE", seed=1,
+                             style="before_after",
+                             language_code="en")
+    assert es != en and de != en
+    # QR nao invade cena anterior ao end-card.
+    scenes = [{"section": "way_4", "duration_seconds": 50},
+              {"section": "cta_affiliate",
+               "duration_seconds": 5}]
+    assert landing_qr_windows(scenes) == [[50.0, 55.0]]
+    opp = (ROOT / "cloud_hub/opportunity_production.py").read_text()
+    assert '!= "end_card"' in opp
+    assert "language_code=language_code" in opp
+
+
 if __name__ == "__main__":
     for n, f in sorted(globals().items()):
         if n.startswith("test_"):

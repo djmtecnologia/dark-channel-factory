@@ -3218,6 +3218,21 @@ def wrap_card_text(draw, text, max_width, start_size,
     words = str(text or "").split()
     if not words:
         return [], _card_font(draw, start_size)
+    # Palavra unica maior que a margem (review #86: 80 X = 1850px
+    # > 1620 mesmo na fonte minima): quebra em pedacos que cabem.
+    _fmin = _card_font(draw, min_size)
+    _chunked = []
+    for _w in words:
+        while draw.textlength(_w, font=_fmin) > max_width \
+                and len(_w) > 1:
+            _cut = max(1, int(len(_w) * max_width /
+                              draw.textlength(_w, font=_fmin)))
+            while _cut > 1 and draw.textlength(
+                    _w[:_cut], font=_fmin) > max_width:
+                _cut -= 1
+            _chunked.append(_w[:_cut]); _w = _w[_cut:]
+        _chunked.append(_w)
+    words = _chunked
     size = start_size
     while size >= min_size:
         font = _card_font(draw, size)
@@ -3254,12 +3269,67 @@ def wrap_card_text(draw, text, max_width, start_size,
             cur = word
     if cur:
         lines.append(cur)
-    return lines[:max_lines], font
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+        lines[-1] = lines[-1].rstrip(" .") + "..."
+        while lines[-1] and draw.textlength(
+                lines[-1], font=font) > max_width:
+            lines[-1] = lines[-1][:-4].rstrip() + "..."
+    return lines, font
+
+
+_CARD_LABELS = {
+    "en": {"flow": ["LEAD", "REPLY", "FOLLOW-UP", "CLOSE"],
+           "before": "BEFORE", "after": "AFTER",
+           "before_lines": ["Silence", "Forgotten quotes",
+                            "No follow-up"],
+           "after_lines": ["Reply in seconds",
+                           "Follow-up on schedule",
+                           "Customer back"],
+           "steps": ["0 MIN", "1 HOUR", "1 DAY", "7 DAYS"],
+           "check": ["Reply fast", "Follow up on schedule",
+                     "Ask for the review"]},
+    "es": {"flow": ["CLIENTE", "RESPUESTA", "SEGUIMIENTO",
+                    "CIERRE"],
+           "before": "ANTES", "after": "DESPUÉS",
+           "before_lines": ["Silencio", "Presupuestos olvidados",
+                            "Sin seguimiento"],
+           "after_lines": ["Respuesta en segundos",
+                           "Seguimiento con horario",
+                           "Cliente de vuelta"],
+           "steps": ["0 MIN", "1 HORA", "1 DÍA", "7 DÍAS"],
+           "check": ["Responde rápido",
+                     "Seguimiento con horario",
+                     "Pide la reseña"]},
+    "fr": {"flow": ["PROSPECT", "RÉPONSE", "RELANCE", "VENTE"],
+           "before": "AVANT", "after": "APRÈS",
+           "before_lines": ["Silence", "Devis oubliés",
+                            "Aucune relance"],
+           "after_lines": ["Réponse en secondes",
+                           "Relance à l'heure",
+                           "Client de retour"],
+           "steps": ["0 MIN", "1 HEURE", "1 JOUR", "7 JOURS"],
+           "check": ["Répondre vite", "Relancer à l'heure",
+                     "Demander l'avis"]},
+    "de": {"flow": ["ANFRAGE", "ANTWORT", "NACHFASSEN",
+                    "ABSCHLUSS"],
+           "before": "VORHER", "after": "NACHHER",
+           "before_lines": ["Stille", "Vergessene Angebote",
+                            "Kein Nachfassen"],
+           "after_lines": ["Antwort in Sekunden",
+                           "Nachfassen nach Plan",
+                           "Kunde zurück"],
+           "steps": ["0 MIN", "1 STUNDE", "1 TAG", "7 TAGE"],
+           "check": ["Schnell antworten",
+                     "Nachfassen nach Plan",
+                     "Bewertung erbitten"]},
+}
 
 
 def render_graphic_card(text: str, subtitle: str = "",
                         seed: int = 0, style: str = "",
-                        body: str = "") -> bytes:
+                        body: str = "",
+                        language_code: str = "en") -> bytes:
     """Cena de valor 1920x1080 variada por layout (Pillow).
 
     Layouts: flow_diagram (caixas/setas), big_number,
@@ -3269,6 +3339,9 @@ def render_graphic_card(text: str, subtitle: str = "",
     segura e estatico no render (sem zoom sobre texto)."""
     from PIL import Image, ImageDraw
     layout = style or "flow_diagram"
+    labels = _CARD_LABELS.get(
+        str(language_code or "en")[:2].lower(),
+        _CARD_LABELS["en"])
     palettes = [((10, 18, 38), (24, 52, 92)),
                 ((16, 24, 20), (20, 70, 54)),
                 ((32, 16, 40), (70, 36, 92)),
@@ -3328,7 +3401,7 @@ def render_graphic_card(text: str, subtitle: str = "",
                          muted, max_lines=1, min_size=26)
     elif layout == "flow_diagram":
         draw_wrapped(main, 960, 190, max_w, 84, white, 2)
-        labels = ["LEAD", "REPLY", "FOLLOW-UP", "CLOSE"]
+        labels = labels["flow"]
         bw, gap, y0 = 340, 60, 430
         x = 960 - (bw * 4 + gap * 3) // 2
         for i, label in enumerate(labels):
@@ -3345,19 +3418,16 @@ def render_graphic_card(text: str, subtitle: str = "",
                               (ax, y0 + 112)], fill=accent)
             x += bw + gap
         if detail:
-            draw_wrapped(detail, 960, 780, max_w - 200, 46,
+            draw_wrapped(detail, 960, 720, max_w - 200, 46,
                          muted, max_lines=3, min_size=32)
     elif layout == "before_after":
         draw_wrapped(main, 960, 170, max_w, 80, white, 2)
         for i, (head, lines) in enumerate((
-                ("BEFORE", ["Silence", "Forgotten quotes",
-                            "No follow-up"]),
-                ("AFTER", ["Reply in seconds",
-                           "Follow-up on schedule",
-                           "Customer back"]))):
+                (labels["before"], labels["before_lines"]),
+                (labels["after"], labels["after_lines"]))):
             x0 = 220 + i * 780
             draw.rounded_rectangle(
-                [x0, 330, x0 + 700, 820], radius=30,
+                [x0, 330, x0 + 700, 790], radius=30,
                 fill=(255, 255, 255, 24),
                 outline=(220, 80, 80) if i == 0 else (80, 220, 140),
                 width=6)
@@ -3371,7 +3441,7 @@ def render_graphic_card(text: str, subtitle: str = "",
                 y += 105
     elif layout == "timeline":
         draw_wrapped(main, 960, 190, max_w, 84, white, 2)
-        steps = ["0 MIN", "1 HOUR", "1 DAY", "7 DAYS"]
+        steps = labels["steps"]
         y = 560
         draw.line([(260, y), (1660, y)], fill=accent, width=10)
         for i, step in enumerate(steps):
@@ -3383,14 +3453,13 @@ def render_graphic_card(text: str, subtitle: str = "",
             draw_wrapped(step, cx, y + 130, 360, 50, white,
                          max_lines=1, min_size=32)
         if detail:
-            draw_wrapped(detail, 960, 840, max_w - 200, 44,
+            draw_wrapped(detail, 960, 770, max_w - 200, 44,
                          muted, max_lines=2, min_size=32)
     elif layout == "checklist":
         draw_wrapped(main, 960, 170, max_w, 80, white, 2)
         items = [x.strip() for x in
                  re.split(r"[.;]", detail) if x.strip()][:3] or \
-            ["Reply fast", "Follow up on schedule",
-             "Ask for the review"]
+            labels["check"]
         y = 360
         for item in items:
             draw.rounded_rectangle([330, y - 58, 1590, y + 58],
@@ -3407,18 +3476,18 @@ def render_graphic_card(text: str, subtitle: str = "",
                 ly += int(font.size * 1.12)
             y += 160
     else:  # big_number / motion_numbers / fallback
-        nums = re.findall(r"\$?\d+(?:[.,]\d+)?%?", detail)
-        hero = nums[0] if nums and layout != "big_number" \
-            else main
+        # Numero solto sem unidade/contexto nao ensina nada
+        # (review #86 render: "5" gigante): heroi e o titulo.
+        hero = main
         draw_wrapped(hero, 960, 360, max_w, 150, accent,
                      max_lines=2, min_size=54)
         rest = detail if hero == main else main
         if rest and rest.upper() != hero.upper():
-            draw_wrapped(rest, 960, 700, max_w - 160, 54,
+            draw_wrapped(rest, 960, 640, max_w - 160, 54,
                          white, max_lines=3, min_size=34)
-        for i, h in enumerate((90, 140, 190)):
+        for i, h in enumerate((50, 80, 110)):
             x = 700 + i * 190
-            draw.rectangle([x, 980 - h, x + 110, 980],
+            draw.rectangle([x, 800 - h, x + 110, 800],
                            fill=accent if i == 1
                            else (255, 255, 255, 70))
     buffer = io.BytesIO()
@@ -3625,7 +3694,8 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
             _url_i = next((i for i, x in enumerate(_sents)
                            if "chamalead.shop/us" in x), None)
             if _sents and _url_i is not None:
-                _chosen = [_sents[0], _sents[_url_i]]
+                _chosen = ([_sents[0]] if _url_i == 0
+                           else [_sents[0], _sents[_url_i]])
                 _w = sum(len(x.split()) for x in _chosen)
                 for _extra in _sents[_url_i + 1:]:
                     if _w >= 25:
@@ -3856,7 +3926,22 @@ def landing_qr_windows(script_scenes, proof_seconds=None):
             pass
     if total < 3:
         return []
-    return [[round(max(0.0, total - 8.0), 2), round(total, 2)]]
+    # QR grande so sobre o end-card: janela nao invade a cena
+    # anterior ao cta_affiliate final (review #86).
+    start = max(0.0, total - 8.0)
+    acc = 0.0
+    for sc in script_scenes or []:
+        if not isinstance(sc, dict):
+            continue
+        try:
+            d = float(sc.get("duration_seconds") or 0)
+        except (TypeError, ValueError):
+            d = 0.0
+        if sc.get("section") == "cta_affiliate" and d > 0:
+            start = max(start, min(acc, total - 3.0))
+        if math.isfinite(d) and d > 0:
+            acc += d
+    return [[round(start, 2), round(total, 2)]]
 
 
 def merge_rescue_vetting(vetting, new_by_beat, vision_provider,

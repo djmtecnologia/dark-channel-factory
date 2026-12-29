@@ -4040,7 +4040,11 @@ class OpportunityProduction:
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
-                        if _overlay_base is not None:
+                        # End-card sempre cartao cheio dedicado: overlay
+                # sobre cena licenciada poria o QR grande sobre
+                # cena comum (review #86).
+                if _overlay_base is not None and \
+                        shot.get("graphic_style") != "end_card":
                             break
                 _excerpt = str(shot.get("narration_excerpt")
                                or "").strip()
@@ -4051,7 +4055,11 @@ class OpportunityProduction:
                                    or " ".join(
                                        _excerpt.split()[:6])
                                    or "APPLY IT"))
-                if _overlay_base is not None:
+                # End-card sempre cartao cheio dedicado: overlay
+                # sobre cena licenciada poria o QR grande sobre
+                # cena comum (review #86).
+                if _overlay_base is not None and \
+                        shot.get("graphic_style") != "end_card":
                     path.write_bytes(render_graphic_overlay(
                         _overlay_base, _gtext,
                         graphic_subtitle(shot, language_code),
@@ -4068,7 +4076,8 @@ class OpportunityProduction:
                         graphic_subtitle(shot, language_code),
                         seed=index,
                         style=str(shot.get("graphic_style") or ""),
-                        body=_excerpt))
+                        body=_excerpt,
+                        language_code=language_code))
                     shot["camera_motion"] = "static_text"
                     shot["motion"] = "static_text"
                 sha = _sha256_file(path)
