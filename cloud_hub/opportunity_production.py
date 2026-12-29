@@ -5828,6 +5828,7 @@ class OpportunityProduction:
         if not _demo.get("ok"):
             _msg = ("missing_demo: demo real da ferramenta "
                     f"{_demo.get('tool')!r} ausente/invalida; "
+                    f"{_demo.get('error') or ''}; "
                     "request da Pipa em "
                     f"{(_demo.get('pipa_request') or {}).get('request_json')}; "
                     "B-roll generico nao substitui")
