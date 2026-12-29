@@ -724,8 +724,13 @@ _RETENTION_LINES = {
 
 
 def _sentences(text: str) -> List[str]:
-    return [s.strip() for s in
-            re.findall(r"[^.!?]+[.!?]", str(text or ""))
+    # Dominio nao e fim de frase: chamalead.shop/us quebrava o
+    # mid-roll da prova em fragmentos (~3s, prova 28/12).
+    protected = str(text or "").replace(
+        "chamalead.shop/us", "chamalead\u0001shop/us")
+    return [s.strip().replace("chamalead\u0001shop/us",
+                              "chamalead.shop/us")
+            for s in re.findall(r"[^.!?]+[.!?]", protected)
             if s.strip()]
 
 
@@ -2099,6 +2104,26 @@ def graphic_subtitle(shot: Dict[str, Any],
 
 
 
+GRAPHIC_LAYOUTS = ("flow_diagram", "big_number", "checklist",
+                   "before_after", "timeline", "checklist")
+
+
+def _graphic_layout(section: str, shot_index: int = 0) -> str:
+    """Layout visual por capitulo: nunca o mesmo card escuro
+    repetido (prova 28/12 22:21 chata/repetitiva)."""
+    if section == "cta_affiliate":
+        return "end_card"
+    if section == "checklist":
+        return "checklist"
+    if section == "hook":
+        return "big_number" if shot_index % 2 else "flow_diagram"
+    if section == "way_1":
+        return "flow_diagram"
+    m = re.match(r"way_(\d+)", section or "")
+    base = int(m.group(1)) if m else 0
+    return GRAPHIC_LAYOUTS[(base + shot_index) % len(GRAPHIC_LAYOUTS)]
+
+
 def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Planos de 5-8s a partir da narração, batida por seção.
 
@@ -2145,19 +2170,20 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                         if sentences else "")[:200],
                     "query": str(scene.get("screen") or
                                  "tool screen demonstration"),
-                    "on_screen_text": (
-                        scene.get("on_screen_text")
-                        if n == 0 else None),
+                    "on_screen_text": scene.get("on_screen_text"),
                     "on_screen_disclosure": (
                         scene.get("on_screen_disclosure")
                         if section == "hook" and n == 0 else None),
-                    "motion": "demo_zoom" if kind == "demo"
-                    else "cut",
-                    "camera_motion": "demo_zoom"
-                    if kind == "demo" else "cut",
+                    # Texto nunca sob zoom (prova 28/12 22:21:
+                    # card estourava laterais): grafico estatico,
+                    # demo fit inteiro sem zoom/crop lateral.
+                    "motion": "demo_fit" if kind == "demo"
+                    else "static_text",
+                    "camera_motion": "demo_fit"
+                    if kind == "demo" else "static_text",
                     "kind": kind,
                     "graphic_style": (
-                        "overlay_lower_third"
+                        _graphic_layout(section, n)
                         if kind == "graphic" else None),
                     "overlay_seconds": 2.5
                     if kind == "graphic" else None,
@@ -2168,7 +2194,7 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                 if kind == "demo":
                     shot["demo_segment_index"] = segment
                     shot["demo_zoom"] = {
-                        "from": 1.0, "to": 1.08,
+                        "from": 1.0, "to": 1.0,
                         "highlight": ("center", "left_third",
                                       "right_third")[segment % 3]}
                     segment += 1
@@ -3165,59 +3191,236 @@ def contact_sheet_vetting(
             "errors": errors}
 
 
-def render_graphic_card(text: str, subtitle: str = "",
-                        seed: int = 0, style: str = "") -> bytes:
-    """Gráfico local 1920x1080 (número/checklist) via Pillow.
+CARD_SAFE_X0, CARD_SAFE_X1 = 150, 1770  # margem segura 1920
 
-    Texto principal auto-ajustado p/ nunca vazar/sobrepor, alto
-    contraste, subtítulo só no idioma do perfil (chamador)."""
-    from PIL import Image, ImageDraw, ImageFont
-    image = Image.new("RGB", (1920, 1080), (13, 17, 32))
-    draw = ImageDraw.Draw(image)
-    draw.rectangle([0, 880, 1920, 1080], fill=(245, 197, 66))
-    draw.rectangle([0, 0, 28, 1080], fill=(245, 197, 66))
-    # Variação visual por plano (seed): cards da mesma maneira não
-    # são arquivo idêntico (dedup SHA) nem repetem o mesmo frame.
-    for i in range(7):
-        cx = 1620 + (i % 4) * 70
-        cy = 120 + (i // 4) * 70 + (seed % 3) * 12
-        fill = (245, 197, 66) if i == seed % 7 else (52, 62, 92)
-        draw.ellipse([cx, cy, cx + 44, cy + 44], fill=fill)
 
-    def font(size: int):
-        for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
-                     "arialbd.ttf"):
-            try:
-                return ImageFont.truetype(name, size)
-            except Exception:
-                continue
+def _card_font(draw, size):
+    from PIL import ImageFont
+    for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf",
+                 "arialbd.ttf", "LiberationSans-Bold.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except Exception:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
         return ImageFont.load_default()
 
-    def fit(value: str, max_width: int, start: int):
-        size = start
-        while size > 28:
-            f = font(size)
-            if draw.textlength(value, font=f) <= max_width:
-                return f
-            size -= 8
-        return font(28)
 
-    if style == "motion_numbers":
-        # Barras de comparacao (motion graphic estatico no
-        # still; Ken Burns da o movimento no render).
-        for i, h in enumerate((230, 230, 230)):
-            x = 660 + i * 220
-            draw.rectangle([x, 760 - h, x + 130, 760],
-                           fill=(245, 197, 66) if i == 1
-                           else (52, 62, 92))
-    main = (text or "CHAMALEAD")[:40].upper()
-    draw.text((960, 450), main, fill=(255, 255, 255),
-              font=fit(main, 1700, 150), anchor="mm",
-              stroke_width=4, stroke_fill=(0, 0, 0))
-    if subtitle:
-        sub = subtitle[:70].upper()
-        draw.text((960, 620), sub, fill=(245, 197, 66),
-                  font=fit(sub, 1700, 58), anchor="mm")
+def wrap_card_text(draw, text, max_width, start_size,
+                   max_lines=3, min_size=30):
+    """Wrap + auto-fit: toda linha cabe em max_width.
+
+    Prova 28/12 22:21: texto estourava as laterais. Nunca
+    desenha linha maior que a margem segura; encolhe a fonte
+    e quebra em linhas antes de qualquer truncamento."""
+    words = str(text or "").split()
+    if not words:
+        return [], _card_font(draw, start_size)
+    size = start_size
+    while size >= min_size:
+        font = _card_font(draw, size)
+        lines, cur = [], ""
+        for word in words:
+            trial = f"{cur} {word}".strip()
+            if draw.textlength(trial, font=font) <= max_width:
+                cur = trial
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = word
+                # palavra unica maior que a largura: encolhe
+                while draw.textlength(cur, font=font) > max_width \
+                        and size > min_size:
+                    size -= 4
+                    font = _card_font(draw, size)
+        if cur:
+            lines.append(cur)
+        if len(lines) <= max_lines and all(
+                draw.textlength(x, font=font) <= max_width
+                for x in lines):
+            return lines, font
+        size -= 6
+    font = _card_font(draw, min_size)
+    lines, cur = [], ""
+    for word in words:
+        trial = f"{cur} {word}".strip()
+        if draw.textlength(trial, font=font) <= max_width:
+            cur = trial
+        else:
+            if cur:
+                lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines[:max_lines], font
+
+
+def render_graphic_card(text: str, subtitle: str = "",
+                        seed: int = 0, style: str = "",
+                        body: str = "") -> bytes:
+    """Cena de valor 1920x1080 variada por layout (Pillow).
+
+    Layouts: flow_diagram (caixas/setas), big_number,
+    checklist, before_after, timeline, end_card (QR grande
+    entra por overlay no centro), motion_numbers. Fundo com
+    gradiente/elementos; texto sempre dentro da margem
+    segura e estatico no render (sem zoom sobre texto)."""
+    from PIL import Image, ImageDraw
+    layout = style or "flow_diagram"
+    palettes = [((10, 18, 38), (24, 52, 92)),
+                ((16, 24, 20), (20, 70, 54)),
+                ((32, 16, 40), (70, 36, 92)),
+                ((36, 24, 10), (96, 58, 18)),
+                ((10, 30, 44), (16, 84, 96)),
+                ((28, 12, 24), (92, 30, 58))]
+    top, bottom = palettes[seed % len(palettes)]
+    image = Image.new("RGB", (1920, 1080), top)
+    draw = ImageDraw.Draw(image, "RGBA")
+    for y in range(1080):
+        t = y / 1080
+        draw.line([(0, y), (1920, y)], fill=tuple(
+            int(top[i] + (bottom[i] - top[i]) * t)
+            for i in range(3)))
+    # Elementos decorativos fora da area de texto.
+    for i in range(6):
+        cx = 120 + ((seed * 37 + i * 311) % 1680)
+        cy = 60 + ((seed * 53 + i * 173) % 180)
+        draw.ellipse([cx, cy, cx + 26, cy + 26],
+                     fill=(245, 197, 66, 90) if i == seed % 6
+                     else (255, 255, 255, 36))
+    draw.rectangle([0, 1010, 1920, 1080], fill=(245, 197, 66))
+    accent = (245, 197, 66)
+    white, muted = (255, 255, 255), (210, 220, 240)
+    main = (text or "APPLY IT").strip().upper()
+    detail = " ".join(str(body or subtitle or "").split())
+    # Frase do corpo sem repetir o titulo.
+    if detail.upper().startswith(main[:24]):
+        detail = detail[len(main):].strip(" .:-")
+
+    def draw_wrapped(value, cx, cy, max_w, start, fill,
+                     max_lines=3, min_size=30, spacing=1.12):
+        lines, font = wrap_card_text(
+            draw, value, max_w, start, max_lines, min_size)
+        line_h = int(font.size * spacing) \
+            if hasattr(font, "size") else int(start * spacing)
+        y = cy - line_h * len(lines) // 2
+        for line in lines:
+            draw.text((cx, y), line, fill=fill, font=font,
+                      anchor="ma", stroke_width=3,
+                      stroke_fill=(0, 0, 0, 160))
+            y += line_h
+        return y
+
+    max_w = CARD_SAFE_X1 - CARD_SAFE_X0
+    if layout == "end_card":
+        # Fundo limpo dedicado: QR grande (overlay desktop)
+        # no centro, URL embaixo, nada competindo.
+        draw_wrapped("CHAMALEAD", 960, 150, max_w, 92, white,
+                     max_lines=1)
+        draw.rounded_rectangle([700, 260, 1220, 780], radius=36,
+                               fill=(255, 255, 255, 255))
+        draw_wrapped("CHAMALEAD.SHOP/US", 960, 850, max_w, 76,
+                     accent, max_lines=1)
+        if subtitle:
+            draw_wrapped(subtitle.upper(), 960, 950, max_w, 40,
+                         muted, max_lines=1, min_size=26)
+    elif layout == "flow_diagram":
+        draw_wrapped(main, 960, 190, max_w, 84, white, 2)
+        labels = ["LEAD", "REPLY", "FOLLOW-UP", "CLOSE"]
+        bw, gap, y0 = 340, 60, 430
+        x = 960 - (bw * 4 + gap * 3) // 2
+        for i, label in enumerate(labels):
+            draw.rounded_rectangle(
+                [x, y0, x + bw, y0 + 190], radius=28,
+                fill=(255, 255, 255, 28),
+                outline=accent if i == seed % 4 else white,
+                width=6)
+            draw_wrapped(label, x + bw // 2, y0 + 95, bw - 40,
+                         52, white, max_lines=2, min_size=30)
+            if i < 3:
+                ax = x + bw + 8
+                draw.polygon([(ax, y0 + 78), (ax + 44, y0 + 95),
+                              (ax, y0 + 112)], fill=accent)
+            x += bw + gap
+        if detail:
+            draw_wrapped(detail, 960, 780, max_w - 200, 46,
+                         muted, max_lines=3, min_size=32)
+    elif layout == "before_after":
+        draw_wrapped(main, 960, 170, max_w, 80, white, 2)
+        for i, (head, lines) in enumerate((
+                ("BEFORE", ["Silence", "Forgotten quotes",
+                            "No follow-up"]),
+                ("AFTER", ["Reply in seconds",
+                           "Follow-up on schedule",
+                           "Customer back"]))):
+            x0 = 220 + i * 780
+            draw.rounded_rectangle(
+                [x0, 330, x0 + 700, 820], radius=30,
+                fill=(255, 255, 255, 24),
+                outline=(220, 80, 80) if i == 0 else (80, 220, 140),
+                width=6)
+            draw_wrapped(head, x0 + 350, 410, 620, 64,
+                         (255, 150, 150) if i == 0
+                         else (150, 255, 190), max_lines=1)
+            y = 510
+            for line in lines:
+                draw_wrapped(line, x0 + 350, y, 620, 46, white,
+                             max_lines=2, min_size=32)
+                y += 105
+    elif layout == "timeline":
+        draw_wrapped(main, 960, 190, max_w, 84, white, 2)
+        steps = ["0 MIN", "1 HOUR", "1 DAY", "7 DAYS"]
+        y = 560
+        draw.line([(260, y), (1660, y)], fill=accent, width=10)
+        for i, step in enumerate(steps):
+            cx = 340 + i * 413
+            draw.ellipse([cx - 52, y - 52, cx + 52, y + 52],
+                         fill=accent)
+            draw_wrapped(str(i + 1), cx, y, 90, 56,
+                         (20, 20, 20), max_lines=1)
+            draw_wrapped(step, cx, y + 130, 360, 50, white,
+                         max_lines=1, min_size=32)
+        if detail:
+            draw_wrapped(detail, 960, 840, max_w - 200, 44,
+                         muted, max_lines=2, min_size=32)
+    elif layout == "checklist":
+        draw_wrapped(main, 960, 170, max_w, 80, white, 2)
+        items = [x.strip() for x in
+                 re.split(r"[.;]", detail) if x.strip()][:3] or \
+            ["Reply fast", "Follow up on schedule",
+             "Ask for the review"]
+        y = 360
+        for item in items:
+            draw.rounded_rectangle([330, y - 58, 1590, y + 58],
+                                   radius=24,
+                                   fill=(255, 255, 255, 24))
+            draw.line([(400, y), (432, y + 34), (492, y - 38)],
+                      fill=(80, 220, 140), width=14)
+            lines, font = wrap_card_text(draw, item, 980, 48,
+                                         max_lines=2, min_size=32)
+            ly = y - int(font.size * 1.12) * len(lines) // 2
+            for line in lines:
+                draw.text((540, ly), line, fill=white, font=font,
+                          anchor="la")
+                ly += int(font.size * 1.12)
+            y += 160
+    else:  # big_number / motion_numbers / fallback
+        nums = re.findall(r"\$?\d+(?:[.,]\d+)?%?", detail)
+        hero = nums[0] if nums and layout != "big_number" \
+            else main
+        draw_wrapped(hero, 960, 360, max_w, 150, accent,
+                     max_lines=2, min_size=54)
+        rest = detail if hero == main else main
+        if rest and rest.upper() != hero.upper():
+            draw_wrapped(rest, 960, 700, max_w - 160, 54,
+                         white, max_lines=3, min_size=34)
+        for i, h in enumerate((90, 140, 190)):
+            x = 700 + i * 190
+            draw.rectangle([x, 980 - h, x + 110, 980],
+                           fill=accent if i == 1
+                           else (255, 255, 255, 70))
     buffer = io.BytesIO()
     image.save(buffer, format="JPEG", quality=90)
     return buffer.getvalue()
@@ -3415,9 +3618,26 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                 remaining -= used
         mid = by_section.get("midroll_chamalead")
         if mid:
-            part, used = _take(mid, max(12, int(budget * 0.15)))
-            if part:
-                scenes.append(part); remaining -= used
+            # Mid-roll visivel na prova: 8-10s (25-32 palavras),
+            # frases completas e gramaticais. _take parava na
+            # 1a frase (~3s) porque a 2a estourava o orcamento.
+            _sents = _sentences(mid.get("narration"))
+            _url_i = next((i for i, x in enumerate(_sents)
+                           if "chamalead.shop/us" in x), None)
+            if _sents and _url_i is not None:
+                _chosen = [_sents[0], _sents[_url_i]]
+                _w = sum(len(x.split()) for x in _chosen)
+                for _extra in _sents[_url_i + 1:]:
+                    if _w >= 25:
+                        break
+                    _chosen.append(_extra)
+                    _w += len(_extra.split())
+                part = {**mid, "narration": " ".join(_chosen)}
+                scenes.append(part); remaining -= _w
+            else:
+                part, used = _take(mid, max(25, int(budget * 0.15)))
+                if part:
+                    scenes.append(part); remaining -= used
         # Valor continua depois do comentario rapido.
         way4 = by_section.get("way_4")
         if way4 and remaining > 30:

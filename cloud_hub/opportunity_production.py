@@ -4057,16 +4057,20 @@ class OpportunityProduction:
                         graphic_subtitle(shot, language_code),
                         seed=index,
                         style=str(shot.get("graphic_style") or "")))
-                    if shot.get("graphic_style") != "motion_numbers":
-                        shot["graphic_style"] = "overlay_lower_third"
+                    shot["camera_motion"] = "static_text"
+                    shot["motion"] = "static_text"
                 else:
+                    # Layout variado por capitulo + corpo da
+                    # narracao no card (nunca mesmo card escuro
+                    # so com titulo repetido).
                     path.write_bytes(render_graphic_card(
                         _gtext,
                         graphic_subtitle(shot, language_code),
                         seed=index,
-                        style=str(shot.get("graphic_style") or "")))
-                    if shot.get("graphic_style") != "motion_numbers":
-                        shot["graphic_style"] = "full_card_fallback"
+                        style=str(shot.get("graphic_style") or ""),
+                        body=_excerpt))
+                    shot["camera_motion"] = "static_text"
+                    shot["motion"] = "static_text"
                 sha = _sha256_file(path)
                 asset = {"source": "local_graphic",
                          "source_asset_id": f"graphic-{index}",
@@ -6128,10 +6132,10 @@ class OpportunityProduction:
             "affiliate_qr_windows": _qr_windows,
             "affiliate_qr_path": (qr.get("path") if _qr_windows
                                   else None),
+            "affiliate_qr_end_card": bool(
+                _qr_windows and qr.get("target") == "landing"),
             "affiliate_qr_label": (
-                ({"label": "CHAMALEAD",
-                  "disclosure": "chamalead.shop/us"}
-                 if qr.get("target") == "landing"
+                (None if qr.get("target") == "landing"
                  else affiliate_qr_label(language_code))
                 if _qr_windows else None),
             "thumbnail_path": thumbnail.get("selected_path")

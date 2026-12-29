@@ -960,10 +960,10 @@ for _lang, _vals in _CHAMALEAD_T.items():
 _BODY_VARIANTS = {
  "EN-US": {
   "step": [
-   "Here we {step}. Do not accept defaults blindly: check every field against the fictional sample, because silent errors are born exactly here, in production, at the worst hour.",
-   "Next, {step}. Compare the sample in and the sample out before moving on; if they disagree, the mapping is wrong no matter how clean the canvas looks on screen.",
-   "Now {step}, slowly. This is the click most tutorials skip, and it decides whether the workflow survives real data or only the demo case you invented today.",
-   "Time to {step}. Name things for the teammate who debugs this in six months: clear labels now are cheaper than a mystery module later, every single time."],
+   "Here we {step}. Do not accept defaults blindly when you {step}: check every field against the fictional sample, because silent errors are born exactly here, in production, at the worst hour.",
+   "Next, {step}. Compare the sample in and the sample out for {step} before moving on; if they disagree, the mapping is wrong no matter how clean the canvas looks on screen.",
+   "Now {step}, slowly. This is the click most tutorials skip in {step}, and it decides whether the workflow survives real data or only the demo case you invented today.",
+   "Time to {step}. Name things in {step} for the teammate who debugs this in six months: clear labels now are cheaper than a mystery module later, every single time."],
   "compare": [
    "Same job, both tools, same fictional data. On {criterion}, watch {tool} first, then {competitor}; judge by your bottleneck, not by the feature list either vendor prints.",
    "For {criterion}, the screen tells the truth: count the clicks in {tool}, then in {competitor}. Fewer clicks with equal control usually wins for a small B2B team.",
@@ -976,10 +976,10 @@ _BODY_VARIANTS = {
    "The {integration} block earns its place only if it removes a manual copy-paste. If a human still retypes the result afterwards, we automated the decoration, not the work."]},
  "ES": {
   "step": [
-   "Aquí toca {step}. No aceptes los valores por defecto a ciegas: comprueba cada campo contra el ejemplo ficticio, porque ahí nacen los errores silenciosos en producción.",
-   "Siguiente: {step}. Compara el dato que entra y el que sale antes de seguir; si no coinciden, el mapeo está mal aunque el lienzo se vea limpio en pantalla.",
-   "Ahora {step}, despacio. Es el clic que la mayoría de tutoriales se salta y decide si el flujo sobrevive a datos reales o solo al caso de demo de hoy.",
-   "Toca {step}. Nombra todo pensando en quien depure esto dentro de seis meses: etiquetas claras ahora salen más baratas que un módulo misterioso después."],
+   "Aquí toca {step}. No aceptes los valores por defecto a ciegas al {step}: comprueba cada campo contra el ejemplo ficticio, porque ahí nacen los errores silenciosos en producción.",
+   "Siguiente: {step}. Compara el dato que entra y el que sale en {step} antes de seguir; si no coinciden, el mapeo está mal aunque el lienzo se vea limpio en pantalla.",
+   "Ahora {step}, despacio. Es el clic que la mayoría de tutoriales se salta en {step} y decide si el flujo sobrevive a datos reales o solo al caso de demo de hoy.",
+   "Toca {step}. Nombra todo en {step} pensando en quien depure esto dentro de seis meses: etiquetas claras ahora salen más baratas que un módulo misterioso después."],
   "compare": [
    "Mismo trabajo, ambas herramientas, mismos datos ficticios. En {criterion}, mira primero {tool} y luego {competitor}; decide por tu cuello de botella, no por el folleto.",
    "En {criterion}, la pantalla dice la verdad: cuenta los clics en {tool} y luego en {competitor}. Menos clics con igual control suele ganar en un equipo pequeño.",
@@ -992,10 +992,10 @@ _BODY_VARIANTS = {
    "El bloque {integration} solo merece su sitio si elimina un copiar-pegar manual. Si alguien sigue reescribiendo el resultado, automatizamos la decoración, no el trabajo."]},
  "FR": {
   "step": [
-   "Ici, il faut {step}. N'acceptez pas les valeurs par défaut les yeux fermés : vérifiez chaque champ contre l'exemple fictif, car les erreurs silencieuses naissent là.",
-   "Ensuite, {step}. Comparez l'exemple entrant et sortant avant de continuer ; s'ils diffèrent, le mapping est faux même si le canevas semble propre à l'écran.",
-   "Maintenant {step}, lentement. C'est le clic que la plupart des tutoriels sautent, et il décide si le flux survit aux vraies données ou seulement à la démo.",
-   "À vous de {step}. Nommez tout pour la personne qui déboguera dans six mois : des étiquettes claires coûtent moins cher qu'un module mystérieux plus tard."],
+   "Ici, il faut {step}. N'acceptez pas les valeurs par défaut les yeux fermés pour {step} : vérifiez chaque champ contre l'exemple fictif, car les erreurs silencieuses naissent là.",
+   "Ensuite, {step}. Comparez l'exemple entrant et sortant pour {step} avant de continuer ; s'ils diffèrent, le mapping est faux même si le canevas semble propre à l'écran.",
+   "Maintenant {step}, lentement. C'est le clic que la plupart des tutoriels sautent pour {step}, et il décide si le flux survit aux vraies données ou seulement à la démo.",
+   "À vous de {step}. Nommez tout dans {step} pour la personne qui déboguera dans six mois : des étiquettes claires coûtent moins cher qu'un module mystérieux plus tard."],
   "compare": [
    "Même travail, les deux outils, mêmes données fictives. Sur {criterion}, regardez {tool} puis {competitor} ; choisissez selon votre goulot, pas selon la brochure.",
    "Sur {criterion}, l'écran dit la vérité : comptez les clics dans {tool}, puis dans {competitor}. Moins de clics à contrôle égal gagne souvent pour une petite PME.",
@@ -1008,10 +1008,10 @@ _BODY_VARIANTS = {
    "Le bloc {integration} ne mérite sa place que s'il supprime un copier-coller manuel. Si quelqu'un retape le résultat, nous avons automatisé la décoration."]},
  "DE": {
   "step": [
-   "Hier gilt es, {step}. Akzeptiere keine Standardeinstellungen blind: Prüfe jedes Feld gegen das fiktive Beispiel, denn dort entstehen die stillen Fehler in der Produktion.",
-   "Als Nächstes {step}. Vergleiche Beispiel hinein und heraus, bevor du weitergehst; widersprechen sie sich, ist die Zuordnung falsch, egal wie sauber die Leinwand wirkt.",
-   "Jetzt {step}, langsam. Das ist der Klick, den die meisten Tutorials überspringen, und er entscheidet, ob der Ablauf echte Daten überlebt oder nur die Demo.",
-   "Zeit, {step}. Benenne alles für die Person, die in sechs Monaten Fehlersuche betreibt: Klare Etiketten sind billiger als ein rätselhaftes Modul später."],
+   "Hier gilt es, {step}. Akzeptiere keine Standardeinstellungen blind, um {step}: Prüfe jedes Feld gegen das fiktive Beispiel, denn dort entstehen die stillen Fehler in der Produktion.",
+   "Als Nächstes {step}. Vergleiche Beispiel hinein und heraus für {step}, bevor du weitergehst; widersprechen sie sich, ist die Zuordnung falsch, egal wie sauber die Leinwand wirkt.",
+   "Jetzt {step}, langsam. Das ist der Klick, den die meisten Tutorials überspringen, um {step}, und er entscheidet, ob der Ablauf echte Daten überlebt oder nur die Demo.",
+   "Zeit, {step}. Benenne alles bei {step} für die Person, die in sechs Monaten Fehlersuche betreibt: Klare Etiketten sind billiger als ein rätselhaftes Modul später."],
   "compare": [
    "Gleiche Aufgabe, beide Tools, gleiche fiktive Daten. Bei {criterion} sieh zuerst {tool}, dann {competitor}; entscheide nach deinem Engpass, nicht nach der Broschüre.",
    "Bei {criterion} sagt der Bildschirm die Wahrheit: Zähle die Klicks in {tool}, dann in {competitor}. Weniger Klicks bei gleicher Kontrolle gewinnt oft für kleine Teams.",
@@ -1024,30 +1024,27 @@ _BODY_VARIANTS = {
    "Der Block {integration} verdient seinen Platz nur, wenn er manuelles Kopieren entfernt. Tippt jemand das Ergebnis weiter ab, automatisierten wir die Dekoration."]},
 }
 
-for _lang in _BODY_VARIANTS:
-    for _kind in _BODY_VARIANTS[_lang]:
-        _BODY_VARIANTS[_lang][_kind] = [
-            x.replace(". ", "; ") for x in
-            _BODY_VARIANTS[_lang][_kind]]
+# Frases completas com ponto: trocar ". " por "; " gerava
+# legenda corrida/quebrada (prova 28/12 22:21).
 
 # Dor de mercado: variantes sem comparativo de ferramentas.
 _PAIN_VARIANTS = {
- "EN-US": ["On {criterion}, the manual way depends on memory on a busy day; watch the same fictional case answered in ChamaLead instead, and judge by your own numbers",
-           "For {criterion}, count the hours nobody had; the screen shows the follow-up leaving on schedule, with fictional data and an easy opt-out",
-           "On {criterion}, silence is the expensive option; ChamaLead replies while the customer still remembers asking, and your team sees every conversation",
-           "Finally {criterion}: illustrative result only, never a guarantee; test with your own list before believing any panel, including this one"],
- "ES": ["En {criterion}, hacerlo a mano depende de la memoria en un día ocupado; mira el mismo caso ficticio respondido en ChamaLead y decide con tus números",
-        "En {criterion}, cuenta las horas que nadie tuvo; la pantalla muestra el seguimiento saliendo con horario, datos ficticios y baja fácil",
-        "En {criterion}, el silencio es lo caro; ChamaLead responde cuando el cliente aún recuerda haber preguntado y tu equipo ve cada conversación",
-        "Por último {criterion}: resultado ilustrativo, nunca garantía; prueba con tu propia lista antes de creer cualquier panel"],
- "FR": ["Sur {criterion}, le faire à la main dépend de la mémoire un jour chargé ; regardez le même cas fictif répondu dans ChamaLead et jugez avec vos chiffres",
-        "Sur {criterion}, comptez les heures que personne n'avait ; l'écran montre la relance partant à l'heure, données fictives et désinscription facile",
-        "Sur {criterion}, le silence coûte cher ; ChamaLead répond quand le client se souvient encore de sa demande et votre équipe voit chaque conversation",
-        "Enfin {criterion} : résultat illustratif, jamais une garantie ; testez avec votre propre liste avant de croire un panneau"],
- "DE": ["Bei {criterion} hängt Handarbeit vom Gedächtnis an einem vollen Tag ab; sieh dir denselben fiktiven Fall in ChamaLead an und entscheide mit deinen Zahlen",
-        "Bei {criterion} zähle die Stunden, die niemand hatte; der Bildschirm zeigt das planmäßige Nachfassen, fiktive Daten und einfache Abmeldung",
-        "Bei {criterion} ist Schweigen die teure Option; ChamaLead antwortet, solange der Kunde sich an seine Anfrage erinnert, und dein Team sieht jedes Gespräch",
-        "Zuletzt {criterion}: nur illustratives Ergebnis, nie eine Garantie; teste mit deiner eigenen Liste, bevor du einem Panel glaubst"]}
+ "EN-US": ["On {criterion}, the manual way depends on memory on a busy day; picture the same fictional case answered on schedule instead, and judge by your own numbers.",
+           "For {criterion}, count the hours nobody had; the system sends the follow-up on schedule, with fictional data and an easy opt-out.",
+           "On {criterion}, silence is the expensive option; ChamaLead replies while the customer still remembers asking, and your team sees every conversation.",
+           "Finally {criterion}: illustrative result only, never a guarantee; test with your own list before believing any panel, including this one."],
+ "ES": ["En {criterion}, hacerlo a mano depende de la memoria en un día ocupado; imagina el mismo caso ficticio respondido con horario y decide con tus números.",
+        "En {criterion}, cuenta las horas que nadie tuvo; el sistema envía el seguimiento con horario, datos ficticios y baja fácil.",
+        "En {criterion}, el silencio es lo caro; ChamaLead responde cuando el cliente aún recuerda haber preguntado y tu equipo ve cada conversación.",
+        "Por último {criterion}: resultado ilustrativo, nunca garantía; prueba con tu propia lista antes de creer cualquier panel."],
+ "FR": ["Sur {criterion}, le faire à la main dépend de la mémoire un jour chargé ; imaginez le même cas fictif répondu à l'heure et jugez avec vos chiffres.",
+        "Sur {criterion}, comptez les heures que personne n'avait ; le système envoie la relance à l'heure, données fictives et désinscription facile.",
+        "Sur {criterion}, le silence coûte cher ; ChamaLead répond quand le client se souvient encore de sa demande et votre équipe voit chaque conversation.",
+        "Enfin {criterion} : résultat illustratif, jamais une garantie ; testez avec votre propre liste avant de croire un panneau."],
+ "DE": ["Bei {criterion} hängt Handarbeit vom Gedächtnis an einem vollen Tag ab; stelle dir denselben fiktiven Fall planmäßig beantwortet vor und entscheide mit deinen Zahlen.",
+        "Bei {criterion} zähle die Stunden, die niemand hatte; das System sendet das planmäßige Nachfassen, fiktive Daten und einfache Abmeldung.",
+        "Bei {criterion} ist Schweigen die teure Option; ChamaLead antwortet, solange der Kunde sich an seine Anfrage erinnert, und dein Team sieht jedes Gespräch.",
+        "Zuletzt {criterion}: nur illustratives Ergebnis, nie eine Garantie; teste mit deiner eigenen Liste, bevor du einem Panel glaubst."]}
 for _lang, _vals in _PAIN_VARIANTS.items():
     _BODY_VARIANTS[_lang]["compare"] = _vals
 
@@ -1220,18 +1217,18 @@ def build_content_package(
             "arrives empty, the workflow must stop loudly instead "
             "of guessing. That habit separates a demo from a "
             "system a B2B team can trust on Monday morning.",
-            "While {detail}, watch the sample data, not the "
+            "On {detail}, watch the sample data, not the "
             "labels. Labels lie when an API changes; the sample "
             "shows what really arrives. If the shape surprises "
             "you here, fix the mapping now, before the AI step "
             "spends a single token on the wrong input.",
-            "A practical check while you {detail}: run the "
+            "A practical check on {detail}: run the "
             "fictional case twice. The second run proves the "
             "workflow is repeatable, not lucky, and it exposes "
             "duplicate writes before real customers ever see "
             "them. Repeatability is where the payroll saving "
             "actually lives.",
-            "Notice the cost angle as you {detail}. Every module "
+            "Notice the cost angle of {detail}. Every module "
             "that runs before the filter is paid for junk data "
             "too, so order matters: cheap checks first, "
             "expensive AI later. That ordering is invisible in "
@@ -1242,18 +1239,18 @@ def build_content_package(
             "si llega vacío, el flujo debe parar con un aviso "
             "claro en vez de adivinar. Ese hábito separa una "
             "demo de un sistema fiable el lunes por la mañana.",
-            "Mientras toca {detail}, mira el dato de ejemplo, no "
+            "En {detail}, mira el dato de ejemplo, no "
             "las etiquetas. Las etiquetas mienten cuando una API "
             "cambia; el ejemplo muestra lo que llega de verdad. "
             "Si la forma te sorprende aquí, corrige el mapeo "
             "antes de que la IA gaste un token en la entrada "
             "equivocada.",
-            "Una comprobación práctica al {detail}: ejecuta el "
+            "Una comprobación práctica sobre {detail}: ejecuta el "
             "caso ficticio dos veces. La segunda ejecución prueba "
             "que el flujo es repetible, no suerte, y expone "
             "duplicados antes de que los vea un cliente real. "
             "Ahí vive el ahorro de horas del equipo.",
-            "Fíjate en el coste al {detail}. Cada módulo antes "
+            "Fíjate en el coste de {detail}. Cada módulo antes "
             "del filtro también se paga con datos basura, así que "
             "el orden importa: comprobaciones baratas primero, "
             "IA cara después. Eso no se ve en una captura y "
@@ -1264,17 +1261,17 @@ def build_content_package(
             "s'il arrive vide, le flux doit s'arrêter avec une "
             "alerte claire au lieu de deviner. Cette habitude "
             "sépare une démo d'un système fiable le lundi matin.",
-            "Pendant qu'il faut {detail}, regardez l'exemple, pas "
+            "Sur {detail}, regardez l'exemple, pas "
             "les étiquettes. Les étiquettes mentent quand une API "
             "change ; l'exemple montre ce qui arrive vraiment. Si "
             "la forme surprend ici, corrigez le mapping avant que "
             "l'IA dépense un token sur la mauvaise entrée.",
-            "Un contrôle pratique pour {detail} : lancez le cas "
+            "Un contrôle pratique sur {detail} : lancez le cas "
             "fictif deux fois. Le deuxième passage prouve que le "
             "flux est répétable, pas chanceux, et expose les "
             "doublons avant qu'un vrai client les voie. C'est là "
             "que vivent les heures gagnées de la PME.",
-            "Notez l'angle coût pour {detail}. Chaque module "
+            "Notez l'angle coût de {detail}. Chaque module "
             "avant le filtre est aussi payé pour les données "
             "inutiles, donc l'ordre compte : contrôles bon marché "
             "d'abord, IA coûteuse ensuite. Invisible en capture, "
@@ -1286,18 +1283,18 @@ def build_content_package(
             "zu raten. Diese Gewohnheit trennt eine Demo von "
             "einem System, dem ein Team am Montagmorgen trauen "
             "kann.",
-            "Während es gilt, {detail}, achte auf das Beispiel, "
+            "Bei {detail} achte auf das Beispiel, "
             "nicht auf die Etiketten. Etiketten lügen, wenn sich "
             "eine API ändert; das Beispiel zeigt, was wirklich "
             "ankommt. Überrascht die Form hier, korrigiere die "
             "Zuordnung, bevor die KI einen Token für die falsche "
             "Eingabe ausgibt.",
-            "Eine praktische Prüfung, um {detail}: Führe den "
+            "Eine praktische Prüfung zu {detail}: Führe den "
             "fiktiven Fall zweimal aus. Der zweite Lauf beweist "
             "Wiederholbarkeit statt Glück und zeigt Duplikate, "
             "bevor echte Kunden sie sehen. Dort lebt die "
             "gesparte Arbeitszeit wirklich.",
-            "Beachte den Kostenwinkel, um {detail}. Jedes Modul "
+            "Beachte den Kostenwinkel bei {detail}. Jedes Modul "
             "vor dem Filter wird auch für Mülldaten bezahlt, also "
             "zählt die Reihenfolge: billige Prüfungen zuerst, "
             "teure KI später. Auf Screenshots unsichtbar, auf der "
@@ -1314,17 +1311,64 @@ def build_content_package(
                    enumerate(locale["integrations"], 1)}
         details.update({f"demo_step_{i}": step for i, step in
                         enumerate(t["steps"][:4], 1)})
+
+    # Aprofundamento rodada 2+: frases novas por foco/detalhe,
+    # nunca repetir o paragrafo da rodada 1 (legenda repetida).
+    deep_templates = {
+        "EN-US": [
+            "On {focus} for {detail}, write the rule down before you trust it. A rule on {focus} for {detail} that nobody can read becomes a surprise in production. Test {focus} with the fictional case, then with an empty case, and only then let real customers near {detail}.",
+            "For {focus} in {detail}, measure before you automate anything else. Numbers for {detail} beat opinions in every meeting about {focus}. Keep the fictional example for {detail} beside the panel until {focus} behaves the same way twice.",
+            "With {focus} on {detail}, assign one owner and one weekly check. Ownership of {detail} is what keeps {focus} from drifting quietly. Review the replies for {detail}, not only the sends, whenever you audit {focus}.",
+            "About {focus} and {detail}, keep the exit easy and visible. Trust around {detail} grows when {focus} respects timing and consent. Small, honest follow-up on {focus} beats loud automation for {detail} every week."],
+        "ES": [
+            "Sobre {focus} en {detail}, escribe la regla antes de confiar en ella. Una regla sobre {focus} en {detail} que nadie puede leer se vuelve sorpresa en producción. Prueba {focus} con el caso ficticio, luego con un caso vacío, y solo entonces acerca clientes reales a {detail}.",
+            "Para {focus} en {detail}, mide antes de automatizar nada más. Los números de {detail} ganan a las opiniones en cada reunión sobre {focus}. Deja el ejemplo ficticio de {detail} junto al panel hasta que {focus} se comporte igual dos veces.",
+            "Con {focus} en {detail}, asigna un responsable y una revisión semanal. La responsabilidad sobre {detail} evita que {focus} se desvíe en silencio. Revisa las respuestas de {detail}, no solo los envíos, cuando audites {focus}.",
+            "Sobre {focus} y {detail}, deja la baja fácil y visible. La confianza en {detail} crece cuando {focus} respeta horario y consentimiento. Un seguimiento pequeño y honesto de {focus} gana a la automatización ruidosa en {detail}."],
+        "FR": [
+            "Sur {focus} pour {detail}, écrivez la règle avant de lui faire confiance. Une règle illisible sur {focus} pour {detail} devient une surprise en production. Testez {focus} avec le cas fictif, puis avec un cas vide, et seulement ensuite approchez de vrais clients de {detail}.",
+            "Pour {focus} dans {detail}, mesurez avant d'automatiser autre chose. Les chiffres de {detail} battent les opinions dans chaque réunion sur {focus}. Gardez l'exemple fictif de {detail} près du panneau jusqu'à ce que {focus} se comporte pareil deux fois.",
+            "Avec {focus} sur {detail}, assignez un responsable et un contrôle hebdomadaire. La responsabilité de {detail} empêche {focus} de dériver en silence. Relisez les réponses de {detail}, pas seulement les envois, quand vous auditez {focus}.",
+            "Sur {focus} et {detail}, gardez la désinscription facile et visible. La confiance autour de {detail} grandit quand {focus} respecte horaire et consentement. Une relance petite et honnête sur {focus} bat l'automatisation bruyante pour {detail}."],
+        "DE": [
+            "Zu {focus} bei {detail} schreibe die Regel auf, bevor du ihr vertraust. Eine Regel zu {focus} bei {detail}, die niemand lesen kann, wird in Produktion zur Überraschung. Teste {focus} mit dem fiktiven Fall, dann mit einem leeren Fall, und lasse erst dann echte Kunden an {detail}.",
+            "Für {focus} bei {detail} miss zuerst, bevor du mehr automatisierst. Zahlen zu {detail} schlagen Meinungen in jedem Gespräch über {focus}. Lasse das fiktive Beispiel zu {detail} neben dem Panel, bis {focus} sich zweimal gleich verhält.",
+            "Mit {focus} bei {detail} bestimme eine verantwortliche Person und eine Wochenprüfung. Verantwortung für {detail} hält {focus} davon ab, leise abzudriften. Prüfe die Antworten zu {detail}, nicht nur die Sendungen, wenn du {focus} kontrollierst.",
+            "Zu {focus} und {detail} halte die Abmeldung einfach und sichtbar. Vertrauen rund um {detail} wächst, wenn {focus} Zeit und Einwilligung respektiert. Kleines, ehrliches Nachfassen zu {focus} schlägt laute Automatisierung bei {detail} jede Woche."],
+    }[idioma_alvo]
     idx = 0
     used = set()
+    used_keys = set()
     while total < target and demo_beats:
         beat = demo_beats[idx % len(demo_beats)]
         section = next(s for s in sections if s["beat"] == beat)
         variant = extra_templates[idioma_alvo][
             idx % 4]
-        addition = variant.replace(". ", "; ").format(
-            detail=details.get(beat, beat))
         round_no = idx // max(1, len(demo_beats))
-        if round_no:
+        _key = idx % 4  # variante uma vez no roteiro inteiro
+        _is_deep = _key in used_keys
+        if _is_deep:
+            _focus_list = {
+                "EN-US": ["error handling", "duplicate protection",
+                          "cost per run", "handoff to the team"],
+                "ES": ["gestión de errores", "protección contra "
+                       "duplicados", "coste por ejecución",
+                       "entrega al equipo"],
+                "FR": ["gestion des erreurs", "protection contre "
+                       "les doublons", "coût par exécution",
+                       "passage à l'équipe"],
+                "DE": ["Fehlerbehandlung", "Duplikatschutz",
+                       "Kosten pro Lauf", "Übergabe ans Team"],
+            }[idioma_alvo]
+            addition = deep_templates[idx % 4].format(
+                focus=_focus_list[(idx // 4) % 4] if round_no
+                else _focus_list[0],
+                detail=details.get(beat, beat))
+        else:
+            used_keys.add(_key)
+            addition = variant.format(
+                detail=details.get(beat, beat))
+        if round_no and not _is_deep:
             focus = {
                 "EN-US": ["error handling", "duplicate protection",
                           "cost per run", "handoff to the team"],
@@ -1341,12 +1385,20 @@ def build_content_package(
                 "EN-US": "focus check", "ES": "revisión de foco",
                 "FR": "contrôle ciblé", "DE": "Fokusprüfung"
             }[idioma_alvo]
-            addition = addition.rstrip(".") + (
-                f"; {check_phrase} {round_no} ({focus}): "
-                f"{details.get(beat, beat)}.")
+            addition = addition.rstrip() + " " + {
+                "EN-US": f"Focus check {round_no} on {focus}: "
+                         f"apply it to {details.get(beat, beat)}.",
+                "ES": f"Revisión de foco {round_no} sobre "
+                      f"{focus}: aplícala a "
+                      f"{details.get(beat, beat)}.",
+                "FR": f"Contrôle ciblé {round_no} sur {focus} : "
+                      f"appliquez-le à {details.get(beat, beat)}.",
+                "DE": f"Fokusprüfung {round_no} zu {focus}: "
+                      f"Wende sie auf {details.get(beat, beat)} an.",
+            }[idioma_alvo]
         if addition in used:
             idx += 1
-            if idx > 60:
+            if idx > 160:
                 break
             continue
         if total + _words(addition) > MAX_WORDS:
@@ -1355,7 +1407,7 @@ def build_content_package(
         section["narration"] += " " + addition
         total += _words(addition)
         idx += 1
-        if idx > 60:
+        if idx > 160:
             break
 
     # Mid-roll no meio de verdade: entra entre as secoes demo,
