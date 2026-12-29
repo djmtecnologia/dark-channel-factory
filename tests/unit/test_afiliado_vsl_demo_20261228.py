@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from cloud_hub.playbook_integration import afiliado_vsl_path, demo_gate
+from cloud_hub.playbook_integration import afiliado_vsl_path, annotate_demo_shots, demo_gate
 
 SHOTS = [{"index": 1, "section": "way_4", "way_number": 4,
           "duration_seconds": 6.5}]
@@ -182,3 +182,17 @@ def test_missing_demo_error_names_reason_and_searched_path(
     assert "motivo:" in report["error"]
     payload = (prod / "demo-request.json").read_text(encoding="utf-8")
     assert expected in payload and "motivo:" in payload
+
+
+def test_review_annotate_preserves_tool_and_scene_id():
+    # Review #85: demo explicita de outra ferramenta nao vira
+    # ChamaLead; scene_id existente preservado; sem index, ids
+    # unicos pela posicao (nunca demo_demo_None duplicado).
+    out = annotate_demo_shots([
+        {"index": 1, "kind": "demo", "tool": "Make",
+         "scene_id": "keep_me"},
+        {"kind": "demo"}, {"kind": "demo"}], "ChamaLead")
+    assert out[0]["tool"] == "Make"
+    assert out[0]["scene_id"] == "keep_me"
+    assert out[1]["scene_id"] != out[2]["scene_id"]
+    assert "None" not in out[1]["scene_id"]
