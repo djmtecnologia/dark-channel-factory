@@ -2181,7 +2181,8 @@ def generate_qr_label_png(label, output_path):
 
 
 def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
-                      label=None, label_input_index=None):
+                      label=None, label_input_index=None,
+                      end_card=False):
     """Filtro queima QR canto inferior direito seguro: pad
     termina y=800 em 1080p, acima da legenda (zona y>=820),
     sem cobrir card WAY (y648-784 x480-1440: QR x>=width-268).
@@ -2209,9 +2210,18 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
             int.from_bytes(_head[16:20], "big") < 64 or \
             int.from_bytes(_head[20:24], "big") < 64:
         return None
-    size = QR_OVERLAY_SIZE if height >= 1080 else 160
-    x = width - size - QR_OVERLAY_MARGIN
-    y = int(height * 800 / 1080) - size - 12
+    if end_card:
+        # End-card dedicado (prova 28/12 22:21): QR grande
+        # centrado sobre fundo limpo, nao selo no canto de
+        # card comum. Caixa branca do card: x700-1220 y260-780
+        # em 1920x1080 -> QR 460 centrado nela.
+        size = int(min(460, height * 0.43, width * 0.24))
+        x = (width - size) // 2
+        y = int(height * 520 / 1080) - size // 2
+    else:
+        size = QR_OVERLAY_SIZE if height >= 1080 else 160
+        x = width - size - QR_OVERLAY_MARGIN
+        y = int(height * 800 / 1080) - size - 12
     enable = ""
     if windows is not None and not windows:
         return None
@@ -2564,8 +2574,32 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 scene_directions[i], duration_sec=dur, width=w, height=h, fps=30, is_image=is_image
             )
 
-        if director_fx:
+        _scenes_txt = (job_data or {}).get("scenes") or []
+        _scene_txt = (_scenes_txt[i] if i < len(_scenes_txt)
+                      and isinstance(_scenes_txt[i], dict) else {})
+        _text_bearing = bool(
+            _scene_txt.get("kind") == "graphic"
+            or _scene_txt.get("graphic_style")
+            or _scene_txt.get("hook_overlay_burned")
+            or _scene_txt.get("section") == "cta_affiliate"
+            or str(_scene_txt.get("camera_motion") or "")
+            == "static_text")
+        _demo_txt = bool(
+            _scene_txt.get("kind") == "demo"
+            or _scene_txt.get("demo_first")
+            or ((_scene_txt.get("selected_asset") or {})
+                .get("source") == "demo_real"))
+        if director_fx and not _text_bearing and not _demo_txt:
             visual_fx = director_fx
+        elif is_image and _text_bearing:
+            # Zoom so no fundo, nunca sobre texto: card estatico
+            # inteiro dentro do frame (prova 28/12 22:21 texto
+            # cortado nas laterais pelo Ken Burns 1.5-1.6x).
+            visual_fx = (f"scale=w={w}:h={h}:"
+                         "force_original_aspect_ratio=decrease,"
+                         f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:"
+                         "color=0x0d1120,setsar=1,fps=30,"
+                         f"trim=duration={dur}")
         elif is_image:
             if is_hook_scene:
                 # HOOK: Ken Burns acelerado (zoom-in rápido)
@@ -2625,7 +2659,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                     "crop=iw:ih*0.86:0:0,"
                     f"scale=w={w}:h={h}:"
                     "force_original_aspect_ratio=decrease,"
-                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:black,"
+                    f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x0d1120,"
                     f"setsar=1,fps=30,trim=duration={dur}")
             elif _motion_demo == "demo_zoom":
                 # Zoom/pan suave na demo (crop progressivo, sem
@@ -2653,7 +2687,8 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         # ── Retention Engine: apply visual_cue directive from script JSON ──
         # scene_visual_cues is built in render_video() and passed via job_data
         scene_cues_map = job_data.get("_scene_visual_cues", []) if job_data else []
-        if i < len(scene_cues_map) and scene_cues_map[i]:
+        if i < len(scene_cues_map) and scene_cues_map[i] \
+                and not _text_bearing and not _demo_txt:
             visual_fx = _apply_visual_cue_fx(visual_fx, scene_cues_map[i], dur, is_image=is_image, w=w, h=h)
         
         # Corte seco entre planos: fade in/out por cena gerava
@@ -2978,7 +3013,9 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         _label_ok, _label_reason = (False, "sem QR/label")
         _qr_probe = qr_overlay_filter(
             (job_data or {}).get("affiliate_qr_path"), w, h,
-            windows=_qr_windows)
+            windows=_qr_windows,
+            end_card=bool((job_data or {}).get(
+                "affiliate_qr_end_card")))
         if _qr_probe and isinstance(_qr_label, dict):
             _label_ok, _label_reason = generate_qr_label_png(
                 _qr_label, _label_png)
@@ -3001,6 +3038,8 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 fx = qr_overlay_filter(
                     (job_data or {}).get("affiliate_qr_path"), w, h,
                     windows=_qr_windows, label=_qr_label,
+                    end_card=bool((job_data or {}).get(
+                        "affiliate_qr_end_card")),
                     label_input_index=2 if with_label else None)
                 if not fx:
                     return None
