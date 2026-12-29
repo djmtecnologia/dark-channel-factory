@@ -236,11 +236,41 @@ def hash_similarity(a, b):
 
 
 def _shot_hash(shot):
-    if shot.get("frame_hash") is not None:
-        return shot.get("frame_hash")
     if shot.get("frame_pixels"):
         return frame_dhash(shot["frame_pixels"])
+    if shot.get("frame_hash") is not None:
+        return shot.get("frame_hash")
     return None
+
+
+def frame_hash_for_asset(path, offset_seconds=0.0):
+    """dHash do asset materializado (imagem via PIL, video via
+    ffmpeg 9x8 gray). Sem isto nenhum plano de producao tinha
+    frame_hash e a similaridade visual nunca rodava no real."""
+    import os
+    if not path or not os.path.isfile(str(path)):
+        return None
+    ext = os.path.splitext(str(path))[1].lower()
+    try:
+        if ext in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+            from PIL import Image
+            with Image.open(str(path)) as img:
+                small = img.convert("L").resize((9, 8))
+                px = list(small.getdata())
+            rows = [px[y * 9:(y + 1) * 9] for y in range(8)]
+            return frame_dhash(rows)
+        out = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss",
+             f"{max(0.0, float(offset_seconds or 0)) + 0.5:.2f}",
+             "-i", str(path), "-frames:v", "1", "-vf",
+             "scale=9:8,format=gray", "-f", "rawvideo", "-"],
+            capture_output=True, timeout=30).stdout
+        if len(out) < 72:
+            return None
+        rows = [list(out[y * 9:(y + 1) * 9]) for y in range(8)]
+        return frame_dhash(rows)
+    except Exception:
+        return None
 
 
 def _dur(shot):
@@ -260,12 +290,24 @@ def _is_demo(shot):
         == "demo_real"
 
 
+_REAL_SOURCES = ("pexels", "pixabay", "coverr", "pipa_scene",
+                 "generated_pipa_gemini_web", "licensed",
+                 "demo_real")
+
+
 def _is_real(shot):
-    return _is_demo(shot) or shot.get("kind") in (
-        "licensed", "real", "broll", "documentary") or (
-        (shot.get("selected_asset") or {}).get("source")
-        in ("pexels", "pixabay", "coverr", "pipa_scene",
-            "generated_pipa_gemini_web"))
+    # Grafico nunca conta como real ao mesmo tempo (dupla
+    # contagem inflava real_ratio) e rotulo "licensed" sem
+    # asset nao e evidencia de cena real (review PR #89).
+    if _is_demo(shot):
+        return True
+    if _is_graphic(shot):
+        return False
+    source = (shot.get("selected_asset") or {}).get("source")
+    if source in _REAL_SOURCES:
+        return True
+    return bool(shot.get("local_asset_path")) and shot.get(
+        "kind") in ("licensed", "real", "broll", "documentary")
 
 
 def detect_pattern_interrupts(shots):
@@ -284,11 +326,11 @@ def detect_pattern_interrupts(shots):
             layout_change = (
                 shot.get("graphic_style") != prev.get("graphic_style")
                 and kind == pkind == "graphic"
-                and (sim is None or sim < 0.85))
+                and sim is not None and sim < 0.85)
             framing_change = (
                 shot.get("framing") and prev.get("framing")
                 and shot["framing"] != prev["framing"]
-                and (sim is None or sim < 0.90))
+                and sim is not None and sim < 0.90)
             motion_change = (
                 shot.get("camera_motion") in (
                     "ken_burns_zoom_in", "ken_burns_pan_left",
@@ -324,7 +366,19 @@ def evaluate_pvc(*, shots, title="", theme="",
                  black_frame_samples=0, sync_ok=None):
     """GO / CONDITIONAL GO / NO-GO. Critico nunca e compensado
     por nota alta em outro gate."""
-    shots = [s for s in shots or [] if isinstance(s, dict)]
+    shots = [dict(s) for s in shots or [] if isinstance(s, dict)]
+    _hash_cache = {}
+    for _s in shots:
+        if _shot_hash(_s) is None and _s.get("local_asset_path"):
+            _off = _s.get("demo_segment_offset_seconds") or (
+                (_s.get("selected_asset") or {}).get(
+                    "demo_segment_offset_seconds") or 0)
+            _key = (str(_s["local_asset_path"]), float(_off or 0))
+            if _key not in _hash_cache:
+                _hash_cache[_key] = frame_hash_for_asset(
+                    _key[0], _key[1])
+            if _hash_cache[_key] is not None:
+                _s["frame_hash"] = _hash_cache[_key]
     fmt = editorial_format or ("proof" if proof else "documentary")
     lim = {**FORMAT_LIMITS.get(fmt, FORMAT_LIMITS["documentary"]),
            **(limits or {})}
@@ -342,6 +396,19 @@ def evaluate_pvc(*, shots, title="", theme="",
         if rendered_audio_seconds is None:
             rendered_audio_seconds = probe.get("audio_seconds")
     rendered = rendered_video_seconds or actual_seconds or None
+    if video_path and (probe.get("error")
+                       or not probe.get("video_seconds")
+                       or not probe.get("audio_seconds")):
+        # ffprobe e a fonte de verdade: duracao declarada nao
+        # resgata probe falho/sem stream (review PR #89).
+        issues.append(_issue(
+            "DURATION_EVIDENCE_MISSING", "critical", "technical",
+            f"ffprobe video={probe.get('video_seconds')} "
+            f"audio={probe.get('audio_seconds')} "
+            f"error={probe.get('error')}",
+            "ffprobe com video+audio do MP4 renderizado",
+            "renderizar MP4 valido e sondar com ffprobe"))
+        rendered = probe.get("video_seconds")
     checks["durations"] = {
         "planned_seconds": planned_seconds or None,
         "rendered_video_seconds": rendered,
@@ -506,6 +573,14 @@ def evaluate_pvc(*, shots, title="", theme="",
                               "similarity": sim,
                               "timestamp_seconds": round(stamps[j], 2)})
     checks["visual_similarity_pairs"] = pairs[:20]
+    _hashed = sum(1 for s in shots if _shot_hash(s) is not None)
+    checks["frame_hash_coverage"] = f"{_hashed}/{len(shots)}"
+    if total >= 45 and shots and _hashed < len(shots) * 0.5:
+        issues.append(_issue(
+            "VISUAL_SIMILARITY_EVIDENCE_MISSING", "major",
+            "visual", f"frame_hash em {_hashed}/{len(shots)} planos",
+            "similaridade visual medida nos frames reais",
+            "materializar assets locais p/ dHash dos frames"))
     layouts = [s.get("graphic_style") for s in shots
                if _is_graphic(s)]
     repeated_layout = max(

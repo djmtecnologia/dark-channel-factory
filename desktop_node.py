@@ -3924,7 +3924,11 @@ def render_video(job_data):
             job_data["_pilot_result"].update({
                 "final_video_path": final_video_path,
                 "thumbnail_path": thumb_path if os.path.exists(thumb_path) else None,
-                "qc_gate": gate_reason})
+                "qc_gate": gate_reason,
+                "black_frame_samples": int(
+                    (__import__("re").search(
+                        r"(\d+)/(\d+) amostras", gate_reason)
+                     or [0, 0])[1])})
         if not gate_ok:
             print(f"❌ [QUALITY GATE] Vídeo vetado: {gate_reason}")
             return "FAILED_QC"

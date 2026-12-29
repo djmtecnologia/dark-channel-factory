@@ -6026,7 +6026,9 @@ class OpportunityProduction:
                     else shot.get(
                         "demo_segment_offset_seconds")),
                 "pattern_interrupt": bool(
-                    shot.get("pattern_interrupt"))})
+                    shot.get("pattern_interrupt")),
+                "hook_overlay_burned": bool(
+                    shot.get("hook_overlay_burned"))})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],
@@ -6238,10 +6240,15 @@ class OpportunityProduction:
                 "affiliate_qr_label_status") or ""),
             qr_present=bool(_qr_windows) if qr.get("status")
                 == "generated" else False,
-            sync_ok=(False if pilot_result.get("sync_gate")
-                     and "ok" not in str(
-                         pilot_result.get("sync_gate")).lower()
+            # "not ok" contem "ok": so o prefixo exato do
+            # sync_gate aprova; ausente = sem evidencia.
+            sync_ok=(True if str(pilot_result.get("sync_gate")
+                                 or "").lower().startswith(
+                                     "sync ok")
+                     else False if pilot_result.get("sync_gate")
                      else None),
+            black_frame_samples=int(
+                pilot_result.get("black_frame_samples") or 0),
             proof=bool(proof_seconds),
             vision_vetting_status=str(_vet.get("status") or ""),
             cta_text=description)

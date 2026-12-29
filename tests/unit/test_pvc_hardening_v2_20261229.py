@@ -14,6 +14,7 @@ def shots(kinds, dur=6.0, **kw):
         s = {"kind": k, "index": i, "duration_seconds": dur,
              "graphic_style": "flow_diagram" if k == "graphic" else None,
              "narration_excerpt": "ChamaLead chamalead.shop/us",
+             "frame_hash": (i * 0x9E3779B97F4A7C15) & (2**64 - 1),
              "selected_asset": {
                  "source_asset_id": f"a{i}",
                  "source": "demo_real" if k == "demo" else "licensed"}}
@@ -112,6 +113,35 @@ def test_subtitle_brand_correction():
         "go to chamalead.shop/us with ChamaLead"
 
 
+
+def test_review_no_auto_approval():
+    # Corte grafico->grafico com layout alternado e SEM hash
+    # nao e pattern interrupt comprovado.
+    alt = shots(["graphic"] * 10)
+    for i, s in enumerate(alt):
+        s["graphic_style"] = "flow" if i % 2 else "checklist"
+        s.pop("frame_hash", None)
+    assert detect_pattern_interrupts(alt) == []
+    # Grafico nao conta como real; licensed sem asset idem.
+    fake = shots(["licensed"] * 10)
+    for s in fake:
+        s["graphic_style"] = "flow"
+        s["selected_asset"] = {}
+    r = evaluate_pvc(shots=fake, **BASE)
+    assert r["checks"]["visual_mix"]["real_ratio"] == 0
+    assert "REAL_SCENES_INSUFFICIENT" in codes(r)
+    # ffprobe falho nao e resgatado por duracao declarada.
+    r = evaluate_pvc(shots=shots(GOOD), video_path="x.mp4",
+                     probe_runner=lambda cmd: "not json", **BASE)
+    assert "DURATION_EVIDENCE_MISSING" in codes(r)
+    assert r["decision"] == "NO-GO"
+    # Sem frame_hash/local asset: similaridade sem evidencia.
+    no_hash = shots(GOOD)
+    for s in no_hash:
+        s.pop("frame_hash", None)
+    r = evaluate_pvc(shots=no_hash, **BASE)
+    assert "VISUAL_SIMILARITY_EVIDENCE_MISSING" in codes(r)
+
 if __name__ == "__main__":
     test_duration_present_validated_and_probe()
     test_duration_drift_and_missing()
@@ -120,4 +150,6 @@ if __name__ == "__main__":
     test_pattern_interrupts_real_vs_false_cuts()
     test_thumbnail_hook_demo_late_qr_sync_black()
     test_subtitle_brand_correction()
-    print("PVC V2 7/7 PASS")
+    test_review_no_auto_approval()
+    print("PVC V2 8/8 PASS")
+

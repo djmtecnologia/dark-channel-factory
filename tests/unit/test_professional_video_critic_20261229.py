@@ -35,6 +35,7 @@ def good_fixture():
              ("graphic", "end_card"), ("licensed", None)]
     shots = [{"kind": k, "graphic_style": g, "duration_seconds": 6.0,
               "index": i, "pattern_interrupt": i in (3, 7),
+              "frame_hash": (i * 0x9E3779B97F4A7C15) & (2**64 - 1),
               "narration_excerpt": "ChamaLead chamalead.shop/us",
               "selected_asset": {"source_asset_id": f"a{i}",
                                  "source": "demo_real" if k == "demo" else "licensed"}}
