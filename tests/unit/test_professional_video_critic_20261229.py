@@ -82,7 +82,31 @@ def test_correcoes():
     assert "chamalead.shop/us" in meta and "CHAPTERS" in meta
 
 
+def test_review_sem_auto_aprovacao():
+    # Reproducao do review: hook de slide, thumb vaga, demo so
+    # declarada, CTA sem landing, duracoes ausentes e vetagem
+    # vazia aprovavam (GO) antes da correcao.
+    shots = [{"kind": k, "duration_seconds": 6.0,
+              "pattern_interrupt": i == 3,
+              "narration_excerpt": "ChamaLead is great",
+              "selected_asset": {"source_asset_id": f"a{i}"}}
+             for i, k in enumerate(
+                 ["licensed", "graphic", "demo", "licensed",
+                  "graphic", "licensed", "demo", "licensed",
+                  "graphic", "licensed"])]
+    r = evaluate_pvc(
+        shots=shots, title="Lost leads", theme="leads",
+        thumbnail_text="LEAD", hook_text="THE COST OF SILENCE",
+        planned_seconds=0, actual_seconds=0, proof=True,
+        vision_vetting_status="")
+    assert r["decision"] == "NO-GO", r
+    joined = " ".join(r["reasons"])
+    for needle in ("hook", "thumbnail", "demonstracao", "CTA",
+                   "duracao", "vetagem", "pattern"):
+        assert needle in joined, joined
+
+
 if __name__ == "__main__":
     test_pvc_reprova_prova_atual(); test_pvc_aprova_fixture_boa()
-    test_pronuncia_e_legenda(); test_correcoes()
-    print("PVC 4/4 PASS")
+    test_pronuncia_e_legenda(); test_correcoes(); test_review_sem_auto_aprovacao()
+    print("PVC 5/5 PASS")

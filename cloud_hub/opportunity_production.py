@@ -6173,7 +6173,7 @@ class OpportunityProduction:
             planned_seconds=float(proof_seconds or
                 script.get("estimated_seconds") or 0),
             actual_seconds=float(script.get("proof_actual_seconds")
-                or proof_seconds or 0),
+                or pilot_result.get("duration_seconds") or 0),
             proof=bool(proof_seconds),
             vision_vetting_status=str(_vet.get("status") or ""),
             cta_text=description)
@@ -6181,10 +6181,14 @@ class OpportunityProduction:
             warnings.append("PVC NO-GO editorial: "
                             + "; ".join(self._pvc["reasons"]))
             self._emit(warnings[-1])
-        if outcome is True and proof_seconds and not self._pvc["ok"]:
+        if outcome is True and not self._pvc["ok"]:
+            # PVC e o ultimo gate tambem no longo: NO-GO nao
+            # vira awaiting review so porque renderizou.
             self._update_job(job_id, status="QUEUED",
                              error_message="PVC NO-GO editorial")
-            status, db_status = "proof_editorial_no_go", "QUEUED"
+            status = ("proof_editorial_no_go" if proof_seconds
+                      else "editorial_no_go")
+            db_status = "QUEUED"
         elif outcome is True and proof_seconds:
             # Prova de ritmo: não é o vídeo final, não entra em
             # AWAITING_APPROVAL nem publica; job volta retomável.

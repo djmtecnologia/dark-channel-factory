@@ -82,8 +82,13 @@ def thumbnail_alignment(title: str, theme: str, thumb_text: str,
     lead_theme = any(w in hay for w in _LEAD_WORDS)
     thumb_low = str(thumb_text or "").lower()
     stale = lead_theme and any(s in thumb_low for s in _STALE_THUMB)
+    _consequence = ("lost", "perdid", "perdu", "verloren",
+                    "ignored", "sales", "venda", "venta", "vente",
+                    "umsatz", "reply", "resposta")
     aligned = bool(thumb_text) and not stale and (
-        not lead_theme or any(w in thumb_low for w in _LEAD_WORDS))
+        not lead_theme or (any(w in thumb_low for w in _LEAD_WORDS)
+                           and any(w in thumb_low
+                                   for w in _consequence)))
     return {
         "aligned": aligned,
         "stale_thumbnail_invalidated": stale,
@@ -128,9 +133,10 @@ def _is_graphic(shot: Dict[str, Any]) -> bool:
 
 
 def _is_demo(shot: Dict[str, Any]) -> bool:
-    return (shot.get("kind") == "demo" or shot.get("demo_first")
-            or (shot.get("selected_asset") or {}).get("source")
-            == "demo_real")
+    # kind=demo declarado nao prova demo real (auto-aprovacao):
+    # exige proveniencia demo_real do asset selecionado.
+    return (shot.get("selected_asset") or {}).get("source") \
+        == "demo_real"
 
 
 def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
@@ -152,9 +158,14 @@ def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
     # 1. Hook 5s: concreto, dor/stakes, sem intro institucional.
     hook = str(hook_text or (shots[0].get("narration_excerpt")
                              if shots else "") or "")
-    hook_ok = bool(hook.strip()) and not re.search(
+    _stakes = ("missed", "lost", "cost", "customer", "lead",
+               "reply", "sales", "perdid", "cliente", "custo",
+               "perdu", "verloren", "umsatz", "venta", "vente")
+    hook_ok = (len(hook.split()) >= 6
+               and any(w in hook.lower() for w in _stakes)
+               and not re.search(
         r"(?i)welcome back|in today'?s video|no vídeo de hoje|"
-        r"resultado financeiro|paying monthly and still", hook)
+        r"resultado financeiro|paying monthly and still", hook))
     checks["hook_5s"] = hook_ok
     if not hook_ok:
         reasons.append("hook inicial fraco/generico ou com "
@@ -170,6 +181,9 @@ def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
                        + f"; pedir '{align['requested_text']}'")
 
     # 3. Teto de slides graficos + sequencia longa.
+    if not shots or any(_dur(s) <= 0 for s in shots):
+        reasons.append("planos sem duracao medida "
+                       "(sem evidencia de ritmo/slides)")
     graphic_seconds = sum(_dur(s) for s in shots if _is_graphic(s))
     ratio = graphic_seconds / total if total else 1.0
     run = longest_run = 0.0
@@ -237,7 +251,7 @@ def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
     # 8. CTA contextual (mid-roll rapido + QR final landing).
     cta = f"{cta_text} " + " ".join(
         str(s.get("narration_excerpt") or "") for s in shots)
-    cta_ok = LANDING_URL in cta or "chamalead" in cta.lower()
+    cta_ok = LANDING_URL in cta
     checks["cta_contextual"] = cta_ok
     if not cta_ok:
         reasons.append("CTA sem contexto/destino ChamaLead")
@@ -245,7 +259,10 @@ def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
     # 9. Duracao real vs planejada (prova != longo).
     checks["planned_seconds"] = planned_seconds
     checks["actual_seconds"] = actual_seconds or round(total, 1)
-    if planned_seconds and actual_seconds:
+    if not planned_seconds or not actual_seconds:
+        reasons.append("duracao planejada/real ausente "
+                       "(gate nao aprova sem evidencia)")
+    elif planned_seconds and actual_seconds:
         drift = abs(actual_seconds - planned_seconds) / planned_seconds
         checks["duration_drift"] = round(drift, 3)
         if drift > 0.15:
@@ -258,13 +275,17 @@ def evaluate_pvc(*, shots: Sequence[Dict[str, Any]],
     counted = pattern_interrupts
     if counted is None:
         counted = sum(1 for s in shots if s.get("pattern_interrupt"))
-    checks["pattern_interrupts_counted"] = int(counted or 0)
-    if total >= 45 and not counted:
+    try:
+        counted = int(counted or 0)
+    except (TypeError, ValueError):
+        counted = 0
+    checks["pattern_interrupts_counted"] = counted
+    if total >= 45 and counted < 2:
         reasons.append("zero pattern interrupts contabilizados")
 
     # 11. Vetagem parcial nao aprova editorial.
     checks["vision_vetting_status"] = vision_vetting_status or "unknown"
-    if vision_vetting_status and vision_vetting_status != "ok":
+    if vision_vetting_status != "ok":
         reasons.append(f"vetagem visual '{vision_vetting_status}' "
                        "nao aprova editorial (fail-closed)")
 
