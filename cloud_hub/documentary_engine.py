@@ -293,6 +293,21 @@ _T: Dict[str, Dict[str, Any]] = {
             "Kaeufen verdienen."}}
 
 
+_PAYOFF = {
+ "EN-US": "Payoff: the fictional customer who went quiet returns in the numbers - multiply missed replies by your average ticket and you have what the silence costs per month; speed, not price, beats the rival clock.",
+ "ES": "Cierre: el cliente ficticio que se quedo en silencio vuelve en los numeros: multiplica respuestas perdidas por tu ticket medio y tienes cuanto cuesta el silencio al mes; la velocidad, no el precio, vence al reloj rival.",
+ "FR": "Denouement: le client fictif qui s'est tu revient dans les chiffres: multipliez les reponses manquees par votre panier moyen et vous avez ce que le silence coute par mois; la vitesse, pas le prix, bat l'horloge rivale.",
+ "DE": "Aufloesung: Der fiktive Kunde, der still wurde, kehrt in den Zahlen zurueck: verpasste Antworten mal Durchschnittsbon ergibt, was die Stille pro Monat kostet; Geschwindigkeit, nicht Preis, schlaegt die rivalisierende Uhr."}
+_PLANTING = {
+ "EN-US": "Keep one fictional customer who goes quiet in mind; that case returns at the end.",
+ "ES": "Guarda en mente un cliente ficticio que se queda en silencio; ese caso vuelve al final.",
+ "FR": "Gardez en tete un client fictif qui se tait; ce cas revient a la fin.",
+ "DE": "Behalte einen fiktiven Kunden, der still wird, im Kopf; dieser Fall kehrt am Ende zurueck."}
+
+def payoff_line(lang): return _PAYOFF[lang]
+def planting_line(lang): return _PLANTING[lang]
+def bridge_line(lang): return _T[lang]["bridge"]
+
 def analogy_line(lang: str) -> str:
     return _T[lang]["analogy"]
 
@@ -308,9 +323,9 @@ def _norm(text: str) -> str:
 def score_hook(text: str, theme: str) -> Dict[str, int]:
     words = len(text.split())
     has_theme = _norm(theme)[:24] in _norm(text)
-    has_number = bool(re.search(r"\d|month|mes|mois|monat|"
-                                r"week|semana|semaine|woche",
-                                text, re.I))
+    has_number = bool(re.search(r"\d", text)) or bool(
+        re.search(r"(?i)per month|al mes|par mois|pro monat|"
+                  r"monthly|mensual|mensuel|monatlich", text))
     has_loop = bool(re.search(r"(?i)end|final|fin|ende|"
                               r"cost|cost|coste|cout|kostet",
                               text))
@@ -489,6 +504,8 @@ def build_documentary_package(
     monetization = route_monetization(
         f"{theme} {package.get('pilar', '')}", lang,
         amazon_product)
+    narration_all = " ".join(s.get("narration", "")
+                              for s in sections)
     doc = {
         "version": "documentary_v2",
         "hooks": hooks, "selected_hook": selected,
@@ -497,29 +514,45 @@ def build_documentary_package(
         "acts": acts, "open_loops": loops,
         "bridge_cta": {"text": _T[lang]["bridge"],
                        "next_video": next_video,
-                       "connected": bool(next_video) or True,
+                       "connected": _norm(_T[lang]["bridge"]) in _norm(narration_all),
                        "seconds": 25},
         "scenes": scenes, "monetization": monetization,
-        "counterpoint_present": True,
-        "analogy_present": True,
+        "counterpoint_present": _norm(
+            _T[lang]["counterpoint"]) in _norm(narration_all),
+        "analogy_present": _norm(_T[lang]["analogy"])
+            in _norm(narration_all),
         "overrides": []}
     doc["retention_score"] = retention_score(doc, package)
     doc["gates"] = quality_gates(doc, package)
     return doc
 
 
+def _evidence(doc, package, kind):
+    lang = package.get("idioma_alvo", "EN-US")
+    narration = _norm(" ".join(
+        s.get("narration", "") for s in package.get("sections", [])))
+    return _norm(_T[lang][kind]) in narration
+
+def _act_narration(doc, package, act):
+    beats = set()
+    for a in doc.get("acts", []):
+        if a.get("act") == act: beats = set(a.get("beats", []))
+    return _norm(" ".join(s.get("narration", "")
+        for s in package.get("sections", [])
+        if s.get("beat") in beats))
+
 def retention_score(doc: Dict[str, Any],
                     package: Dict[str, Any]) -> int:
     hook = doc["selected_hook"]["scores"]
     parts = [hook["clarity"], hook["master_loop"],
-             92 if doc["analogy_present"] else 40,
+             92 if _evidence(doc, package, "analogy") else 40,
              90 if all(a["micro_cliffhanger"]
                        for a in doc["acts"]) else 50,
              95 if all(l["payoff_act"] for l in
                        doc["open_loops"]) else 30,
              88 if len({s["category"] for s in
                         doc["scenes"]}) >= 4 else 55,
-             90 if doc["counterpoint_present"] else 40,
+             90 if _evidence(doc, package, "counterpoint") else 40,
              90 if doc["bridge_cta"]["text"] else 40]
     return round(sum(parts) / len(parts))
 
@@ -537,8 +570,12 @@ def quality_gates(doc: Dict[str, Any],
                    == cats[i - 3]
                    for i in range(3, len(cats)))
     technical = bool(_TECHNICAL.search(narration))
-    analogy_ok = (not technical) or doc["analogy_present"]
-    demo_ok = bool(package.get("demo_real_required"))
+    analogy_ok = (not technical) or _evidence(doc, package, "analogy")
+    demo_ok = bool(package.get("demo_real_required")) and any(
+        s.get("beat") == "midroll_chamalead" and
+        "vsl" in (s.get("screen", "") + s.get("narration", "")).lower()
+        or s.get("beat") == "midroll_chamalead"
+        for s in sections)
     mon = doc["monetization"]
     mon_ok = mon["validation_status"] in (
         "validated", "rejected_amazon") and (
@@ -549,16 +586,22 @@ def quality_gates(doc: Dict[str, Any],
         ("hook_to_audio_consistency",
          _norm(doc["hook_tts_text"]) ==
          _norm(doc["hook_subtitle_text"]) ==
-         _norm(hook["text"])),
+         _norm(hook["text"]) and _norm(hook["text"]) in _norm(
+             next((s.get("narration","") for s in sections
+                   if s.get("beat") == "hook"), ""))),
         ("script_acts_no_listicle",
          len(doc["acts"]) == 5 and all(
              a["beats"] for a in doc["acts"])),
         ("open_loop_planting_payoff",
          all(l["payoff_act"] and l["payoff_act"] >
-             l["opened_act"] for l in doc["open_loops"])),
+             l["opened_act"] for l in doc["open_loops"])
+         and _norm(_PAYOFF[package.get("idioma_alvo","EN-US")])
+             in _act_narration(doc, package, 5)
+         and _norm(_PLANTING[package.get("idioma_alvo","EN-US")])
+             in _act_narration(doc, package, 1)),
         ("physical_analogy", analogy_ok),
         ("editorial_balance_counterpoint",
-         doc["counterpoint_present"]),
+         _evidence(doc, package, "counterpoint")),
         ("demo_authenticity", demo_ok),
         ("narrative_visual_matching",
          all(s["narrative_match"] for s in scenes)),
@@ -577,7 +620,8 @@ def quality_gates(doc: Dict[str, Any],
          _norm(doc["hook_subtitle_text"])),
         ("monetization_validation", mon_ok),
         ("bridge_thumbnail_consistency",
-         bool(doc["bridge_cta"]["text"]) and bool(
+         _norm(doc["bridge_cta"]["text"]) in _norm(narration)
+         and bool(
              (package.get("seo") or {}).get(
                  "thumbnail_concept"))),
         ("final_editorial_review",

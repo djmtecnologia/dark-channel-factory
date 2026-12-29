@@ -60,7 +60,11 @@ def test_2_clickbait_and_open_loop_block():
 
 def test_3_technical_without_analogy_fails():
     p = pkg(); d = copy.deepcopy(p["documentary"])
-    d["analogy_present"] = False
+    d["analogy_present"] = True  # flag mentindo nao aprova
+    p = copy.deepcopy(p)
+    for sec in p["sections"]:
+        sec["narration"] = sec["narration"].replace(
+            "tap left dripping", "removed")
     gates = {g["gate"]: g["status"]
              for g in quality_gates(d, p)}
     assert gates["physical_analogy"] == "fail"
@@ -71,7 +75,11 @@ def test_3_technical_without_analogy_fails():
 def test_4_counterpoint_required():
     p = pkg(); d = copy.deepcopy(p["documentary"])
     assert "Honest limits" in p["roteiro"]
-    d["counterpoint_present"] = False
+    d["counterpoint_present"] = True
+    p = copy.deepcopy(p)
+    for sec in p["sections"]:
+        sec["narration"] = sec["narration"].replace(
+            "Honest limits", "removed")
     gates = {g["gate"]: g["status"]
              for g in quality_gates(d, p)}
     assert gates["editorial_balance_counterpoint"] == "fail"
@@ -162,6 +170,24 @@ def test_override_never_silent():
                     "Derik")
     assert d["overrides"]
     print("PASS override auditavel")
+
+
+
+def test_review_evidence_not_flags():
+    p = pkg(); d = p["documentary"]
+    hook_sec = [s for s in p["sections"]
+                if s["beat"] == "hook"][0]
+    assert d["selected_hook"]["text"] in hook_sec["narration"]
+    assert d["bridge_cta"]["connected"]
+    p2 = copy.deepcopy(p)
+    for sec in p2["sections"]:
+        if sec["beat"] == "veredito_cta":
+            sec["narration"] = "verdict only"
+    gates = {g["gate"]: g["status"]
+             for g in quality_gates(d, p2)}
+    assert gates["open_loop_planting_payoff"] == "fail"
+    assert gates["bridge_thumbnail_consistency"] == "fail"
+    print("PASS review evidencia nao flag")
 
 
 if __name__ == "__main__":
