@@ -666,7 +666,7 @@ def playbook_report(*, opp: Dict[str, Any], brief: Dict[str, Any],
     hook_error = None
     contradiction = _clean(brief.get("hook_contradiction")) or \
         _clean(brief.get("pain")) or \
-        "Paying monthly and still finishing nothing"
+        "Every missed lead could be costing your business a customer"
     result = _clean(brief.get("hook_result")) or _clean(
         brief.get("promise")) or \
         (f"Watch {tool} run one workflow end to end"

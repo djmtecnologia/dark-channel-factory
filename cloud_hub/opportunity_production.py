@@ -74,6 +74,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
+from cloud_hub.professional_video_critic import (
+    evaluate_pvc, thumbnail_alignment, build_metadata_text)
 from cloud_hub.manual_dynamic import (
     BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, landing_qr_windows,
     MIN_RELEVANCE_SCORE,
@@ -4076,7 +4078,7 @@ class OpportunityProduction:
                         graphic_subtitle(shot, language_code),
                         seed=index,
                         style=str(shot.get("graphic_style") or ""),
-                        body=_excerpt,
+                        body="",  # PVC: sem narration_excerpt no card
                         language_code=language_code))
                     shot["camera_motion"] = "static_text"
                     shot["motion"] = "static_text"
@@ -6160,7 +6162,34 @@ class OpportunityProduction:
             outcome = False
             pilot_result.setdefault(
                 "error", f"render exceção ({type(exc).__name__})")
-        if outcome is True and proof_seconds:
+        # PVC: ultimo gate editorial, independente do QC tecnico.
+        self._pvc = evaluate_pvc(
+            shots=materialized, title=title,
+            theme=str((opp.get("brief") or {}).get("theme") or ""),
+            thumbnail_text=str(thumbnail.get("text") or ""),
+            hook_text=str((render_script["scenes"][0].get("narration")
+                           if render_script.get("scenes") else "")),
+            language_code=language_code,
+            planned_seconds=float(proof_seconds or
+                script.get("estimated_seconds") or 0),
+            actual_seconds=float(script.get("proof_actual_seconds")
+                or pilot_result.get("duration_seconds") or 0),
+            proof=bool(proof_seconds),
+            vision_vetting_status=str(_vet.get("status") or ""),
+            cta_text=description)
+        if not self._pvc["ok"]:
+            warnings.append("PVC NO-GO editorial: "
+                            + "; ".join(self._pvc["reasons"]))
+            self._emit(warnings[-1])
+        if outcome is True and not self._pvc["ok"]:
+            # PVC e o ultimo gate tambem no longo: NO-GO nao
+            # vira awaiting review so porque renderizou.
+            self._update_job(job_id, status="QUEUED",
+                             error_message="PVC NO-GO editorial")
+            status = ("proof_editorial_no_go" if proof_seconds
+                      else "editorial_no_go")
+            db_status = "QUEUED"
+        elif outcome is True and proof_seconds:
             # Prova de ritmo: não é o vídeo final, não entra em
             # AWAITING_APPROVAL nem publica; job volta retomável.
             self._update_job(job_id, status="QUEUED",
@@ -6307,6 +6336,7 @@ class OpportunityProduction:
                 "automatic_validation": {
                     "script_audit_ok": bool(
                         (self._script_audit or {}).get("ok")),
+                    "professional_video_critic": getattr(self, "_pvc", None),
                     "rhythm_gate_ok": bool(
                         ((self._dynamic_info or {}).get(
                             "rhythm_gate") or {}).get("ok")),
@@ -6348,7 +6378,7 @@ class OpportunityProduction:
         (production_dir / report_name).write_text(
             json.dumps(result, ensure_ascii=False, indent=2,
                        default=str), encoding="utf-8")
-        lines = [f"TITLE: {result.get('title_final')}", "=" * 40,
+        lines = [build_metadata_text(title=str(result.get("title_final") or ""), description=str(result.get("description") or ""), tags=result.get("tags") or [], pinned_comment=str(result.get("pinned_comment") or "")), "=" * 40,
                  "DESCRIPTION:", result.get("description") or "",
                  "=" * 40,
                  f"TAGS: {', '.join(result.get('tags') or [])}",

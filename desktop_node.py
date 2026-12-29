@@ -390,6 +390,11 @@ VOICE_DEFAULT = "en-US-GuyNeural"
 async def generate_voice_audio(text, output_path, voice=VOICE_DEFAULT, timeout: float = 120.0):
     print(f"🎙️ [EDGE-TTS] Gerando narração dinâmica (+10% speed) com a voz: {voice}")
     # Rate +10% garante o ritmo dinâmico nível 10/10
+    try:
+        from cloud_hub.professional_video_critic import tts_phonetic_text
+        text = tts_phonetic_text(text, str(voice or "en")[:2])
+    except Exception:
+        pass
     communicate = edge_tts.Communicate(text, voice, rate="+10%")
     await asyncio.wait_for(communicate.save(output_path), timeout=float(timeout))
     return output_path
