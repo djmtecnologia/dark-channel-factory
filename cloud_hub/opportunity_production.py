@@ -75,7 +75,8 @@ from sqlalchemy.exc import IntegrityError
 
 from cloud_hub.global_viral_scout import MonitoringProfile, ScoutStore, _aware
 from cloud_hub.professional_video_critic import (
-    evaluate_pvc, thumbnail_alignment, build_metadata_text)
+    card_keywords, evaluate_pvc, thumbnail_alignment,
+    build_metadata_text)
 from cloud_hub.manual_dynamic import (
     BLOCKLIST_VERSION, MANUAL_FORMAT, affiliate_qr_windows, landing_qr_windows,
     MIN_RELEVANCE_SCORE,
@@ -4054,8 +4055,7 @@ class OpportunityProduction:
                           if shot.get("graphic_style")
                           == "motion_numbers"
                           else str(shot.get("on_screen_text")
-                                   or " ".join(
-                                       _excerpt.split()[:6])
+                                   or card_keywords(_excerpt)
                                    or "APPLY IT"))
                 # End-card sempre cartao cheio dedicado: overlay
                 # sobre cena licenciada poria o QR grande sobre
@@ -4817,6 +4817,14 @@ class OpportunityProduction:
             return cleaned
         title = _safe(title, 200)
         text = thumbnail_exact_text(brief)
+        _align = thumbnail_alignment(
+            title, str(brief.get("theme") or ""), text,
+            language_code)
+        if not _align["aligned"]:
+            # Arte antiga de outro tema invalidada: request pede
+            # LOST LEADS = LOST SALES (PVC 29/12), nunca STOP
+            # WASTING $$$ em video de leads.
+            text = _align["requested_text"]
         variant_texts = thumbnail_variant_texts(
             text, title, language_code)
         prompts = build_thumbnail_prompts(
@@ -5001,6 +5009,19 @@ class OpportunityProduction:
         # Contrato thumb-request: sempre grava pedido p/ Pipa;
         # thumb-gerada.jpg valida tem prioridade sobre API/local.
         pipa, pipa_invalid = self._pipa_thumb_state(production_dir)
+        if pipa:
+            _req_text = thumbnail_exact_text(brief)
+            _al = thumbnail_alignment(
+                title, str(brief.get("theme") or ""), _req_text,
+                language_code)
+            if not _al["aligned"]:
+                # thumb-gerada.jpg existente e de tema antigo:
+                # nao reusar silencioso; pedir arte alinhada.
+                pipa = None
+                pipa_invalid = (
+                    "thumbnail antiga invalidada pelo PVC: "
+                    + _al["reason"] + "; gerar '"
+                    + _al["requested_text"] + "'")
         thumb_request = self._write_thumb_request(
             opp, brief, title, production_dir, language_code,
             video_job_id=video_job_id,
@@ -5976,6 +5997,10 @@ class OpportunityProduction:
                 "b_roll_query": shot.get("query"),
                 "on_screen_text": shot.get("on_screen_text"),
                 "kind": shot.get("kind"),
+                "graphic_style": shot.get("graphic_style"),
+                "card_body": card_keywords(
+                    str(shot.get("narration_excerpt") or ""))
+                if shot.get("kind") == "graphic" else "",
                 "local_asset_path": shot["local_asset_path"],
                 "asset_origin": shot["asset_origin"],
                 "downloaded_sha256": shot["downloaded_sha256"],
@@ -6001,7 +6026,9 @@ class OpportunityProduction:
                     else shot.get(
                         "demo_segment_offset_seconds")),
                 "pattern_interrupt": bool(
-                    shot.get("pattern_interrupt"))})
+                    shot.get("pattern_interrupt")),
+                "hook_overlay_burned": bool(
+                    shot.get("hook_overlay_burned"))})
             cursor += duration
         script_data = {
             "opportunity_pilot": True, "opportunity_id": opp["id"],
@@ -6095,6 +6122,32 @@ class OpportunityProduction:
             self._write_report(production_dir, result,
                                proof=bool(proof_seconds))
             return result
+        # PVC V2 pre-render: slide demais/sem cena real bloqueia
+        # ANTES de gastar render (missing_scene), nunca depois.
+        _pre = evaluate_pvc(
+            shots=materialized, title=title,
+            theme=str((opp.get("brief") or {}).get("theme") or ""),
+            thumbnail_text=str(thumbnail.get("text") or ""),
+            hook_text=str((render_script["scenes"][0].get("narration")
+                           if render_script.get("scenes") else "")),
+            language_code=language_code,
+            planned_seconds=float(proof_seconds or
+                script.get("estimated_seconds") or 60),
+            actual_seconds=float(proof_seconds or
+                script.get("estimated_seconds") or 60),
+            proof=bool(proof_seconds),
+            vision_vetting_status="ok", cta_text=description)
+        _scene_codes = {"GRAPHIC_EXCESS", "GRAPHIC_RUN_LONG",
+                        "REAL_SCENES_INSUFFICIENT", "DEMO_MISSING"}
+        _missing_scene = [i for i in _pre["issues"]
+                          if i["code"] in _scene_codes]
+        if _missing_scene:
+            raise OpportunityBlocked(
+                "missing_scene: cenas reais/demo insuficientes "
+                "antes do render — "
+                + "; ".join(i["evidence"] for i in _missing_scene)
+                + "; scene-request gravado, gerar/buscar cena "
+                "real contextual e rerodar (sem slide substituto)")
         # Render existente (desktop_node.render_video): narração,
         # legendas amarelas, montagem 1080p30, loudnorm true-peak,
         # Quality Gate + ValidatorAgent, metadata p/ revisão.
@@ -6124,6 +6177,10 @@ class OpportunityProduction:
                                    else "STANDARD_10MIN"),
             "proof_seconds": proof_seconds,
             "dynamic_shots": True,
+            # Desktop le job_data["scenes"] p/ nao aplicar zoom/
+            # crop sobre card/demo; sem isto texto cortava e
+            # demo perdia a direita (prova 29/12).
+            "scenes": script_scenes,
             "opportunity_pilot": True, "upload_enabled": False,
             "render_width": 1920, "render_height": 1080,
             "skip_shorts": True,
@@ -6170,10 +6227,28 @@ class OpportunityProduction:
             hook_text=str((render_script["scenes"][0].get("narration")
                            if render_script.get("scenes") else "")),
             language_code=language_code,
-            planned_seconds=float(proof_seconds or
-                script.get("estimated_seconds") or 0),
-            actual_seconds=float(script.get("proof_actual_seconds")
+            planned_seconds=float(
+                script.get("proof_actual_seconds")
+                or proof_seconds
+                or script.get("estimated_seconds") or 0),
+            actual_seconds=float(pilot_result.get("video_seconds")
                 or pilot_result.get("duration_seconds") or 0),
+            rendered_video_seconds=pilot_result.get("video_seconds"),
+            rendered_audio_seconds=pilot_result.get("audio_seconds"),
+            video_path=pilot_result.get("final_video_path"),
+            qr_status=str(pilot_result.get(
+                "affiliate_qr_label_status") or ""),
+            qr_present=bool(_qr_windows) if qr.get("status")
+                == "generated" else False,
+            # "not ok" contem "ok": so o prefixo exato do
+            # sync_gate aprova; ausente = sem evidencia.
+            sync_ok=(True if str(pilot_result.get("sync_gate")
+                                 or "").lower().startswith(
+                                     "sync ok")
+                     else False if pilot_result.get("sync_gate")
+                     else None),
+            black_frame_samples=int(
+                pilot_result.get("black_frame_samples") or 0),
             proof=bool(proof_seconds),
             vision_vetting_status=str(_vet.get("status") or ""),
             cta_text=description)
