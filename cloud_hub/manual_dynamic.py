@@ -430,6 +430,8 @@ MAKE_TUTORIAL_WAYS = [
 
 
 def correct_subtitle_text(text, known_text=None, product=None):
+    text = re.sub(r"(?i)\b(camelat|chamalegh|chamolid|chama\s?lead)\b", "ChamaLead", str(text or ""))
+    text = re.sub(r"(?i)camelat\.shop/us", "chamalead.shop/us", text)
     """Corrige legenda Whisper usando o roteiro conhecido.
 
     Causa raiz 26/12 23:30: roteiro correto ("Watch Make finish
@@ -2248,7 +2250,7 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             durations = opening + ([rest / rest_count] * rest_count
                                    if rest_count else [])
             count = len(durations)
-            hook_texts = (["STOP WASTING $$$", "LEADS IGNORED?",
+            hook_texts = (["LOST LEADS = LOST SALES", "LEADS IGNORED?",
                            "REAL COST. REAL STEPS."]
                           + [None] * rest_count)
         for n in range(count):
@@ -3191,7 +3193,7 @@ def contact_sheet_vetting(
             "errors": errors}
 
 
-CARD_SAFE_X0, CARD_SAFE_X1 = 150, 1770  # margem segura 1920
+CARD_SAFE_X0, CARD_SAFE_X1 = 192, 1728  # safe area 10%  # margem segura 1920
 
 
 def _card_font(draw, size):
@@ -3367,7 +3369,7 @@ def render_graphic_card(text: str, subtitle: str = "",
     accent = (245, 197, 66)
     white, muted = (255, 255, 255), (210, 220, 240)
     main = (text or "APPLY IT").strip().upper()
-    detail = " ".join(str(body or subtitle or "").split())
+    detail = " ".join(str(subtitle or "").split())  # PVC: card so keywords, nunca frase narrada (duplicava legenda)
     # Frase do corpo sem repetir o titulo.
     if detail.upper().startswith(main[:24]):
         detail = detail[len(main):].strip(" .:-")
@@ -3615,7 +3617,7 @@ def render_hook_overlay(base_image, text: str,
             except Exception:
                 continue
         return ImageFont.load_default()
-    value = (text or "STOP WASTING $$$")[:32].upper()
+    value = (text or "LOST LEADS = LOST SALES")[:32].upper()
     # Auto-fit com margem segura p/ zoom 1.6x: largura util
     # 1040px (faixa 1120 - margens), altura util da faixa.
     max_w = (band[2] - band[0]) - 96

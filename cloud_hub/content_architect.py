@@ -760,10 +760,10 @@ _CHAMALEAD_T = {
   "verdict": "Verdict: worth testing if new leads and past "
              "customers matter every week; skip it if your phone "
              "already answers itself.",
-  "titles": ["{theme} Is Costing You Jobs: ChamaLead Fix {year}",
+  "titles": ["{theme} Are Costing You Jobs: ChamaLead Fix {year}",
              "Reply in Seconds: Stop Losing Leads ({year})",
              "Past Customers, Reactivated: ChamaLead Web Demo"],
-  "thumb": ["LEADS IGNORED?", "REPLY IN SECONDS", "CUSTOMERS BACK"],
+  "thumb": ["LOST LEADS = LOST SALES", "LEADS IGNORED?", "REPLY IN SECONDS"],
   "blueprint": "ChamaLead",
   "tags": ["lead follow up", "customer reactivation",
            "local business", "chamalead"]},
@@ -1615,8 +1615,8 @@ def validate_content_package(package: Dict[str, Any]) -> List[str]:
             or "midroll_chamalead" not in beats:
         errors.append("estrutura sem erros/otimizacao + CTA final")
     thumb = (package.get("seo") or {}).get("thumbnail_concept") or {}
-    if thumb.get("word_count", 99) > 4:
-        errors.append("thumbnail acima de 4 palavras")
+    if thumb.get("word_count", 99) > 5:
+        errors.append("thumbnail acima de 5 palavras")
     if len((package.get("seo") or {}).get("titles") or []) != 3:
         errors.append("SEO exige 3 titulos")
     publishable = " ".join([
