@@ -44,6 +44,16 @@ except ImportError:  # pragma: no cover
     from bofu_engine import (  # type: ignore
         _DISCLOSURE_DEFAULT, _FORBIDDEN, _clean,
         resolve_affiliate, validate_affiliate_link)
+try:
+    from cloud_hub.documentary_engine import (
+        analogy_line, bridge_line, build_documentary_package,
+        build_hooks, counterpoint_line, payoff_line,
+        planting_line, validate_documentary)
+except ImportError:  # pragma: no cover
+    from documentary_engine import (  # type: ignore
+        analogy_line, bridge_line, build_documentary_package,
+        build_hooks, counterpoint_line, payoff_line,
+        planting_line, validate_documentary)
 
 # Derik 28/12: video = dor de mercado em alta -> solucao ChamaLead.
 # Sem Make.com no caminho padrao; unico destino chamalead.shop/us.
@@ -1141,10 +1151,12 @@ def build_content_package(
         sections.append({"beat": beat, "narration": narration,
                          "screen": screen, "cta_affiliate": cta})
 
-    add("hook", " ".join(fill(s) for s in t["hook"]),
+    _hooks = build_hooks(idioma_alvo, slots.get("theme", ""))
+    _sel = next((h for h in _hooks if h["passes"]), _hooks[0])
+    add("hook", _sel["text"],
         "concept diagram: lead arrives, silence, competitor replies "
         "first; cost in numbers on screen")
-    add("mapa_logico", " ".join(fill(s) for s in t["map"]),
+    add("mapa_logico", " ".join(fill(s) for s in t["map"]) + " " + analogy_line(idioma_alvo) + " " + planting_line(idioma_alvo),
         "simple diagram: lead arrives -> fast reply + follow-up "
         "-> team closes; practical system, any tool")
     demo_beats: List[str] = []
@@ -1196,11 +1208,12 @@ def build_content_package(
         "(afiliado/vsl-chamalead) with chamalead.shop/us on "
         "screen; mid-roll ad block, fictional data", cta=True)
     add("erros_otimizacao",
-        " ".join(fill(s) for s in t["errors"]) + " " +
+        " ".join(fill(s) for s in t["errors"]) + " "
+        + counterpoint_line(idioma_alvo) + " " +
         _price_sentence(price_evidence, locale, price_fallback),
         "checklist card: consent, timing, opt-out and weekly "
         "review of replies")
-    add("veredito_cta", fill(t["verdict"]) + " " + fill(t["cta"]),
+    add("veredito_cta", fill(t["verdict"]) + " " + payoff_line(idioma_alvo) + " " + bridge_line(idioma_alvo) + " " + fill(t["cta"]),
         "verdict card with chamalead.shop/us on screen", cta=True)
     add("end_card_qr", _END_CARD_CTA[idioma_alvo],
         "end card: QR code to chamalead.shop/us large on "
@@ -1582,6 +1595,8 @@ def build_content_package(
             "url": CHAMALEAD_LANDING_URL},
         "demo_real_required": True, "publishes": False,
         "upload_enabled": False}
+    # V2 Documentary & Retention: hooks/atos/loops/gates.
+    package["documentary"] = build_documentary_package(package)
     errors = validate_content_package(package)
     if errors:
         raise ValueError("; ".join(errors))
@@ -1633,6 +1648,9 @@ def validate_content_package(package: Dict[str, Any]) -> List[str]:
         errors.append("Make/blueprint afiliado no pacote ChamaLead")
     if package.get("ferramenta_foco") != "ChamaLead":
         errors.append("ferramenta_foco deve ser ChamaLead")
+    doc = package.get("documentary")
+    if doc:
+        errors.extend(validate_documentary(doc, package))
     return errors
 
 
