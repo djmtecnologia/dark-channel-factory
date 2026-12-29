@@ -2579,7 +2579,9 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 scene_directions[i], duration_sec=dur, width=w, height=h, fps=30, is_image=is_image
             )
 
-        _scenes_txt = (job_data or {}).get("scenes") or []
+        _scenes_txt = ((job_data or {}).get("scenes")
+                       or ((job_data or {}).get("script_data")
+                           or {}).get("scenes") or [])
         _scene_txt = (_scenes_txt[i] if i < len(_scenes_txt)
                       and isinstance(_scenes_txt[i], dict) else {})
         _text_bearing = bool(
@@ -2613,7 +2615,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
                 # Ken Burns variado deterministico pelo camera_motion
                 # do mix anti-monotonia (zoom in/out, pan L/R);
                 # sem motion declarado, alterna pela posicao.
-                _scenes = (job_data or {}).get("scenes") or []
+                _scenes = _scenes_txt
                 _motion = ""
                 if i < len(_scenes) and isinstance(_scenes[i], dict):
                     _motion = str(_scenes[i].get("camera_motion")
@@ -2643,7 +2645,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             # Para VÍDEOS: Usamos escala e crop estáticos e robustos, evitando resoluções dinâmicas que congelam o FFmpeg/QSV no Windows.
             # Como os vídeos de B-roll já possuem movimento natural, a escala estática mantém o fluxo 100% fluido e compatível.
             visual_fx = f"scale=w={w}:h={h}:force_original_aspect_ratio=increase,crop={w}:{h},setsar=1,fps=30,trim=duration={dur}"
-            _scenes_demo = (job_data or {}).get("scenes") or []
+            _scenes_demo = _scenes_txt
             _motion_demo = ""
             if i < len(_scenes_demo) and isinstance(_scenes_demo[i], dict):
                 _motion_demo = str(_scenes_demo[i].get("camera_motion")
@@ -2710,7 +2712,7 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         _crops = (job_data or {}).get("_scene_demo_crop") or []
         _ratio = _crops[i] if i < len(_crops) else None
         _demo_crop = ""
-        _scenes_off = (job_data or {}).get("scenes") or []
+        _scenes_off = _scenes_txt
         _demo_kind = bool(i < len(_scenes_off)
                           and isinstance(_scenes_off[i], dict)
                           and _scenes_off[i].get("kind") == "demo")
@@ -3008,11 +3010,20 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
         best_enc = detect_best_encoder()
         _planned_total = sum(
             float(sc.get("duration_seconds") or 0)
-            for sc in ((job_data or {}).get("scenes") or [])
+            for sc in (((job_data or {}).get("scenes")
+                        or ((job_data or {}).get("script_data")
+                            or {}).get("scenes") or []))
             if isinstance(sc, dict))
         _qr_windows = qr_windows_scaled(
             (job_data or {}).get("affiliate_qr_windows"),
             _planned_total, total_audio_sec)
+        if _qr_windows and (job_data or {}).get(
+                "affiliate_qr_end_card") and total_audio_sec:
+            # End-card nunca branco: QR cobre ate o ultimo frame
+            # real (janela planejada curta deixava caixa branca).
+            _qr_windows = [[max(0.0, round(
+                float(total_audio_sec) - 8.0, 2)),
+                round(float(total_audio_sec), 2)]]
         _qr_label = (job_data or {}).get("affiliate_qr_label")
         _label_png = os.path.join(temp_dir, "affiliate_qr_label.png")
         _label_ok, _label_reason = (False, "sem QR/label")

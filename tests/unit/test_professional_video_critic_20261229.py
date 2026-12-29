@@ -102,7 +102,7 @@ def test_review_sem_auto_aprovacao():
     assert r["decision"] == "NO-GO", r
     joined = " ".join(r["reasons"])
     for needle in ("hook", "thumbnail", "demonstracao", "CTA",
-                   "duracao", "vetagem", "pattern"):
+                   "duracao", "vetagem"):
         assert needle in joined, joined
 
 

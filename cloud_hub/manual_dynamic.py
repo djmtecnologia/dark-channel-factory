@@ -430,8 +430,6 @@ MAKE_TUTORIAL_WAYS = [
 
 
 def correct_subtitle_text(text, known_text=None, product=None):
-    text = re.sub(r"(?i)\b(camelat|chamalegh|chamolid|chama\s?lead)\b", "ChamaLead", str(text or ""))
-    text = re.sub(r"(?i)camelat\.shop/us", "chamalead.shop/us", text)
     """Corrige legenda Whisper usando o roteiro conhecido.
 
     Causa raiz 26/12 23:30: roteiro correto ("Watch Make finish
@@ -446,9 +444,13 @@ def correct_subtitle_text(text, known_text=None, product=None):
                       str(known_text))
         prod = m.group(1) if m else ""
     # Marca: Whisper ouve Chamolid/Chamalead/chama lead (28/12).
-    out = re.sub(r"\b(?:chamolid|chamalid|chamalead|chama\s+lead|"
-                 r"shamalead|kamalead)\b", "ChamaLead", out,
-                 flags=re.I)
+    # URL primeiro: camelat.shop/us nao pode virar ChamaLead.shop
+    out = re.sub(r"(?i)\b(?:camelat|chamalegh|chamolid|chamalid|"
+                 r"shamalead|kamalead)\.shop/us\b",
+                 "chamalead.shop/us", out)
+    out = re.sub(r"\b(?:camelat|chamalegh|chamolid|chamalid|"
+                 r"chamalead|chama\s+lead|shamalead|kamalead)\b(?!\.shop)",
+                 "ChamaLead", out, flags=re.I)
     verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
              "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
     if prod:
@@ -773,10 +775,10 @@ def build_architect_script(package: Dict[str, Any], *,
     hook_text = " ".join(hook_parts + [lines["hook_q"]])
     scenes: List[Dict[str, Any]] = [{
         "index": 1, "section": "hook", "way_number": None,
-        "architect_beat": "hook", "visual_kind": "diagram",
+        "architect_beat": "hook", "visual_kind": "licensed",
         "narration": hook_text,
-        "screen": by_beat["hook"].get("screen") or
-        f"{tool} workflow finishing the job; result first",
+        "screen": "business owner looking at unanswered phone "
+        "messages notifications waiting customer",
         "on_screen_text": "THE COST OF SILENCE",
         "on_screen_disclosure": (
             "AI-assisted; affiliate link in description"
@@ -827,13 +829,17 @@ def build_architect_script(package: Dict[str, Any], *,
             "way_number": n,
             "architect_beat": "+".join(
                 str(s.get("beat")) for s in bucket),
-            # Valor primeiro (Derik 28/12): capitulos ensinam a
-            # dor/solucao pratica em diagrama/card conceitual;
-            # tela ChamaLead so no mid-roll curto + QR final.
-            "visual_kind": "diagram" if n % 2 == 0 else "card",
+            # Valor primeiro + PVC V2: capitulos alternam cena
+            # real licenciada contextual e diagrama/card; tela
+            # ChamaLead so mid-roll curto + QR final. Slide
+            # 86% reprovou editorial (29/12).
+            "visual_kind": "licensed" if n % 2 == 0 else "diagram",
             "narration": narration,
-            "screen": "; ".join(
-                str(s.get("screen") or "") for s in bucket),
+            "screen": ("small business owner answering customer "
+                       "phone messages laptop desk"
+                       if n % 2 == 0 else
+                       "; ".join(str(s.get("screen") or "")
+                                 for s in bucket)),
             "on_screen_text": f"STEP {n - 1}/6 - APPLY IT"})
         if n == 3:
             _mid = str((by_beat.get("midroll_chamalead") or {})
@@ -978,10 +984,10 @@ def validate_architect_script(script: Any, *,
         reasons.append("pilar architect ausente/invalido")
     for scene in scenes:
         if scene.get("visual_kind") not in ("demo", "diagram",
-                                            "card"):
+                                            "card", "licensed"):
             reasons.append(
                 f"{scene.get('section')}: visual_kind "
-                f"{scene.get('visual_kind')!r} (B-roll proibido)")
+                f"{scene.get('visual_kind')!r} invalido")
         screen = str(scene.get("screen") or "").lower()
         if any(term in screen for term in _GENERIC_BROLL_TERMS):
             reasons.append(
@@ -1013,8 +1019,9 @@ def architect_proof_report(script: Dict[str, Any],
                            ) -> Dict[str, Any]:
     """Gate da prova: formato novo visivel ou reprova.
 
-    Prova antiga (7 Ways/B-roll/demo so no fim) nunca passa:
-    exige pilar, demo cedo, zero licenciado/B-roll generico.
+    Prova antiga (7 Ways/demo so no fim) nunca passa: exige
+    pilar, demo cedo, cena real contextual (PVC V2) e zero
+    B-roll generico.
     """
     total = sum(float(s.get("duration_seconds") or 0)
                 for s in shots or [])
@@ -1040,9 +1047,8 @@ def architect_proof_report(script: Dict[str, Any],
         errors.append("prova fora do formato content_architect")
     if not arch.get("pilar"):
         errors.append("prova sem pilar content_architect")
-    if licensed:
-        errors.append(
-            f"prova com {len(licensed)} plano(s) licenciado/B-roll")
+    # PVC V2: licenciado contextual e exigido (slide 86%
+    # reprovou); generico segue barrado abaixo.
     # Review #79: gate pre-materializacao contava kind=demo sem
     # asset; pos-materializacao exige demo_real de verdade e
     # barra substituicao por cena gerada/licenciada.
@@ -2157,8 +2163,13 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
             duration = section_seconds / count
             sentences = _sentences(scene.get("narration"))
             for n in range(count):
-                kind = "graphic" if visual in ("diagram", "card") \
-                    else "demo"
+                # Diagrama ensina, cena real mostra: alterna
+                # dentro do capitulo (grafico 57% -> ~30%).
+                kind = ("graphic" if visual == "card"
+                        or (visual == "diagram" and n % 2 == 0)
+                        else "licensed" if visual in (
+                            "licensed", "diagram")
+                        else "demo")
                 shot = {
                     "index": len(shots) + 1,
                     "beat": section, "section": section,
@@ -2170,8 +2181,11 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                     "narration_excerpt": (
                         sentences[min(n, len(sentences) - 1)]
                         if sentences else "")[:200],
-                    "query": str(scene.get("screen") or
-                                 "tool screen demonstration"),
+                    "query": (str(scene.get("screen") or "")
+                              if kind != "licensed" or
+                              visual == "licensed" else
+                              "small business owner answering "
+                              "customer phone messages laptop"),
                     "on_screen_text": scene.get("on_screen_text"),
                     "on_screen_disclosure": (
                         scene.get("on_screen_disclosure")
@@ -2179,10 +2193,14 @@ def build_shot_list(script: Dict[str, Any]) -> List[Dict[str, Any]]:
                     # Texto nunca sob zoom (prova 28/12 22:21:
                     # card estourava laterais): grafico estatico,
                     # demo fit inteiro sem zoom/crop lateral.
-                    "motion": "demo_fit" if kind == "demo"
-                    else "static_text",
-                    "camera_motion": "demo_fit"
-                    if kind == "demo" else "static_text",
+                    "motion": ("demo_fit" if kind == "demo"
+                               else "ken_burns_zoom_in"
+                               if kind == "licensed"
+                               else "static_text"),
+                    "camera_motion": ("demo_fit" if kind == "demo"
+                                      else "ken_burns_zoom_in"
+                                      if kind == "licensed"
+                                      else "static_text"),
                     "kind": kind,
                     "graphic_style": (
                         _graphic_layout(section, n)
@@ -3369,7 +3387,12 @@ def render_graphic_card(text: str, subtitle: str = "",
     accent = (245, 197, 66)
     white, muted = (255, 255, 255), (210, 220, 240)
     main = (text or "APPLY IT").strip().upper()
-    detail = " ".join(str(subtitle or "").split())  # PVC: card so keywords, nunca frase narrada (duplicava legenda)
+    detail = " ".join(str(subtitle or "").split())
+    if len(detail.split()) > 6:
+        # PVC: card so palavras-chave; frase narrada duplicava
+        # a legenda amarela (prova 29/12).
+        from cloud_hub.professional_video_critic import card_keywords
+        detail = card_keywords(detail)
     # Frase do corpo sem repetir o titulo.
     if detail.upper().startswith(main[:24]):
         detail = detail[len(main):].strip(" .:-")
