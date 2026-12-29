@@ -214,6 +214,26 @@ def _money(value: Any) -> Optional[float]:
     return round(number, 6)
 
 
+# Queries de resgate licenciadas p/ dor de leads (prova 29/12:
+# queries antigas de assinatura/cartao nao casavam com o tema).
+LEAD_RESCUE_QUERIES = {
+    "hook": ["phone ringing unanswered small business",
+             "missed call customer waiting phone",
+             "business owner unanswered phone messages"],
+    "way_1": ["small business owner answering customer phone",
+              "owner replying customer message phone",
+              "customer message answered quickly phone"],
+    "way_2": ["business owner calling customer back phone",
+              "owner checking phone messages reminder",
+              "follow up customer phone call small business"],
+    "way_4": ["worker answering phone on the job",
+              "small business owner phone customer message",
+              "technician answering customer call work"]}
+LEAD_GENERIC_QUERIES = ["small business owner phone customer",
+                        "customer waiting message phone",
+                        "missed call phone ringing"]
+
+
 class ProductionConfig:
     """Config do piloto (envs OPP_PRODUCTION_*/OPP_SCRIPT_*; clampadas)."""
 
@@ -300,14 +320,14 @@ class ProductionConfig:
         # vetagem Ollama em folha de contato, tetos próprios.
         self.dynamic_search_max_calls = _clamp(
             _env_int("OPP_DYNAMIC_SEARCH_MAX_CALLS", 40), 0, 80, 40)
-        # P0.22: teto padrao cobre as 10 batidas do video longo
-        # (hook + 7 maneiras + checklist + CTA); teto 6 bloqueava
-        # o longo por desenho mesmo com vetagem funcionando.
+        # Prova 29/12: teto 12 esgotou em rodadas (hook/way_2/way_4)
+        # antes de cobrir os planos; 24 cobre rodadas de resgate
+        # sem baixar piso. Cache hit tambem consome folha.
         self.dynamic_vision_max_calls = _clamp(
             dynamic_vision_max_calls
             if dynamic_vision_max_calls is not None
-            else _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 12),
-            0, 30, 12)
+            else _env_int("OPP_DYNAMIC_VISION_MAX_CALLS", 24),
+            0, 60, 24)
         # Vetagem visual Ollama folha de contato: LIGADA por padrao
         # (P0.20, auditoria 2026-12-16) dentro de teto pequeno e
         # timeout honesto; llava em CPU pode levar minutos/batida
@@ -3725,16 +3745,8 @@ class OpportunityProduction:
         if len(_fallbacks(selected)) > _budget(selected) or missing:
             affected = sorted({
                 str(x.get("beat")) for x in _fallbacks(selected)})
-            extra_queries = {
-                "hook": ["credit card invoice laptop",
-                         "monthly subscription charges dashboard screen",
-                         "software subscription cost screen"],
-                "way_1": ["software dashboard screen work",
-                          "task planning software screen",
-                          "report spreadsheet laptop work"]}
-            generic_extra = ["software screen demonstration work",
-                             "automation workflow screen",
-                             "business report laptop desk"]
+            extra_queries = LEAD_RESCUE_QUERIES
+            generic_extra = LEAD_GENERIC_QUERIES
             _rescue_new = {}
             for beat in affected:
                 pool = candidates_by_beat.get(beat) or []
@@ -3883,16 +3895,8 @@ class OpportunityProduction:
                 if x.get("kind") == "licensed"
                 and (x.get("selected_asset") or {}).get(
                     "asset_type") == "image"})
-            extra_queries = {
-                "hook": ["credit card invoice laptop",
-                         "monthly bills calculator desk",
-                         "software subscription cost screen"],
-                "way_1": ["software dashboard screen work",
-                          "task planning software screen",
-                          "report spreadsheet laptop work"]}
-            generic_extra = ["software screen demonstration work",
-                             "automation workflow screen",
-                             "business report laptop desk"]
+            extra_queries = LEAD_RESCUE_QUERIES
+            generic_extra = LEAD_GENERIC_QUERIES
             _photo_new = {}
             for beat in photo_beats:
                 pool = candidates_by_beat.get(beat) or []

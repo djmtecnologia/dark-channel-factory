@@ -186,34 +186,31 @@ CHECKLIST = [
 # "custos" p/ todas as batidas. Intencao narrativa especifica de
 # cada maneira; a vetagem julga correspondencia com ISTO.
 BEAT_VISUAL_INTENT = {
-    "hook": ("person realizing monthly AI tool subscriptions cost "
-             "money without finished results; invoices, credit "
-             "card statement, calculator, worried review of bills"),
-    "way_1": ("defining one concrete job before buying tools: "
-              "writing the task, planning a weekly report, task "
-              "definition on screen or paper, finished-output "
-              "example"),
-    "way_2": ("smallest working stack: one assistant, organized "
-              "files and notes, minimal workspace, one tool used "
-              "well instead of many overlapping apps"),
-    "way_3": ("pricing real usage: credits, seat limits, renewal "
-              "price, billing page, calculator and budget review"),
-    "way_4": ("automating a process that already works by hand: "
-              "workflow builder, automation flowchart on screen, "
-              "manual steps becoming a pipeline with human review"),
-    "way_5": ("capping an experiment: calendar deadline, spending "
-              "cap, judgment date marked, planning the test period"),
-    "way_6": ("cost per finished result: spreadsheet dividing "
-              "subscriptions plus hours by finished outputs, "
-              "numbers analysis on laptop"),
-    "way_7": ("cancelling subscriptions that did not earn their "
-              "place: reviewing monthly invoice, closing unused "
-              "plans, tidy desk after cancelling"),
+    "hook": ("small business owner missing a customer: phone "
+             "ringing unanswered, unanswered messages piling up, "
+             "customer waiting for a reply that never comes"),
+    "way_1": ("lead arrives and gets a fast first reply: owner "
+              "answering customer phone message right away, "
+              "follow-up reminder, team closing the job"),
+    "way_2": ("follow-up that actually happens: owner checking "
+              "phone messages, calling customer back, reminder "
+              "so no lead is forgotten"),
+    "way_3": ("comparing manual replies versus a system: missed "
+              "calls and waiting customers on one side, answered "
+              "messages and booked jobs on the other"),
+    "way_4": ("owner answering customers while working: phone in "
+              "hand on the job, quick reply between tasks, "
+              "customer message answered in minutes"),
+    "way_5": ("reactivating quiet customers: owner messaging past "
+              "customers, phone conversation, customer returning"),
+    "way_6": ("measuring response time: owner reviewing answered "
+              "messages and booked jobs, numbers on laptop"),
+    "way_7": ("no lead left behind: tidy inbox, every customer "
+              "message answered, owner closing the day calm"),
     "checklist": ("applying a checklist today: marking checklist "
                   "items, whiteboard plan, organized next steps"),
-    "cta_affiliate": ("deciding which way to run first: writing "
-                      "the decision, comparing options on laptop, "
-                      "bringing cost per finished result"),
+    "cta_affiliate": ("deciding the first step: owner picking up "
+                      "the phone, answering the waiting customer"),
 }
 
 
