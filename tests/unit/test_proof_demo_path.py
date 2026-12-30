@@ -105,3 +105,74 @@ def test_proof_slice_forces_demo_kind_on_licensed_midroll():
     mid = [s for s in proof_shots
            if s.get("section") == "midroll_chamalead"]
     assert mid and all(s["kind"] == "demo" for s in mid)
+
+
+def test_materialize_all_proof_shots_not_only_preapproved():
+    # Regressao 30/12: materializacao incompleta 3/15. O break
+    # da busca da cena vizinha p/ overlay grafico estava no loop
+    # de planos: o 1o grafico (plano 4) encerrava a
+    # materializacao e so os 3 planos anteriores sobreviviam.
+    import hashlib
+    import os
+    _ps, shots, assets = _proof_shots_with_demo()
+    assert len(shots) == 15
+    assert shots[3]["kind"] == "graphic"
+    for asset in assets.values():
+        path = Path(asset["local_path"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"D" * 6000)
+        asset["sha256"] = hashlib.sha256(b"D" * 6000).hexdigest()
+    prod = Path(tempfile.mkdtemp()) / "production"
+    prod.mkdir(parents=True)
+    counter = [0]
+    licenses = {"pexels": "pexels_license",
+                "pixabay": "pixabay_content_license",
+                "coverr": "coverr_license"}
+
+    def transport(source, query, asset_type, _n):
+        out = []
+        for _i in range(30):
+            counter[0] += 1
+            k = counter[0]
+            out.append({
+                "source": source,
+                "source_asset_id": f"{source}-{k}",
+                "asset_type": asset_type,
+                "license": licenses[source],
+                "page_url": f"https://www.pexels.com/video/{k}/",
+                "download_url": (
+                    f"https://videos.pexels.com/video-files/{k}.mp4"
+                    if asset_type == "video" else
+                    f"https://images.pexels.com/photos/{k}.jpg"),
+                "width": 1920, "height": 1080,
+                "tags_text": ("small business owner answering "
+                              "customer phone messages laptop "
+                              "missed call waiting"),
+                "title": "small business owner phone customer"})
+        return out
+
+    os.environ["OPP_DYNAMIC_VISION_VETTING"] = "0"
+    os.environ["PEXELS_API_KEY"] = "test"
+    os.environ["PIXABAY_API_KEY"] = "test"
+    from cloud_hub.opportunity_production import (
+        OpportunityProduction, ProductionConfig)
+    producer = OpportunityProduction(
+        store=None, production_config=ProductionConfig(),
+        search_transport=transport,
+        download_transport=lambda url: (url.encode() * 200)[:4000])
+    producer._demo_assets = assets
+    # No PC o still vem do frame real do MP4 licenciado (ffmpeg);
+    # sem ele o break errado nao dispara e o teste nao regressa.
+    from PIL import Image
+    producer._thumbnail_still = lambda _path: Image.new(
+        "RGB", (1920, 1080),
+        (hash(str(_path)) % 200 + 20, 30, 40))
+    materialized = producer._materialize_dynamic_shots(
+        {"title_final": "Leads", "brief": {}}, shots, prod, "en-US")
+    assert len(materialized) == 15, [
+        (m["index"], m["kind"]) for m in materialized]
+    kinds = {m["kind"] for m in materialized}
+    assert {"licensed", "graphic", "demo"} <= kinds, kinds
+    assert materialized[3]["asset_origin"] == "local_graphic"
+    assert all(Path(m["local_asset_path"]).is_file()
+               for m in materialized)
