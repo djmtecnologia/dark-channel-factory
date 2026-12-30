@@ -2653,10 +2653,10 @@ def assemble_production(job_id, video_paths, audio_path, srt_path, topic, clip_d
             if _is_demo_scene:
                 # VSL inteiro sem crop lateral (menu/texto
                 # intactos): fit+letterbox; faixa inferior
-                # cortada remove legenda queimada do VSL p/
+                # cortada remove legenda queimada do VSL (comeca ~68% da altura; 0.74 ainda vazava, prova 30/12 43s) p/
                 # nao duplicar com a amarela (prova 28/12).
                 visual_fx = (
-                    "crop=iw:ih*0.74:0:0,"
+                    "crop=iw:ih*0.66:0:0,"
                     f"scale=w={w}:h={h}:"
                     "force_original_aspect_ratio=decrease,"
                     f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0x0d1120,"
