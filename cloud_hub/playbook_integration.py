@@ -470,7 +470,7 @@ def apply_demo_assets(shots, demo_report, production_dir):
     out = {}
     root = Path(production_dir)
     for shot in shots or []:
-        if not isinstance(shot, dict) or shot.get("kind") == "graphic":
+        if not isinstance(shot, dict):
             continue
         _is_midroll = (
             shot.get("section") == "midroll_chamalead"
@@ -497,6 +497,12 @@ def apply_demo_assets(shots, demo_report, production_dir):
             item = (workflow or list(satisfied.values()) or [None])[0]
         if not item or not item.get("path"):
             continue
+        if _is_midroll and shot.get("kind") == "graphic":
+            # Mid-roll classificado grafico/diagrama nao pode
+            # engolir a demo: plano vira demo de verdade.
+            shot["kind"] = "demo"
+            shot["visual_kind"] = "demo"
+            shot.pop("graphic_style", None)
         path = root / str(item["path"])
         suffix = path.suffix.lower()
         out[int(shot.get("index") or 0)] = {

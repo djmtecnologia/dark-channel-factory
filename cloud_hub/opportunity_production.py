@@ -4849,10 +4849,43 @@ class OpportunityProduction:
                        profile_key[:2].lower(), profile_key[:2].upper())
         now_iso = datetime.now(timezone.utc).isoformat()
         expected = production_dir / "thumb-gerada.jpg"
+        # Preserva o pedido que invalidou a arte antiga: regravar
+        # requested_at/invalidated_sha a cada run envenenava a
+        # thumb nova (hash dela virava o invalidado e mtime
+        # sempre anterior ao pedido novo; prova 30/12).
+        _prev_req = {}
+        _prev_path = production_dir / "thumb-request.json"
+        if _prev_path.is_file() and not _prev_path.is_symlink():
+            try:
+                _prev_req = json.loads(
+                    _prev_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                _prev_req = {}
+        if not isinstance(_prev_req, dict):
+            _prev_req = {}
+        _prev_invalid_sha = _prev_req.get("invalidated_sha256")
+        _cur_sha = (_sha256_file(expected)
+                    if expected.is_file()
+                    and not expected.is_symlink() else None)
+        _keep_prev = bool(
+            invalid_reason and _prev_req.get("invalid_reason")
+            and _prev_invalid_sha
+            and _prev_invalid_sha != _cur_sha)
+        # requested_at original sempre preservado em invalidacao
+        # repetida: re-salvar a arte nova atualiza o mtime p/
+        # depois dele e ela passa a ser aceita.
+        _requested_at = (
+            _prev_req.get("requested_at")
+            if invalid_reason
+            and _prev_req.get("invalid_reason")
+            and _prev_req.get("requested_at") else now_iso)
+        _invalidated_sha = (
+            _prev_invalid_sha if _keep_prev else
+            _cur_sha if invalid_reason else None)
         request = {
             "contract": "thumb-request/v1",
             "status": status,
-            "requested_at": now_iso,
+            "requested_at": _requested_at,
             "updated_at": now_iso,
             "video_job_id": str(video_job_id) if video_job_id else None,
             "opportunity_id": str(opp.get("id") or "") or None,
@@ -4872,10 +4905,7 @@ class OpportunityProduction:
             "dimensions": "1280x720",
             "generator": "pipa_gemini_or_chatgpt_web",
             "invalid_reason": invalid_reason,
-            "invalidated_sha256": (
-                _sha256_file(expected)
-                if invalid_reason and expected.is_file()
-                and not expected.is_symlink() else None),
+            "invalidated_sha256": _invalidated_sha,
             "note": "Pipa: gerar no Gemini/ChatGPT web do Derik "
                     "com o prompt, salvar como thumb-gerada.jpg "
                     "nesta pasta e rerodar a prova/producao; a "
@@ -4949,11 +4979,20 @@ class OpportunityProduction:
             return False
         if not isinstance(req, dict):
             return False
+        requested = req.get("requested_at") or req.get(
+            "updated_at")
+        if requested and req.get("invalid_reason"):
+            try:
+                _req_ts = datetime.fromisoformat(
+                    str(requested).replace("Z", "+00:00")
+                ).timestamp()
+                if path.stat().st_mtime >= _req_ts:
+                    return True
+            except ValueError:
+                pass
         invalid_sha = req.get("invalidated_sha256")
         if invalid_sha:
             return _sha256_file(path) != invalid_sha
-        requested = req.get("requested_at") or req.get(
-            "updated_at")
         if not requested or not req.get("invalid_reason"):
             return False
         try:
