@@ -131,22 +131,34 @@ FORMAT_LIMITS = {
                     "graphic_max_run_seconds": 20.0,
                     "demo_deadline_ratio": 0.35,
                     "min_real_ratio": 0.35,
-                    "interrupts_per_minute": 2.0},
+                    "interrupts_per_minute": 2.0,
+                    "hook_max_words": 15,
+                    "first30_graphic_max_ratio": 0.40,
+                    "max_shot_seconds": 15.0},
     "tutorial": {"graphic_max_ratio": 0.75,
                  "graphic_max_run_seconds": 45.0,
                  "demo_deadline_ratio": 0.25,
                  "min_real_ratio": 0.10,
-                 "interrupts_per_minute": 1.0},
+                 "interrupts_per_minute": 1.0,
+                 "hook_max_words": 15,
+                 "first30_graphic_max_ratio": 0.75,
+                 "max_shot_seconds": 20.0},
     "proof": {"graphic_max_ratio": 0.40,
               "graphic_max_run_seconds": 20.0,
               "demo_deadline_ratio": 0.66,
               "min_real_ratio": 0.30,
-              "interrupts_per_minute": 2.0},
+              "interrupts_per_minute": 2.0,
+              "hook_max_words": 15,
+              "first30_graphic_max_ratio": 0.40,
+              "max_shot_seconds": 15.0},
     "short": {"graphic_max_ratio": 0.50,
               "graphic_max_run_seconds": 12.0,
               "demo_deadline_ratio": 0.50,
               "min_real_ratio": 0.25,
-              "interrupts_per_minute": 3.0},
+              "interrupts_per_minute": 3.0,
+              "hook_max_words": 12,
+              "first30_graphic_max_ratio": 0.50,
+              "max_shot_seconds": 8.0},
 }
 DURATION_TOLERANCE = 0.15
 SYNC_TOLERANCE_SECONDS = 0.5
@@ -353,6 +365,7 @@ def detect_pattern_interrupts(shots):
                     "timestamp_seconds": round(cursor, 2),
                     "type": (f"{pkind}->{kind}" if kind != pkind
                              else "layout_change" if layout_change
+                             else "motion_change" if motion_change
                              else "framing_change"),
                     "evidence": (
                         f"shot {prev.get('index')}->{shot.get('index')}"
@@ -373,7 +386,8 @@ def evaluate_pvc(*, shots, title="", theme="",
                  rendered_audio_seconds=None,
                  video_path=None, probe_runner=None,
                  qr_status="", qr_present=None,
-                 black_frame_samples=0, sync_ok=None):
+                 black_frame_samples=0, sync_ok=None,
+                 subtitle_legible=None, chapters=None):
     """GO / CONDITIONAL GO / NO-GO. Critico nunca e compensado
     por nota alta em outro gate."""
     shots = [dict(s) for s in shots or [] if isinstance(s, dict)]
@@ -508,6 +522,19 @@ def evaluate_pvc(*, shots, title="", theme="",
             "abrir com notificacoes/cliente esperando/cena real",
             0))
 
+    if len(words) > lim.get("hook_max_words", 15):
+        issues.append(_issue(
+            "HOOK_TOO_LONG", "major", "editorial",
+            f"hook {len(words)} palavras "
+            f"(~{len(words) / 5:.1f} palavras/s em 5s)",
+            f"<= {lim.get('hook_max_words', 15)} palavras/5s",
+            "encurtar hook p/ problema+resultado em 5s", 0))
+    checks["hook"]["max_words"] = lim.get("hook_max_words", 15)
+    checks["hook"]["visual_evidence"] = {
+        "first_shot_kind": first.get("kind"),
+        "first_shot_graphic_style": first.get("graphic_style"),
+        "hook_visual": first.get("hook_visual")}
+
     align = thumbnail_alignment(title, theme, thumbnail_text,
                                 language_code)
     checks["thumbnail_alignment"] = align
@@ -566,6 +593,85 @@ def evaluate_pvc(*, shots, title="", theme="",
             f">= {lim['min_real_ratio']:.0%} p/ {fmt}",
             "buscar licenciado relevante ou pedir cena "
             "(missing_scene), nunca slide substituto"))
+
+    # Visual Intelligence: primeiros 30s, framing, ritmo,
+    # legenda/safe area e coerencia narracao-imagem (evidencia
+    # explicita; ausencia de flag nao vira aprovacao inventada,
+    # fica registrada em checks).
+    _c, _g30, _t30 = 0.0, 0.0, 0.0
+    for _s in shots:
+        _take = min(_dur(_s), max(0.0, 30.0 - _c))
+        if _take > 0:
+            _t30 += _take
+            if _is_graphic(_s):
+                _g30 += _take
+        _c += _dur(_s)
+    _first30 = _g30 / _t30 if _t30 else 0.0
+    checks["first30_graphic_ratio"] = round(_first30, 3)
+    if total >= 45 and _first30 > lim.get(
+            "first30_graphic_max_ratio", 0.40):
+        issues.append(_issue(
+            "FIRST30_GRAPHIC_EXCESS", "major", "visual",
+            f"graficos {_first30:.0%} nos primeiros 30s",
+            f"<= {lim.get('first30_graphic_max_ratio', 0.40):.0%}"
+            f" p/ {fmt}",
+            "abrir com cena real/demo, nao slides", 0))
+    _framings = [str(_s["framing"]) for _s in shots
+                 if _s.get("framing")]
+    checks["framing_variety"] = sorted(set(_framings))
+    if len(_framings) >= 8 and len(set(_framings)) < 2:
+        issues.append(_issue(
+            "FRAMING_DIVERSITY_LOW", "major", "visual",
+            f"enquadramento unico {_framings[0]!r} em "
+            f"{len(_framings)} planos",
+            ">=2 enquadramentos quando medidos",
+            "variar close/medio/detalhe/demo"))
+    _long_shots = [(_i, _dur(_s)) for _i, _s in enumerate(shots)
+                   if _dur(_s) > lim.get("max_shot_seconds", 15.0)]
+    checks["longest_shot_seconds"] = round(
+        max((_dur(_s) for _s in shots), default=0.0), 1)
+    if _long_shots:
+        issues.append(_issue(
+            "SHOT_TOO_LONG", "major", "editorial",
+            f"plano de {_long_shots[0][1]:.0f}s sem corte",
+            f"<= {lim.get('max_shot_seconds', 15.0):.0f}s p/ {fmt}",
+            "cortar p/ novo enquadramento/demo",
+            round(sum(_dur(_s) for _s in shots[:_long_shots[0][0]]), 2)))
+    _sub_bad = subtitle_legible is False or any(
+        _s.get("subtitle_legible") is False
+        or _s.get("subtitle_outside_safe_area") for _s in shots)
+    checks["subtitle_legible"] = (
+        False if _sub_bad else subtitle_legible)
+    if _sub_bad:
+        issues.append(_issue(
+            "SUBTITLE_ILLEGIBLE", "major", "visual",
+            "legenda ilegivel/fora da safe area (evidencia)",
+            "legenda legivel dentro da safe area 10%",
+            "reposicionar legenda acima do QR/card"))
+    _low_rel = [_s for _s in shots
+                if isinstance(_s.get("relevance_score"),
+                              (int, float))
+                and _s["relevance_score"] < 50]
+    checks["low_relevance_shots"] = len(_low_rel)
+    if _low_rel:
+        issues.append(_issue(
+            "NARRATION_IMAGE_INCOHERENT", "major", "visual",
+            f"{len(_low_rel)} plano(s) relevance_score <50",
+            "imagem coerente com a narracao (>=50)",
+            "trocar cena ou reescrever narracao do plano"))
+    _asset_ids = [(_s.get("selected_asset") or {}).get(
+        "source_asset_id") or _s.get("local_asset_path")
+        for _s in shots if not _is_demo(_s)]
+    _asset_ids = [_a for _a in _asset_ids if _a]
+    _repeated_asset = max((_asset_ids.count(_a)
+                           for _a in set(_asset_ids)), default=0)
+    checks["repeated_asset_max"] = _repeated_asset
+    if _repeated_asset > 2:
+        issues.append(_issue(
+            "ASSET_REPEATED", "major", "visual",
+            f"mesmo asset em {_repeated_asset} planos",
+            "<=2 usos do mesmo asset (demo isenta)",
+            "buscar cena licenciada distinta"))
 
     # Similaridade visual alem do SHA.
     pairs, cursor = [], 0.0
@@ -661,6 +767,27 @@ def evaluate_pvc(*, shots, title="", theme="",
             "safe area 10%, sem zoom sobre texto",
             "static_text/demo_fit no render"))
 
+    _promise_hay = f"{title} {cta_text} " + " ".join(
+        str(_s.get("narration_excerpt") or "") for _s in shots)
+    if re.search(r"(?i)guaranteed (income|money|results)|"
+                 r"renda garantida|lucro garantido|"
+                 r"get rich quick|fique rico rapido",
+                 _promise_hay):
+        issues.append(_issue(
+            "UNPROVEN_PROMISE", "critical", "editorial",
+            "promessa de renda/resultado garantido no texto",
+            "sem promessa sem comprovacao",
+            "remover promessa; valor ilustrativo rotulado"))
+    if chapters:
+        _ch = [str(c).strip().lower() for c in chapters if str(c).strip()]
+        checks["chapters"] = _ch
+        if len(_ch) != len(set(_ch)):
+            issues.append(_issue(
+                "CHAPTER_PROGRESSION_REPEATED", "major",
+                "editorial", f"capitulos repetidos: {_ch}",
+                "progressao narrativa sem capitulo duplicado",
+                "fundir capitulos repetidos"))
+
     cta = f"{cta_text} " + " ".join(
         str(s.get("narration_excerpt") or "") for s in shots)
     if LANDING_URL not in cta:
@@ -674,6 +801,8 @@ def evaluate_pvc(*, shots, title="", theme="",
     declared = pattern_interrupts
     if declared is None:
         declared = sum(1 for s in shots if s.get("pattern_interrupt"))
+    if isinstance(declared, (list, tuple)):
+        declared = len(declared)
     try:
         declared = int(declared or 0)
     except (TypeError, ValueError):
@@ -699,6 +828,12 @@ def evaluate_pvc(*, shots, title="", theme="",
             "vetagem ok (fail-closed)",
             "completar vetagem ou override auditavel"))
 
+    checks["retention_potential"] = {
+        "pattern_interrupts_counted": counted,
+        "graphic_ratio": round(ratio, 3),
+        "first_demo_at_seconds": checks.get(
+            "first_demo_at_seconds"),
+        "note": "indicador, nao compensa issue critica/major"}
     gates = {}
     for gate in ("technical", "visual", "editorial"):
         gate_issues = [i for i in issues if i["gate"] == gate]
@@ -722,7 +857,11 @@ def evaluate_pvc(*, shots, title="", theme="",
                "SCENE": "diversidade", "CARD": "card legenda",
                "TEXT": "safe area", "BLACK": "frames pretos",
                "AV": "sincronizacao", "SYNC": "sincronizacao",
-               "SHOT": "planos"}
+               "SHOT": "planos", "FIRST30": "primeiros 30s",
+               "FRAMING": "enquadramento",
+               "SUBTITLE": "legenda", "NARRATION": "coerencia",
+               "ASSET": "asset repetido",
+               "UNPROVEN": "promessa", "CHAPTER": "capitulos"}
     reasons = []
     for i in issues:
         label = next((v for k, v in _labels.items()
