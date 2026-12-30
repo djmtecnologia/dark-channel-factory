@@ -2174,8 +2174,8 @@ def generate_qr_label_png(label, output_path):
         y=4
         for text,font in fitted:
             bbox=draw.textbbox((0,0),text,font=font); tw=bbox[2]-bbox[0]; th=bbox[3]-bbox[1]
-            x=QR_LABEL_WIDTH-12-tw
-            draw.rounded_rectangle([x-10,y-2,QR_LABEL_WIDTH-2,y+th+8],radius=6,fill=(0,0,0,190))
+            x=12
+            draw.rounded_rectangle([x-10,y-2,x+tw+10,y+th+8],radius=6,fill=(0,0,0,190))
             draw.text((x,y-bbox[1]),text,font=font,fill=(255,255,255,255))
             y+=th+14
         parent=os.path.dirname(os.path.abspath(output_path)); os.makedirs(parent,exist_ok=True)
@@ -2215,18 +2215,11 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
             int.from_bytes(_head[16:20], "big") < 64 or \
             int.from_bytes(_head[20:24], "big") < 64:
         return None
-    if end_card:
-        # End-card dedicado (prova 28/12 22:21): QR grande
-        # centrado sobre fundo limpo, nao selo no canto de
-        # card comum. Caixa branca do card: x700-1220 y260-780
-        # em 1920x1080 -> QR 460 centrado nela.
-        size = int(min(460, height * 0.43, width * 0.24))
-        x = (width - size) // 2
-        y = int(height * 520 / 1080) - size // 2
-    else:
-        size = QR_OVERLAY_SIZE if height >= 1080 else 160
-        x = width - size - QR_OVERLAY_MARGIN
-        y = int(height * 800 / 1080) - size - 12
+    # Derik 30/12: QR sempre canto inferior esquerdo, acima da
+    # legenda (termina y=800/1080), nunca centro sobre pessoa.
+    size = (300 if end_card else QR_OVERLAY_SIZE) if height >= 1080 else 160
+    x = QR_OVERLAY_MARGIN
+    y = int(height * 800 / 1080) - size - 12
     enable = ""
     if windows is not None and not windows:
         return None
@@ -2253,8 +2246,8 @@ def qr_overlay_filter(qr_path, width=1920, height=1080, windows=None,
         except (TypeError,ValueError):
             _idx=-1
         if _idx>=2:
-            _lx=max(0,width-24-QR_LABEL_WIDTH)
-            _ly=max(0,y-QR_LABEL_HEIGHT-8)
+            _lx=min(width-QR_LABEL_WIDTH-24, x+size+36)
+            _ly=max(0,y+size-QR_LABEL_HEIGHT)
             _label_fx=(f"[{_idx}:v]format=rgba,scale={QR_LABEL_WIDTH}:"
                        f"{QR_LABEL_HEIGHT}[qrlab];[vqr][qrlab]"
                        f"overlay={_lx}:{_ly}{enable}[vlab];[vlab]")

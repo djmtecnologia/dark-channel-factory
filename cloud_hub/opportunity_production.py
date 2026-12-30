@@ -6301,8 +6301,7 @@ class OpportunityProduction:
             "affiliate_qr_end_card": bool(
                 _qr_windows and qr.get("target") == "landing"),
             "affiliate_qr_label": (
-                (None if qr.get("target") == "landing"
-                 else affiliate_qr_label(language_code))
+                affiliate_qr_label(language_code)
                 if _qr_windows else None),
             "thumbnail_path": thumbnail.get("selected_path")
             or thumbnail.get("provisional_path"),
