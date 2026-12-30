@@ -2093,6 +2093,8 @@ def qr_windows_scaled(windows, planned_total, actual_total):
 
 QR_LABEL_WIDTH = 760
 QR_LABEL_HEIGHT = 92
+CHAMALEAD_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "chamalead-logo.png")
+CHAMALEAD_LOGO_B64_PATH = CHAMALEAD_LOGO_PATH + ".b64"
 
 def ffmpeg_error_tail(stderr, limit=2000):
     """Tail real do FFmpeg sem banner/build que escondia o erro.
@@ -2159,6 +2161,24 @@ def generate_qr_label_png(label, output_path):
                         except Exception: pass
             try: return ImageFont.load_default(size=size)
             except TypeError: return ImageFont.load_default()
+        # Logo ChamaLead (Derik 30/12) a esquerda do texto do CTA;
+        # asset com alpha, trim pelo bbox; sem asset, so texto.
+        _logo=None; _logo_w=0
+        try:
+            if os.path.isfile(CHAMALEAD_LOGO_PATH):
+                _logo=Image.open(CHAMALEAD_LOGO_PATH).convert("RGBA")
+            elif os.path.isfile(CHAMALEAD_LOGO_B64_PATH):
+                import base64 as _b64, io as _io
+                _raw=_b64.b64decode(open(CHAMALEAD_LOGO_B64_PATH).read())
+                _logo=Image.open(_io.BytesIO(_raw)).convert("RGBA")
+            if _logo is not None:
+                _bbox=_logo.getbbox()
+                if _bbox: _logo=_logo.crop(_bbox)
+                _lh=QR_LABEL_HEIGHT-8
+                _logo=_logo.resize((max(1,int(_logo.width*_lh/_logo.height)),_lh))
+                _logo_w=_logo.width+14
+        except Exception:
+            _logo=None; _logo_w=0
         rows=[]
         if lab: rows.append((lab,_font(30,True)))
         if dis: rows.append((dis,_font(24,False)))
@@ -2168,16 +2188,18 @@ def generate_qr_label_png(label, output_path):
             size=30 if font is rows[0][1] and lab else 24
             while size>14:
                 bbox=draw.textbbox((0,0),text,font=font)
-                if bbox[2]-bbox[0]<=QR_LABEL_WIDTH-24: break
+                if bbox[2]-bbox[0]<=QR_LABEL_WIDTH-24-_logo_w: break
                 size-=2; font=_font(size,text==lab)
             fitted.append((text,font))
         y=4
         for text,font in fitted:
             bbox=draw.textbbox((0,0),text,font=font); tw=bbox[2]-bbox[0]; th=bbox[3]-bbox[1]
-            x=12
+            x=12+_logo_w
             draw.rounded_rectangle([x-10,y-2,x+tw+10,y+th+8],radius=6,fill=(0,0,0,190))
             draw.text((x,y-bbox[1]),text,font=font,fill=(255,255,255,255))
             y+=th+14
+        if _logo is not None:
+            img.alpha_composite(_logo,(4,(QR_LABEL_HEIGHT-_logo.height)//2))
         parent=os.path.dirname(os.path.abspath(output_path)); os.makedirs(parent,exist_ok=True)
         tmp=output_path+".part.png"; img.save(tmp,"PNG"); os.replace(tmp,output_path)
         return True,"generated_png"
