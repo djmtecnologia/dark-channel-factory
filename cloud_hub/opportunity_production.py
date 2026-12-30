@@ -4399,6 +4399,14 @@ class OpportunityProduction:
                         "detail": _detail} for _b in _beats]
             vetting["problem_beats"] = _pb
             vetting["long_production_auto_approval_blocked"] = True
+        if len(materialized) != len(shots):
+            # Nunca encolher silenciosamente (prova 30/12:
+            # 15 planos -> 3 licensed, demo sumiu).
+            raise OpportunityBlocked(
+                f"materializacao incompleta: {len(materialized)}"
+                f"/{len(shots)} planos; recusado sem render",
+                diagnostic={"materialized_shots": len(materialized),
+                            "planned_shots": len(shots)})
         gate = rhythm_gate(materialized)
         self._dynamic_info = {
             "format": MANUAL_FORMAT, "shots": len(materialized),
