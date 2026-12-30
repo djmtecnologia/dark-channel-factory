@@ -4044,6 +4044,7 @@ class OpportunityProduction:
                 _overlay_base = None
                 for _prev in reversed(materialized):
                     if _prev.get("kind") in ("licensed",) and \
+                            not _prev.get("hook_overlay_burned") and \
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
@@ -4891,6 +4892,14 @@ class OpportunityProduction:
         _invalidated_sha = (
             _prev_invalid_sha if _keep_prev else
             _cur_sha if invalid_reason else None)
+        # Arte aceita (fulfilled): grava o sha p/ runs seguintes
+        # nao invalidarem de novo (sem invalid_reason o is_new
+        # voltava False e o fallback STOP WASTING exportava).
+        _fulfilled_sha = (
+            _cur_sha if status == "fulfilled_pipa_gemini_web"
+            else _prev_req.get("fulfilled_sha256")
+            if _prev_req.get("status")
+            == "fulfilled_pipa_gemini_web" else None)
         request = {
             "contract": "thumb-request/v1",
             "status": status,
@@ -4915,6 +4924,7 @@ class OpportunityProduction:
             "generator": "pipa_gemini_or_chatgpt_web",
             "invalid_reason": invalid_reason,
             "invalidated_sha256": _invalidated_sha,
+            "fulfilled_sha256": _fulfilled_sha,
             "note": "Pipa: gerar no Gemini/ChatGPT web do Derik "
                     "com o prompt, salvar como thumb-gerada.jpg "
                     "nesta pasta e rerodar a prova/producao; a "
@@ -4988,6 +4998,9 @@ class OpportunityProduction:
             return False
         if not isinstance(req, dict):
             return False
+        if req.get("fulfilled_sha256") and \
+                _sha256_file(path) == req["fulfilled_sha256"]:
+            return True
         requested = req.get("requested_at") or req.get(
             "updated_at")
         if requested and req.get("invalid_reason"):
