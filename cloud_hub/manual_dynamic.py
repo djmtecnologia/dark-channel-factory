@@ -1066,6 +1066,14 @@ def architect_proof_report(script: Dict[str, Any],
             errors.append(
                 f"prova com {len(missing_asset)} plano(s) demo "
                 "sem asset demo_real materializado (missing_demo)")
+        if not any((s.get("selected_asset") or {}).get("source")
+                   == "demo_real" for s in shots or []):
+            # Gate nao pode passar vacuamente quando o mid-roll
+            # perdeu kind=demo no caminho (prova 30/12: PVC
+            # DEMO_MISSING depois do architect ok).
+            errors.append(
+                "prova sem nenhum asset demo_real materializado "
+                "(missing_demo)")
     if generic:
         errors.append("prova com B-roll generico "
                       "(calculadora/papel/aluguel/codigo/...)")
@@ -2822,9 +2830,12 @@ def contact_sheet_vetting(
     # Review #62: batida necessaria sem pool nao some da
     # vetagem (status ok inventado); entra e vira NOT_VETTED/
     # partial salvo cobertura Pipa pre-aprovada.
+    # Cache pode trazer batidas antigas sem plano nesta prova;
+    # veta-las consumia teto e marcava partial sem necessidade.
     beats_with_candidates = sorted(
-        {str(b) for b, c in candidates_by_beat.items() if c}
-        | {str(b) for b in (needed_by_beat or {})})
+        {str(b) for b in (needed_by_beat or {})}
+        if needed_by_beat else
+        {str(b) for b, c in candidates_by_beat.items() if c})
     _pre_counts = {}
     for _b in beats_with_candidates:
         try:
@@ -2920,7 +2931,8 @@ def contact_sheet_vetting(
     vetted_beats = len(_vetted_ok_beats)
     _queue = [(str(b), list(c)) for b, c in
               candidates_by_beat.items()
-              if c and str(b) not in _pre_covered]
+              if c and str(b) in beats_with_candidates
+              and str(b) not in _pre_covered]
     while _queue and calls < max_calls:
         beat, _all_candidates = _queue.pop(0)
         if beat in _done_beats:
