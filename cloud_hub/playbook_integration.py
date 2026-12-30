@@ -497,7 +497,7 @@ def apply_demo_assets(shots, demo_report, production_dir):
             item = (workflow or list(satisfied.values()) or [None])[0]
         if not item or not item.get("path"):
             continue
-        if _is_midroll and shot.get("kind") == "graphic":
+        if _is_midroll and shot.get("kind") in ("graphic", "licensed"):
             # Mid-roll classificado grafico/diagrama nao pode
             # engolir a demo: plano vira demo de verdade.
             shot["kind"] = "demo"

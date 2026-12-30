@@ -75,3 +75,33 @@ def test_graphic_midroll_still_gets_demo():
     mid = [s for s in shots
            if s.get("section") == "midroll_chamalead"]
     assert mid and all(s["kind"] == "demo" for s in mid)
+
+
+def test_proof_slice_pulls_demo_when_midroll_scene_missing():
+    # Regressao 30/12: demo ok no longo (scene39), prova
+    # materializou so 3 licensed/10,2s demo_ratio 0.
+    proof_script, shots, _a = _proof_shots_with_demo()
+    script = {**proof_script, "scenes": [
+        s for s in proof_script["scenes"]
+        if s.get("section") != "midroll_chamalead"]}
+    # roteiro completo sem midroll, planos completos com demo
+    full_demo = [s for s in shots if s.get("kind") == "demo"]
+    assert full_demo
+    _ps, proof_shots = proof_slice(
+        script, shots, 60, include_demo=True)
+    demo = [s for s in proof_shots if s.get("kind") == "demo"]
+    assert demo, [(s["section"], s["kind"]) for s in proof_shots]
+    assert _ps["proof_demo_included"]
+
+
+def test_proof_slice_forces_demo_kind_on_licensed_midroll():
+    proof_script, shots, _a = _proof_shots_with_demo()
+    script = {**proof_script, "scenes": [
+        {**s, "visual_kind": "licensed"}
+        if s.get("section") == "midroll_chamalead" else s
+        for s in proof_script["scenes"]]}
+    _ps, proof_shots = proof_slice(
+        script, shots, 60, include_demo=True)
+    mid = [s for s in proof_shots
+           if s.get("section") == "midroll_chamalead"]
+    assert mid and all(s["kind"] == "demo" for s in mid)

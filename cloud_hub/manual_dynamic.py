@@ -3720,7 +3720,34 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                 scenes.append(part); value_budget -= used
                 remaining -= used
         mid = by_section.get("midroll_chamalead")
+        if include_demo and not mid:
+            # Demo validada no longo (ex. scene39) mas cena
+            # mid-roll ausente no roteiro da prova: puxa o
+            # trecho demo dos planos completos em vez de
+            # materializar prova so com licenciado (30/12:
+            # 3 licensed/10,2s, demo_ratio 0).
+            _full_demo = next(
+                (s for s in shots or []
+                 if s.get("kind") == "demo"
+                 or s.get("section") == "midroll_chamalead"
+                 or s.get("beat") == "midroll_chamalead"), None)
+            if _full_demo is not None:
+                mid = {
+                    "section": "midroll_chamalead",
+                    "architect_beat": "midroll_chamalead",
+                    "visual_kind": "demo",
+                    "narration": str(
+                        _full_demo.get("narration_excerpt")
+                        or "Here is ChamaLead in action. "
+                           "See chamalead.shop/us."),
+                    "screen": _full_demo.get("query"),
+                    "on_screen_text": "CHAMALEAD.SHOP/US"}
         if mid:
+            if include_demo:
+                # Mid-roll com demo validada e plano demo,
+                # nunca licenciado/grafico (classificacao
+                # herdada nao pode engolir a demo).
+                mid = {**mid, "visual_kind": "demo"}
             # Mid-roll visivel na prova: 8-10s (25-32 palavras),
             # frases completas e gramaticais. _take parava na
             # 1a frase (~3s) porque a 2a estourava o orcamento.
@@ -3767,6 +3794,30 @@ def proof_slice(script: Dict[str, Any], shots: List[Dict[str, Any]],
                             sc.get("visual_kind") == "demo"
                             for sc in scenes)}
         proof_shots = build_shot_list(proof_script)
+        if include_demo and not any(
+                s.get("kind") == "demo" for s in proof_shots):
+            # Ultima garantia: injeta o plano demo do longo
+            # no meio da prova (antes do CTA) com duracao
+            # propria; gate pos-materializacao segue exigindo
+            # asset demo_real de verdade.
+            _full_demo = next(
+                (s for s in shots or []
+                 if s.get("kind") == "demo"
+                 or s.get("section") == "midroll_chamalead"
+                 or s.get("beat") == "midroll_chamalead"), None)
+            if _full_demo is not None:
+                _demo_shot = {
+                    **_full_demo, "kind": "demo",
+                    "visual_kind": "demo", "demo_first": True,
+                    "section": "midroll_chamalead",
+                    "beat": "midroll_chamalead",
+                    "architect_beat": "midroll_chamalead",
+                    "duration_seconds": 8.0,
+                    "motion": "demo_fit",
+                    "camera_motion": "demo_fit"}
+                _pos = max(1, len(proof_shots) - 1)
+                proof_shots.insert(_pos, _demo_shot)
+                proof_script["proof_demo_included"] = True
         for i, shot in enumerate(proof_shots, 1):
             shot["index"] = i
         proof_script["architect_proof"] = architect_proof_report(
