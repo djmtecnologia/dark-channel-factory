@@ -4889,17 +4889,21 @@ class OpportunityProduction:
             if invalid_reason
             and _prev_req.get("invalid_reason")
             and _prev_req.get("requested_at") else now_iso)
+        _prev_fulfilled = (
+            _prev_req.get("status")
+            == "fulfilled_pipa_gemini_web"
+            or (_prev_req.get("fulfilled_sha256")
+                and _prev_req.get("fulfilled_sha256")
+                == _cur_sha))
         _invalidated_sha = (
-            _prev_invalid_sha if _keep_prev else
-            _cur_sha if invalid_reason else None)
+            _prev_invalid_sha if _keep_prev or _prev_fulfilled
+            else _cur_sha if invalid_reason else None)
         # Arte aceita (fulfilled): grava o sha p/ runs seguintes
         # nao invalidarem de novo (sem invalid_reason o is_new
         # voltava False e o fallback STOP WASTING exportava).
         _fulfilled_sha = (
             _cur_sha if status == "fulfilled_pipa_gemini_web"
-            else _prev_req.get("fulfilled_sha256")
-            if _prev_req.get("status")
-            == "fulfilled_pipa_gemini_web" else None)
+            else _prev_req.get("fulfilled_sha256"))
         request = {
             "contract": "thumb-request/v1",
             "status": status,
@@ -4998,6 +5002,8 @@ class OpportunityProduction:
             return False
         if not isinstance(req, dict):
             return False
+        if req.get("status") == "fulfilled_pipa_gemini_web":
+            return True
         if req.get("fulfilled_sha256") and \
                 _sha256_file(path) == req["fulfilled_sha256"]:
             return True
@@ -5121,8 +5127,16 @@ class OpportunityProduction:
             _al = thumbnail_alignment(
                 title, str(brief.get("theme") or ""), _req_text,
                 language_code)
-            if not _al["aligned"] and not \
-                    self._pipa_thumb_is_new(production_dir):
+            _variante = production_dir / "thumbnail" / \
+                "variante_pipa.jpg"
+            _previously_accepted = bool(
+                _variante.is_file()
+                and not _variante.is_symlink()
+                and _sha256_file(_variante)
+                == _sha256_bytes(pipa[0]))
+            if not _al["aligned"] and not _previously_accepted \
+                    and not self._pipa_thumb_is_new(
+                        production_dir):
                 # thumb-gerada.jpg existente e de tema antigo:
                 # nao reusar silencioso; pedir arte alinhada.
                 # Arquivo novo (mtime apos o request anterior ou
