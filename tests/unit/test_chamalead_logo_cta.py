@@ -5,7 +5,9 @@ from PIL import Image
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
 
 def test_logo_asset_transparente_e_aparada():
-    im = Image.open(os.path.join(ROOT, "assets", "chamalead-logo.png"))
+    import base64, io
+    raw = base64.b64decode(open(os.path.join(ROOT, "assets", "chamalead-logo.png.b64")).read())
+    im = Image.open(io.BytesIO(raw))
     assert im.mode == "RGBA"
     assert im.getchannel("A").getextrema()[0] == 0
     assert im.getbbox() == (0, 0, im.width, im.height)

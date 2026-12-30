@@ -2094,6 +2094,7 @@ def qr_windows_scaled(windows, planned_total, actual_total):
 QR_LABEL_WIDTH = 760
 QR_LABEL_HEIGHT = 92
 CHAMALEAD_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "chamalead-logo.png")
+CHAMALEAD_LOGO_B64_PATH = CHAMALEAD_LOGO_PATH + ".b64"
 
 def ffmpeg_error_tail(stderr, limit=2000):
     """Tail real do FFmpeg sem banner/build que escondia o erro.
@@ -2166,6 +2167,11 @@ def generate_qr_label_png(label, output_path):
         try:
             if os.path.isfile(CHAMALEAD_LOGO_PATH):
                 _logo=Image.open(CHAMALEAD_LOGO_PATH).convert("RGBA")
+            elif os.path.isfile(CHAMALEAD_LOGO_B64_PATH):
+                import base64 as _b64, io as _io
+                _raw=_b64.b64decode(open(CHAMALEAD_LOGO_B64_PATH).read())
+                _logo=Image.open(_io.BytesIO(_raw)).convert("RGBA")
+            if _logo is not None:
                 _bbox=_logo.getbbox()
                 if _bbox: _logo=_logo.crop(_bbox)
                 _lh=QR_LABEL_HEIGHT-8
