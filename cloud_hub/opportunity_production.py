@@ -4047,11 +4047,12 @@ class OpportunityProduction:
                             _prev.get("local_asset_path"):
                         _overlay_base = self._thumbnail_still(
                             str(_prev["local_asset_path"]))
-                        # End-card sempre cartao cheio dedicado: overlay
-                # sobre cena licenciada poria o QR grande sobre
-                # cena comum (review #86).
-                if _overlay_base is not None and \
-                        shot.get("graphic_style") != "end_card":
+                        if _overlay_base is not None:
+                            # Achou a cena vizinha: para de
+                            # procurar. Este break e do loop
+                            # _prev — fora dele encerrava a
+                            # materializacao inteira no 1o
+                            # grafico (prova 30/12: 3/15).
                             break
                 _excerpt = str(shot.get("narration_excerpt")
                                or "").strip()
