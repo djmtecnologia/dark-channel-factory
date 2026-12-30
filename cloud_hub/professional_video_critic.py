@@ -286,8 +286,18 @@ def _is_graphic(shot):
 
 
 def _is_demo(shot):
-    return (shot.get("selected_asset") or {}).get("source") \
-        == "demo_real"
+    # Proveniencia demo_real pode chegar em selected_asset,
+    # demo_asset, asset_origin ou provenance conforme a etapa
+    # (materializacao/scene-request); kind=demo sozinho, sem
+    # proveniencia, continua nao contando (fail-closed).
+    if (shot.get("selected_asset") or {}).get("source") \
+            == "demo_real":
+        return True
+    if (shot.get("demo_asset") or {}).get("source") \
+            == "demo_real":
+        return True
+    return shot.get("asset_origin") == "demo_real" or \
+        shot.get("provenance") == "demo_real"
 
 
 _REAL_SOURCES = ("pexels", "pixabay", "coverr", "pipa_scene",

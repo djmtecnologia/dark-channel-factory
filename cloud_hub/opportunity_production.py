@@ -4244,6 +4244,10 @@ class OpportunityProduction:
         self._scene_requests = _scene_req
         _pipa_shas = {}
         for m in materialized:
+            if m.get("kind") == "demo" or (
+                    m.get("selected_asset") or {}).get(
+                    "source") == "demo_real":
+                continue
             _found = _scene_req["fulfilled"].get(
                 int(m.get("index") or 0))
             if not _found:
@@ -4303,6 +4307,10 @@ class OpportunityProduction:
         # vence still); nunca substitui video por foto.
         _static_used = 0
         for m in materialized:
+            if m.get("kind") == "demo" or (
+                    m.get("selected_asset") or {}).get(
+                    "source") == "demo_real":
+                continue
             _fb = (_scene_req.get("static_fallback") or {}).get(
                 int(m.get("index") or 0))
             if not _fb:
@@ -4864,6 +4872,10 @@ class OpportunityProduction:
             "dimensions": "1280x720",
             "generator": "pipa_gemini_or_chatgpt_web",
             "invalid_reason": invalid_reason,
+            "invalidated_sha256": (
+                _sha256_file(expected)
+                if invalid_reason and expected.is_file()
+                and not expected.is_symlink() else None),
             "note": "Pipa: gerar no Gemini/ChatGPT web do Derik "
                     "com o prompt, salvar como thumb-gerada.jpg "
                     "nesta pasta e rerodar a prova/producao; a "
@@ -4921,6 +4933,36 @@ class OpportunityProduction:
             return None, ("thumb-gerada.jpg reprovada na "
                           "legibilidade 320x180/168x94")
         return (normalized, legibility), None
+
+    def _pipa_thumb_is_new(self, production_dir):
+        """True se thumb-gerada.jpg e posterior ao request que
+        invalidou a arte antiga (ou hash difere do invalidado)."""
+        path = production_dir / "thumb-gerada.jpg"
+        req_path = production_dir / "thumb-request.json"
+        if not path.is_file() or path.is_symlink() or \
+                not req_path.is_file() or req_path.is_symlink():
+            return False
+        try:
+            req = json.loads(req_path.read_text(
+                encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(req, dict):
+            return False
+        invalid_sha = req.get("invalidated_sha256")
+        if invalid_sha:
+            return _sha256_file(path) != invalid_sha
+        requested = req.get("requested_at") or req.get(
+            "updated_at")
+        if not requested or not req.get("invalid_reason"):
+            return False
+        try:
+            req_ts = datetime.fromisoformat(
+                str(requested).replace("Z", "+00:00")
+            ).timestamp()
+        except ValueError:
+            return False
+        return path.stat().st_mtime >= req_ts
 
     def _thumbnail(self, opp: Dict[str, Any], brief: Dict[str, Any],
                    title: str, materialized: List[Dict[str, Any]],
@@ -5018,9 +5060,13 @@ class OpportunityProduction:
             _al = thumbnail_alignment(
                 title, str(brief.get("theme") or ""), _req_text,
                 language_code)
-            if not _al["aligned"]:
+            if not _al["aligned"] and not \
+                    self._pipa_thumb_is_new(production_dir):
                 # thumb-gerada.jpg existente e de tema antigo:
                 # nao reusar silencioso; pedir arte alinhada.
+                # Arquivo novo (mtime apos o request anterior ou
+                # hash diferente do invalidado) e a arte pedida:
+                # aceitar, senao nenhuma thumb nova passaria.
                 pipa = None
                 pipa_invalid = (
                     "thumbnail antiga invalidada pelo PVC: "
