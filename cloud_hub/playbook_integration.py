@@ -472,13 +472,23 @@ def apply_demo_assets(shots, demo_report, production_dir):
     for shot in shots or []:
         if not isinstance(shot, dict) or shot.get("kind") == "graphic":
             continue
-        if not (shot.get("section") == "way_4"
-                or shot.get("way_number") == 4
+        _is_midroll = (
+            shot.get("section") == "midroll_chamalead"
+            or shot.get("beat") == "midroll_chamalead"
+            or shot.get("architect_beat") == "midroll_chamalead"
+            or shot.get("visual_kind") == "demo")
+        if not (_is_midroll
                 or shot.get("demo_first")
                 or shot.get("kind") == "demo"):
+            # way_4 licenciado/diagrama nao recebe demo por
+            # coincidencia de indice da prova (indices da prova
+            # sao reatribuidos; demo real e so o mid-roll).
             continue
-        item = satisfied.get(f"way_4_demo_{shot.get('index')}")
-        if not item and (shot.get("demo_first")
+        item = (satisfied.get(
+                    f"midroll_chamalead_demo_{shot.get('index')}")
+                or satisfied.get(
+                    f"way_4_demo_{shot.get('index')}"))
+        if not item and (_is_midroll or shot.get("demo_first")
                          or shot.get("kind") == "demo"):
             # Demo-first: reusa o workflow validado (video vence
             # imagem) com segmento/zoom proprios por plano.
