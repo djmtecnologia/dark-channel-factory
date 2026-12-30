@@ -440,14 +440,28 @@ def correct_subtitle_text(text, known_text=None, product=None):
         m = re.search(r"\bWatch\s+([A-Z][\w&.-]*)\s+finish\s+one\b",
                       str(known_text))
         prod = m.group(1) if m else ""
-    # Marca: Whisper ouve Chamolid/Chamalead/chama lead (28/12).
-    # URL primeiro: camelat.shop/us nao pode virar ChamaLead.shop
-    out = re.sub(r"(?i)\b(?:camelat|chamalegh|chamolid|chamalid|"
-                 r"shamalead|kamalead|chamalead)\.shop(?:/us|\.?\s*slash\s*us|slashus)\b",
+    # Marca: Whisper ouve Chamolid/Chamalee/chama lead (28-30/12).
+    # Variantes foneticas EN/ES/FR/DE da marca falada.
+    brand = (r"(?:camelat|chamalegh|chamolid|chamalid|chamalee|"
+             r"chamali|chamal[ií]|shamalead|schamalead|tchamalead|"
+             r"xamalead|kamalead|chamalead|chama\s+lead|"
+             r"shama\s+lead|kama\s+lead)")
+    # URL primeiro: camelat.shop/us nao pode virar ChamaLead.shop.
+    # Forma falada: dot/punto/point/Punkt shop slash/barra us.
+    out = re.sub(r"(?i)\b" + brand +
+                 r"(?:\.|\s+(?:dot|punto|point|punkt)\s+)shop"
+                 r"(?:/us|\.?\s*(?:slash|barra)\s*us|slashus|barraus)\b",
                  "chamalead.shop/us", out)
-    out = re.sub(r"\b(?:camelat|chamalegh|chamolid|chamalid|"
-                 r"chamalead|chama\s+lead|shamalead|kamalead)\b(?!\.shop)",
+    out = re.sub(r"\b" + brand + r"\b(?!\.shop)",
                  "ChamaLead", out, flags=re.I)
+    # "by I form" (Whisper insere o pronome): so corrige com o
+    # roteiro conhecido dizendo "a form"/"by form"; "I form a
+    # team" (verbo) nunca e tocado.
+    if known_text and re.search(r"\ba\s+form\b", str(known_text), re.I):
+        out = re.sub(r"\bI\s+form\b", "a form", out)
+    elif known_text and re.search(r"\bby\s+form\b",
+                                   str(known_text), re.I):
+        out = re.sub(r"\bby\s+I\s+form\b", "by form", out, flags=re.I)
     verbs = ("Finish|Start|Save|Cut|Build|Automate|Run|Stop|Pay|"
              "Use|Try|Get|See|Learn|Avoid|Replace|Turn|Send|Create")
     if prod:
