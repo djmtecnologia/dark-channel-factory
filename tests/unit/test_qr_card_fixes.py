@@ -18,6 +18,37 @@ def test_subtitle_slash_us():
         "go to chamalead.shop/us now"
     assert correct_subtitle_text(
         "camelat.shop slash us") == "chamalead.shop/us"
+    # Prova 30/12: Whisper ouviu Chamalee.
+    assert correct_subtitle_text(
+        "go to Chamalee.shop.slashus now") == \
+        "go to chamalead.shop/us now"
+    # URL falada ES/FR/DE.
+    assert correct_subtitle_text(
+        "entra en chamalí punto shop barra us") == \
+        "entra en chamalead.shop/us"
+    assert correct_subtitle_text(
+        "allez sur schamalead point shop slash us") == \
+        "allez sur chamalead.shop/us"
+    assert correct_subtitle_text(
+        "geh auf tchamalead Punkt shop slash us") == \
+        "geh auf chamalead.shop/us"
+    # Marca solta nas variantes.
+    assert correct_subtitle_text("Try Chamalee today") == \
+        "Try ChamaLead today"
+    assert correct_subtitle_text("prueba xamalead hoy") == \
+        "prueba ChamaLead hoy"
+
+
+def test_subtitle_i_form():
+    assert correct_subtitle_text(
+        "the customer arrives by I form, message or call",
+        known_text="arrives, by form, message") == \
+        "the customer arrives by form, message or call"
+    assert correct_subtitle_text(
+        "fill I form today", known_text="fill a form today") == \
+        "fill a form today"
+    # Verbo legitimo sem roteiro dizendo form: nao toca.
+    assert correct_subtitle_text("I form a team") == "I form a team"
 
 
 def test_overlay_band_inside_zoom_safe_area():
