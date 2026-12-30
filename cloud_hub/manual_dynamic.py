@@ -3234,6 +3234,21 @@ def contact_sheet_vetting(
 
 CARD_SAFE_X0, CARD_SAFE_X1 = 192, 1728  # safe area 10%  # margem segura 1920
 
+# Zonas do end-card 1920x1080 (x0, y0, x1, y1). Contrato com o
+# overlay desktop: QR canto inferior esquerdo x36-372 y476-800 e
+# rotulo logo+trial+URL x384-1144 y696-788; legenda y>=820.
+# O card so desenha fora dessas faixas: titulo/pergunta no topo,
+# URL a direita no meio (prova 30/12: "WHICH WAY FIRST?" embaixo
+# sobrepunha URL/rotulo do QR).
+END_CARD_ZONES = {
+    "title": (192, 96, 1728, 228),
+    "question": (192, 248, 1728, 360),
+    "url": (1000, 516, 1728, 612),
+    "qr": (36, 476, 372, 800),
+    "qr_label": (384, 696, 1144, 788),
+    "subtitle": (0, 820, 1920, 1080),
+}
+
 
 def _card_font(draw, size):
     from PIL import ImageFont
@@ -3434,17 +3449,24 @@ def render_graphic_card(text: str, subtitle: str = "",
 
     max_w = CARD_SAFE_X1 - CARD_SAFE_X0
     if layout == "end_card":
-        # Fundo limpo dedicado: QR grande (overlay desktop)
-        # no centro, URL embaixo, nada competindo.
-        draw_wrapped("CHAMALEAD", 960, 170, max_w, 92, white,
-                     max_lines=1)
-        # QR overlay canto inferior esquerdo; URL centrada acima
-        # da zona da legenda (y>=820) p/ legenda nao cobrir URL.
-        draw_wrapped("CHAMALEAD.SHOP/US", 1120, 640, 1200, 76,
-                     accent, max_lines=1)
-        if subtitle:
-            draw_wrapped(subtitle.upper(), 1120, 740, 1200, 40,
-                         muted, max_lines=1, min_size=26)
+        # Layout por zonas (END_CARD_ZONES): titulo e pergunta
+        # no topo, URL a direita no meio; faixa inferior fica
+        # so p/ QR (esquerda) + rotulo logo/trial/URL do overlay
+        # desktop, acima da legenda. Nada sobreposto.
+        _tz = END_CARD_ZONES["title"]
+        draw_wrapped("CHAMALEAD", (_tz[0] + _tz[2]) // 2,
+                     (_tz[1] + _tz[3]) // 2, _tz[2] - _tz[0], 92,
+                     white, max_lines=1)
+        _question = (subtitle or "").strip().upper()
+        if _question and _question != "CHAMALEAD":
+            _qz = END_CARD_ZONES["question"]
+            draw_wrapped(_question, (_qz[0] + _qz[2]) // 2,
+                         (_qz[1] + _qz[3]) // 2, _qz[2] - _qz[0],
+                         64, accent, max_lines=1, min_size=30)
+        _uz = END_CARD_ZONES["url"]
+        draw_wrapped("CHAMALEAD.SHOP/US", (_uz[0] + _uz[2]) // 2,
+                     (_uz[1] + _uz[3]) // 2, _uz[2] - _uz[0], 62,
+                     accent, max_lines=1, min_size=34)
     elif layout == "flow_diagram" and ">" in main:
         # Titulo ja e o fluxo (LEAD > REPLY > CLOSE): caixas
         # duplicadas sobrepunham o titulo (auditoria 30/12).
