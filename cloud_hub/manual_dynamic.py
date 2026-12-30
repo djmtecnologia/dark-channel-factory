@@ -58,7 +58,7 @@ GRAPHIC_MAX_RATIO = 0.25
 # Lower-third discreto dentro da area visivel do Ken Burns
 # (zoom ate 1.5 centro: x320-1600, y180-900) e acima da
 # legenda (y>=820): faixa no topo saia do quadro no zoom.
-OVERLAY_BAND = (56, 44, 776, 146)  # card pequeno/discreto canto superior, nunca centro (prova 28/12)
+OVERLAY_BAND = (360, 44, 1560, 146)  # dentro da area segura do zoom 1.6x; borda cortava card (30/12)
 # Versao da blocklist: manifest de candidatos de versao antiga
 # (ou sem versao) e invalidado inteiro e rebuscado — asset
 # selecionado sob regra antiga (logo realtor visivel) nunca
@@ -443,7 +443,7 @@ def correct_subtitle_text(text, known_text=None, product=None):
     # Marca: Whisper ouve Chamolid/Chamalead/chama lead (28/12).
     # URL primeiro: camelat.shop/us nao pode virar ChamaLead.shop
     out = re.sub(r"(?i)\b(?:camelat|chamalegh|chamolid|chamalid|"
-                 r"shamalead|kamalead)\.shop/us\b",
+                 r"shamalead|kamalead|chamalead)\.shop(?:/us|\.?\s*slash\s*us|slashus)\b",
                  "chamalead.shop/us", out)
     out = re.sub(r"\b(?:camelat|chamalegh|chamolid|chamalid|"
                  r"chamalead|chama\s+lead|shamalead|kamalead)\b(?!\.shop)",
@@ -2042,13 +2042,11 @@ def affiliate_qr_label(language_code: str = "en-US") -> Dict[str, str]:
     chamador nao injeta rotulo nenhum."""
     lang = str(language_code or "en")[:2].lower()
     table = {
-        "en": ("TOOL IN DESCRIPTION", "Affiliate link"),
-        "es": ("HERRAMIENTA EN LA DESCRIPCION",
-               "Enlace de afiliado"),
-        "fr": ("OUTIL DANS LA DESCRIPTION",
-               "Lien d'affiliation"),
-        "de": ("TOOL IN DER BESCHREIBUNG", "Affiliate-Link"),
-        "pt": ("FERRAMENTA NA DESCRICAO", "Link de afiliado"),
+        "en": ("Try ChamaLead free for 30 days", "chamalead.shop/us"),
+        "es": ("Prueba ChamaLead gratis 30 días", "chamalead.shop/us"),
+        "fr": ("Essayez ChamaLead gratuit 30 jours", "chamalead.shop/us"),
+        "de": ("ChamaLead 30 Tage kostenlos testen", "chamalead.shop/us"),
+        "pt": ("ChamaLead — use por 30 dias grátis", "chamalead.shop/us"),
     }
     label, disclosure = table.get(lang, table["en"])
     return {"label": label, "disclosure": disclosure}
@@ -3424,15 +3422,22 @@ def render_graphic_card(text: str, subtitle: str = "",
     if layout == "end_card":
         # Fundo limpo dedicado: QR grande (overlay desktop)
         # no centro, URL embaixo, nada competindo.
-        draw_wrapped("CHAMALEAD", 960, 150, max_w, 92, white,
+        draw_wrapped("CHAMALEAD", 960, 170, max_w, 92, white,
                      max_lines=1)
-        draw.rounded_rectangle([700, 260, 1220, 780], radius=36,
-                               fill=(255, 255, 255, 255))
-        draw_wrapped("CHAMALEAD.SHOP/US", 960, 850, max_w, 76,
+        # QR overlay canto inferior esquerdo; URL centrada acima
+        # da zona da legenda (y>=820) p/ legenda nao cobrir URL.
+        draw_wrapped("CHAMALEAD.SHOP/US", 1120, 640, 1200, 76,
                      accent, max_lines=1)
         if subtitle:
-            draw_wrapped(subtitle.upper(), 960, 950, max_w, 40,
+            draw_wrapped(subtitle.upper(), 1120, 740, 1200, 40,
                          muted, max_lines=1, min_size=26)
+    elif layout == "flow_diagram" and ">" in main:
+        # Titulo ja e o fluxo (LEAD > REPLY > CLOSE): caixas
+        # duplicadas sobrepunham o titulo (auditoria 30/12).
+        draw_wrapped(main, 960, 430, max_w, 110, accent, 2)
+        if detail:
+            draw_wrapped(detail, 960, 650, max_w - 200, 48,
+                         muted, max_lines=3, min_size=32)
     elif layout == "flow_diagram":
         draw_wrapped(main, 960, 190, max_w, 84, white, 2)
         labels = labels["flow"]
@@ -4094,7 +4099,12 @@ def merge_rescue_vetting(vetting, new_by_beat, vision_provider,
         for beat, cs in new_by_beat.items() for c in cs
         if f"{c.get('source')}:{c.get('source_asset_id')}"
         not in (approved.get(beat) or set())})
-    if rv.get("status") != "ok" or excluded:
+    _needed = needed_by_beat or vetting.get("needed_by_beat") or {}
+    _pre = vetting.get("preapproved_by_beat") or {}
+    _deficit = any(
+        len(approved.get(b) or set()) + int(_pre.get(b) or 0)
+        < int(_needed.get(b) or 1) for b in new_by_beat)
+    if _deficit:
         vetting["status"] = "partial"
         vetting.setdefault("problem_beats", []).extend(
             rv.get("problem_beats") or [])
