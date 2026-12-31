@@ -492,7 +492,11 @@ def evaluate_pvc(*, shots, title="", theme="",
     stakes = ("missed", "lost", "cost", "customer", "lead",
               "reply", "sales", "perdid", "cliente", "custo",
               "perdu", "verloren", "umsatz", "venta", "vente")
-    words = hook.split()
+    # hook_text recebido e a narracao da 1a cena (pode passar de
+    # 5s); o teto e da frase de abertura (primeiros 5s), nao da
+    # cena inteira (prova 31/12: 32 palavras na cena).
+    _opening = hook.split(". ")[0].strip().rstrip(".")
+    words = _opening.split()
     hook_text_ok = (len(words) >= 6
                     and any(w in hook.lower() for w in stakes)
                     and not re.search(
@@ -530,6 +534,7 @@ def evaluate_pvc(*, shots, title="", theme="",
             f"<= {lim.get('hook_max_words', 15)} palavras/5s",
             "encurtar hook p/ problema+resultado em 5s", 0))
     checks["hook"]["max_words"] = lim.get("hook_max_words", 15)
+    checks["hook"]["opening"] = _opening
     checks["hook"]["visual_evidence"] = {
         "first_shot_kind": first.get("kind"),
         "first_shot_graphic_style": first.get("graphic_style"),
@@ -648,16 +653,32 @@ def evaluate_pvc(*, shots, title="", theme="",
             "legenda ilegivel/fora da safe area (evidencia)",
             "legenda legivel dentro da safe area 10%",
             "reposicionar legenda acima do QR/card"))
+    # Escala real do plano (manual_dynamic): relevance_score e
+    # score de metadados/evidencia normalizado, piso
+    # MIN_RELEVANCE_SCORE=1.0, tipico 1.8-6.0 (prova 31/12:
+    # 1.8-6.0 nos 9 planos acusados). NAO e 0-100: esse e o
+    # score bruto da evidencia llava, normalizado p/ 1+score/100
+    # antes de virar relevance_score do plano. Comparar com 50
+    # reprovava todo plano licenciado. Valor >10 so pode ser
+    # escala bruta 0-100 (legado/teste): ai o piso e 50.
+    def _low_relevance(_v):
+        if isinstance(_v, bool) or not isinstance(
+                _v, (int, float)):
+            return False
+        return _v < 50 if _v > 10 else _v < 1.0
     _low_rel = [_s for _s in shots
-                if isinstance(_s.get("relevance_score"),
-                              (int, float))
-                and _s["relevance_score"] < 50]
+                if _low_relevance(_s.get("relevance_score"))]
     checks["low_relevance_shots"] = len(_low_rel)
+    checks["relevance_scale"] = (
+        "plano: metadados/evidencia normalizado, piso 1.0; "
+        ">10 tratado como bruto 0-100, piso 50")
     if _low_rel:
         issues.append(_issue(
             "NARRATION_IMAGE_INCOHERENT", "major", "visual",
-            f"{len(_low_rel)} plano(s) relevance_score <50",
-            "imagem coerente com a narracao (>=50)",
+            f"{len(_low_rel)} plano(s) abaixo do piso de "
+            "relevancia (1.0 normalizado / 50 bruto)",
+            "imagem coerente com a narracao "
+            "(>=1.0 normalizado, >=50 bruto)",
             "trocar cena ou reescrever narracao do plano"))
     _asset_ids = [(_s.get("selected_asset") or {}).get(
         "source_asset_id") or _s.get("local_asset_path")

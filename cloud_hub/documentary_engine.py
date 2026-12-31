@@ -38,7 +38,7 @@ _T: Dict[str, Dict[str, Any]] = {
     "EN-US": {
         "hooks": {
             "curiosity_paradox":
-                "Somewhere right now, a customer is staring at a "
+                "A customer waits, nobody replies, and that silence costs sales. " "Somewhere right now, a customer is staring at a "
                 "silent phone because of {theme}. The strange "
                 "part: the business did nothing wrong on purpose "
                 "- it just answered too late. A year ago this "
@@ -48,7 +48,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "will see exactly what that silence costs per "
                 "month - and the one check that stops it.",
             "contrarian":
-                "Everyone says {theme} is a marketing problem. "
+                "Customers already arrived, replies came late, and sales walked away. " "Everyone says {theme} is a marketing problem. "
                 "It is not. The customers already arrived; the "
                 "business lost them in the quiet minutes after. "
                 "Skeptics blame price, but the timeline tells "
@@ -57,7 +57,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "we open that gap, measure it, and show the "
                 "practical fix step by step.",
             "problem_stakes":
-                "If {theme} happens in your business, you are "
+                "Missed replies erase sales, but a fast reply saves them. " "If {theme} happens in your business, you are "
                 "paying for customers you never meet. One missed "
                 "reply can erase a week of advertising. It used "
                 "to be invisible; now every message has a "
@@ -102,7 +102,7 @@ _T: Dict[str, Dict[str, Any]] = {
     "ES": {
         "hooks": {
             "curiosity_paradox":
-                "Ahora mismo, un cliente mira un telefono en "
+                "Un cliente espera, nadie responde, y ese silencio cuesta ventas. " "Ahora mismo, un cliente mira un telefono en "
                 "silencio por {theme}. Lo extrano: el negocio "
                 "no hizo nada malo a proposito, solo respondio "
                 "tarde. Hace un ano parecia mala suerte; hoy "
@@ -111,7 +111,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "al final veras cuanto cuesta ese silencio al "
                 "mes y la comprobacion que lo detiene.",
             "contrarian":
-                "Todos dicen que {theme} es un problema de "
+                "Los clientes llegaron, las respuestas tardaron, y las ventas se fueron. " "Todos dicen que {theme} es un problema de "
                 "marketing. No lo es. Los clientes ya llegaron; "
                 "el negocio los perdio en los minutos de "
                 "silencio. Se culpa al precio, pero la linea "
@@ -120,7 +120,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "respuesta. Quedate hasta el final: la medimos "
                 "y mostramos la solucion paso a paso.",
             "problem_stakes":
-                "Si {theme} pasa en tu negocio, pagas por "
+                "Las respuestas perdidas borran ventas, pero responder rapido las salva. " "Si {theme} pasa en tu negocio, pagas por "
                 "clientes que nunca conoces. Una respuesta "
                 "perdida puede borrar una semana de publicidad. "
                 "Antes era invisible; hoy cada mensaje tiene "
@@ -165,7 +165,7 @@ _T: Dict[str, Dict[str, Any]] = {
     "FR": {
         "hooks": {
             "curiosity_paradox":
-                "En ce moment, un client regarde un telephone "
+                "Un client attend, personne ne repond, et ce silence coute des ventes. " "En ce moment, un client regarde un telephone "
                 "silencieux a cause de {theme}. Le plus "
                 "etrange: l'entreprise n'a rien fait de mal "
                 "volontairement, elle a juste repondu trop "
@@ -175,7 +175,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "concurrent, c'est l'horloge. Et a la fin vous "
                 "verrez ce que ce silence coute par mois.",
             "contrarian":
-                "Tout le monde dit que {theme} est un probleme "
+                "Les clients sont arrives, les reponses ont tarde, les ventes sont perdues. " "Tout le monde dit que {theme} est un probleme "
                 "de marketing. C'est faux. Les clients etaient "
                 "deja la; l'entreprise les a perdus dans les "
                 "minutes de silence. On accuse le prix, mais "
@@ -184,7 +184,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "reponse. Restez jusqu'a la fin: on le mesure "
                 "et on montre la solution pas a pas.",
             "problem_stakes":
-                "Si {theme} arrive dans votre entreprise, vous "
+                "Les reponses manquees effacent les ventes, repondre vite les sauve. " "Si {theme} arrive dans votre entreprise, vous "
                 "payez pour des clients que vous ne rencontrerez "
                 "jamais. Une reponse manquee peut effacer une "
                 "semaine de publicite. Avant c'etait invisible; "
@@ -229,7 +229,7 @@ _T: Dict[str, Dict[str, Any]] = {
     "DE": {
         "hooks": {
             "curiosity_paradox":
-                "Gerade jetzt starrt ein Kunde auf ein stilles "
+                "Ein Kunde wartet, niemand antwortet, und diese Stille kostet Umsatz. " "Gerade jetzt starrt ein Kunde auf ein stilles "
                 "Telefon, wegen {theme}. Das Seltsame: Das "
                 "Unternehmen hat nichts absichtlich falsch "
                 "gemacht, es hat nur zu spaet geantwortet. Vor "
@@ -238,7 +238,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "kein Wettbewerber, es ist die Uhr. Am Ende "
                 "siehst du, was diese Stille pro Monat kostet.",
             "contrarian":
-                "Alle sagen, {theme} sei ein Marketingproblem. "
+                "Kunden kamen schon, Antworten kamen spaet, Umsatz ging verloren. " "Alle sagen, {theme} sei ein Marketingproblem. "
                 "Ist es nicht. Die Kunden waren schon da; das "
                 "Unternehmen verlor sie in den stillen Minuten "
                 "danach. Man beschuldigt den Preis, aber die "
@@ -247,7 +247,7 @@ _T: Dict[str, Dict[str, Any]] = {
                 "Interesse und Antwort. Bleib bis zum Ende: "
                 "Wir messen sie und zeigen die Loesung.",
             "problem_stakes":
-                "Wenn {theme} in deinem Betrieb passiert, "
+                "Verpasste Antworten loeschen Umsatz, schnelles Antworten rettet ihn. " "Wenn {theme} in deinem Betrieb passiert, "
                 "zahlst du fuer Kunden, die du nie triffst. "
                 "Eine verpasste Antwort kann eine Woche Werbung "
                 "ausloeschen. Frueher war das unsichtbar; heute "
@@ -342,6 +342,8 @@ def score_hook(text: str, theme: str) -> Dict[str, int]:
 
 
 def build_hooks(lang: str, theme: str) -> List[Dict[str, Any]]:
+    # Abertura (1a frase) <=12 palavras dor+resultado: PVC
+    # HOOK_TOO_LONG teto 15/5s (prova 31/12: 32 palavras).
     hooks = []
     for kind, template in _T[lang]["hooks"].items():
         text = template.format(theme=theme)
